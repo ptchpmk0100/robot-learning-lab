@@ -19,3 +19,19 @@ def test_the_new_blocks_share_nothing_with_any_existing_block_or_each_other():
         for other in others:
             assert block.isdisjoint(other)
     assert set(DEV_V2).isdisjoint(HELD_OUT_V2)
+
+
+def test_the_copy_blocks_are_the_declared_blocks_of_1000():
+    from rll.seeds import CONDITION_COPY_SEEDS, RECOVERY_COPY_SEEDS
+    assert CONDITION_COPY_SEEDS == tuple(range(2_000, 3_000))
+    assert RECOVERY_COPY_SEEDS == tuple(range(3_000, 4_000))
+
+
+def test_the_copy_blocks_share_nothing_with_the_old_copies_the_demos_the_other_blocks_or_each_other():
+    from rll.seeds import CONDITION_COPY_SEEDS, RECOVERY_COPY_SEEDS
+    old_copies_and_demos = set(range(0, 2_000))            # demos 600-723, practice and trial seeds, copies 1000-1999
+    for block in (set(CONDITION_COPY_SEEDS), set(RECOVERY_COPY_SEEDS)):
+        for other in (old_copies_and_demos, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
+            assert block.isdisjoint(other)
+    assert set(CONDITION_COPY_SEEDS).isdisjoint(RECOVERY_COPY_SEEDS)
+    assert max(RECOVERY_COPY_SEEDS) < 10_000                # training seeds stay below 10000
