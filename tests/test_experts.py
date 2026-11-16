@@ -58,3 +58,21 @@ def test_the_reactive_expert_reads_the_cube_size_from_the_observation_like_the_a
     env, expert = ConditionEnv(Condition("small", half_edge=(0.015, 0.015))), ReactiveExpert()
     expert(env.reset(DEV_V2[0]))
     assert expert.cube_half_edge == 0.015
+
+
+# ---- review fix: the size read must not be one noisy reading ----
+def test_under_noise_the_reactive_expert_averages_the_resting_cubes_height_over_the_hover_instead_of_trusting_one_reading():
+    noisy = Condition("small_noisy", half_edge=(0.015, 0.015), obs_noise=(0.01, 0.01))
+    for seed in DEV_V2[:10]:
+        env, expert = ConditionEnv(noisy), ReactiveExpert()
+        obs = env.reset(seed)
+        for _ in range(APPROACH_STEPS):
+            obs = env.step(expert(obs))
+        assert abs(expert.cube_half_edge - 0.015) < 0.005            # one reading is off by 10 mm (1 sigma) or more
+
+
+def test_the_aware_expert_still_reads_the_size_from_the_first_observation_alone():
+    env, expert = ConditionEnv(Condition("small", half_edge=(0.015, 0.015))), AwareExpert()
+    obs = env.reset(DEV_V2[0])
+    expert(obs)
+    assert expert.cube_half_edge == 0.015

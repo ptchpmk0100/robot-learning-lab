@@ -32,10 +32,15 @@ class AwareExpert(ExpertPolicy):
         offset = -JAW_OFFSET * (self._half / CUBE_HALF) * closing_axis
         return np.array([cx + offset[0], cy + offset[1], z])
 
+    def _see_size(self, obs) -> None:
+        """The cube's size from what is seen: a resting cube's centre height is its half-edge (first observation)."""
+        if self._step == 0:
+            self._half = float(obs["cube_pose"][2])
+
     def __call__(self, obs):
         if self._cube is None:
             self._cube = np.array(obs["cube_pose"][:3], float)
-            self._half = float(obs["cube_pose"][2])
+        self._see_size(obs)
         t = self._step
         self._step += 1
         if t < APPROACH_STEPS:
@@ -60,6 +65,17 @@ class ReactiveExpert(AwareExpert):
     """The aware expert that re-reads the cube's position from every observation until the gripper starts closing, so
     a cube that is pushed while the gripper is open (hovering or descending) is followed. Afterwards the last position
     read is kept. It reads only the observation, like a policy."""
+
+    def reset(self) -> None:
+        super().reset()
+        self._heights: list[float] = []
+
+    def _see_size(self, obs) -> None:
+        """Under noise one reading of the resting cube's height is off by about the noise itself, so the size is the
+        mean height over the hover (the cube cannot rise before the gripper arrives)."""
+        if self._step < APPROACH_STEPS:
+            self._heights.append(float(obs["cube_pose"][2]))
+            self._half = float(np.mean(self._heights))
 
     def __call__(self, obs):
         if self._cube is not None and self._step < FOLLOW_UNTIL_STEP:

@@ -1,6 +1,7 @@
 """S3: the stress_scores command: exit status, run folder, table. Small seed samples keep the tests fast; the real
 command defaults to the whole development v2 block."""
 import json
+import os
 import subprocess
 import sys
 
@@ -24,6 +25,7 @@ def test_the_command_exits_0_and_writes_a_run_folder_with_the_table_and_the_resu
     table = (folder / "table.txt").read_text()
     result = json.loads((folder / "result.json").read_text())
     assert table in capsys.readouterr().out
+    assert result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]     # the command as it is run
     assert [c["name"] for c in result["conditions"]] == ["standard", "turned"]
     turned = result["conditions"][1]
     assert turned["status"] == "kept" and turned["final"] == {"yaw_deg": [-45.0, 45.0]} and turned["n"] == 5
@@ -46,7 +48,8 @@ def test_an_expert_that_cannot_lift_standard_exits_non_zero_and_still_writes_its
 
 
 def test_the_module_runs_as_a_command_without_pythonpath():
-    done = subprocess.run([sys.executable, "-m", "rll.stress_scores", "--help"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "rll.stress_scores", "--help"], capture_output=True, text=True,
+                          env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert done.returncode == 0 and "--runs-dir" in done.stdout
 
 
@@ -73,6 +76,7 @@ def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_fai
     turned = json.loads((folder / "result.json").read_text())["conditions"][1]
     assert code == 0
     assert (turned["status"], turned["halvings"], turned["final"]) == ("dropped", 3, {"yaw_deg": [-5.625, 5.625]})
+    assert turned["null_problems"] == []                       # a dropped condition is null-checked too
 
 
 # ---- A1-03: push, the reactive expert and the push-strength rule ----

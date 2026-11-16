@@ -14,7 +14,7 @@ from teleop_il.evaluation import evaluate
 from rll.condition import Condition
 from rll.condition_env import ConditionEnv
 from rll.experts import ReactiveExpert
-from rll.gate import null_problems
+from rll.gate import lifts_at_least, null_problems
 from rll.run_folder import new_run_folder
 from rll.seeds import DEV_V2
 
@@ -23,16 +23,12 @@ DELAYS = (0, 1, 2, 4)
 BUDGET_MIN_SUCCESSES = 95        # of 100 (scaled by n)
 
 
-def _passes(row: dict) -> bool:
-    return row["successes"] * 100 >= BUDGET_MIN_SUCCESSES * row["n"]
-
-
 def budget_mm(rows: list[dict]) -> int | None:
     """The largest noise (mm, no delay) the expert still lifts at least 95 of 100 at, counting only levels reached
     without a failing smaller one (a budget must hold at every smaller noise too). None if even no noise fails."""
     best = None
     for row in sorted((r for r in rows if r["delay_steps"] == 0), key=lambda r: r["noise_mm"]):
-        if not _passes(row):
+        if not lifts_at_least(row["successes"], row["n"], BUDGET_MIN_SUCCESSES):
             break
         best = row["noise_mm"]
     return best
@@ -72,7 +68,7 @@ def main(argv=None, *, seeds=DEV_V2, noise_mm=NOISE_MM, delays=DELAYS, expert_fa
     folder = new_run_folder(Path(args.runs_dir), "stress-sweep")
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps(
-        {"command": ["python", "-m", "rll.sweep", *(argv if argv is not None else sys.argv[1:])],
+        {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.sweep", *(argv if argv is not None else sys.argv[1:])],
          "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "expert": "reactive", "rows": rows, "budget_mm": budget,
          "passed": ok}, indent=2) + "\n")
     print(table)

@@ -26,12 +26,17 @@ class Calibration:
     status: str                  # "kept", "dropped" (physical condition still unsolved) or "failed" (standard)
 
 
+def lifts_at_least(successes: int, n: int, per_100: int) -> bool:
+    """At least `per_100` successes of 100, scaled to a sample of `n`."""
+    return successes * 100 >= per_100 * n
+
+
 def at_most_push_limit(result: EvalResult) -> bool:
     return result.successes * 100 <= PUSH_MAX_FOUNDATION * result.n
 
 
 def passes(result: EvalResult) -> bool:
-    return result.successes * 100 >= GATE_MIN_SUCCESSES * result.n
+    return lifts_at_least(result.successes, result.n, GATE_MIN_SUCCESSES)
 
 
 def calibrate(condition: Condition, solve: Callable[[Condition], EvalResult]) -> Calibration:

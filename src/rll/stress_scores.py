@@ -72,12 +72,10 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=Aware
         cal = replace(calibrate(start, lambda c: evaluate(factory(), seeds=seeds, env=ConditionEnv(c))),
                       initial=condition)
         reference = evaluate(reference_factory(), seeds=seeds, env=ConditionEnv(cal.condition))
-        problems = None
-        if cal.status == "kept":
-            problems = null_problems(ConditionEnv(cal.condition), seeds)
-            ok = ok and not problems
-            if condition.pushes and not at_most_push_limit(reference):      # the push does not need reaction: loud
-                cal = replace(cal, status="failed")
+        problems = null_problems(ConditionEnv(cal.condition), seeds)       # every condition, whatever its status
+        ok = ok and not problems
+        if cal.status == "kept" and condition.pushes and not at_most_push_limit(reference):
+            cal = replace(cal, status="failed")                            # the push does not need reaction: loud
         ok = ok and cal.status != "failed"
         cals.append(cal)
         entries.append(_entry(cal, reference, problems, "reactive" if reactive else "aware", raises))
@@ -96,7 +94,7 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=Aware
     folder = new_run_folder(Path(args.runs_dir), "stress-scores")
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps(
-        {"command": ["python", "-m", "rll.stress_scores", *(argv if argv is not None else sys.argv[1:])],
+        {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.stress_scores", *(argv if argv is not None else sys.argv[1:])],
          "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "conditions": entries,
          "reactive_standard": reactive_standard, "passed": ok}, indent=2) + "\n")
     print(table)

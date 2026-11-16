@@ -1,5 +1,6 @@
 """S3: the sweep command and the camera-accuracy budget it prints."""
 import json
+import os
 import subprocess
 import sys
 
@@ -66,5 +67,6 @@ def test_a_broken_harness_fails_the_sweep_through_its_null_checks(tmp_path, monk
 
 
 def test_the_module_runs_as_a_command_without_pythonpath():
-    done = subprocess.run([sys.executable, "-m", "rll.sweep", "--help"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "rll.sweep", "--help"], capture_output=True, text=True,
+                          env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert done.returncode == 0 and "--runs-dir" in done.stdout
