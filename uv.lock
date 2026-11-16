@@ -643,7 +643,7 @@ daqp = [
 [[package]]
 name = "robot-learning-lab"
 version = "0.0.1"
-source = { virtual = "." }
+source = { editable = "." }
 default-groups = ["dev", "train"]
 dependencies = [
     { name = "teleop-il" },

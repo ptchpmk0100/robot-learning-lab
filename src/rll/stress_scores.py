@@ -1,0 +1,87 @@
+"""`python -m rll.stress_scores`: every stress condition on development v2 seeds with its expert gate and the null
+checks. Prints one table, writes a new folder under runs/, exits 0 only if every kept condition and every null check
+passes. A condition dropped after three halvings is reported and does not fail the run."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from teleop_il.evaluation import evaluate
+from teleop_il.expert import ExpertPolicy
+
+from rll.condition import STANDARD, TURNED, Condition
+from rll.condition_env import ConditionEnv
+from rll.gate import Calibration, calibrate, null_problems
+from rll.seeds import DEV_V2
+
+CONDITIONS = (STANDARD, TURNED)
+
+
+def _range_text(c: Condition) -> str:
+    lo, hi = c.yaw_deg
+    return f"yaw {lo:g}..{hi:g} deg" if (lo, hi) != (0.0, 0.0) else "default"
+
+
+def _entry(cal: Calibration, problems: list[str] | None) -> dict:
+    r = cal.result
+    return {"name": cal.initial.name, "status": cal.status, "halvings": cal.halvings, "n": r.n,
+            "successes": r.successes, "ci": [r.ci_low, r.ci_high],
+            "initial": {"yaw_deg": list(cal.initial.yaw_deg)}, "final": {"yaw_deg": list(cal.condition.yaw_deg)},
+            "null_problems": problems}
+
+
+def _table(entries: list[dict], conditions: list[Condition], cals: list[Calibration]) -> str:
+    rows = [("condition", "final range", "halvings", "expert lifts", "95% CI", "status", "null checks")]
+    for e, cal in zip(entries, cals):
+        null = "n/a" if e["null_problems"] is None else ("pass" if not e["null_problems"] else "FAIL")
+        rows.append((e["name"], _range_text(cal.condition), str(e["halvings"]), f"{e['successes']}/{e['n']}",
+                     f"{e['ci'][0]:.2f}-{e['ci'][1]:.2f}", e["status"], null))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)) for r in rows)
+
+
+def _new_folder(runs_dir: Path) -> Path:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        folder = runs_dir / (f"{stamp}-stress-scores" if n == 1 else f"{stamp}-{n}-stress-scores")
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            continue
+    raise RuntimeError("could not make a new run folder")
+
+
+def main(argv=None, *, seeds=DEV_V2, expert_factory=ExpertPolicy) -> int:
+    parser = argparse.ArgumentParser(prog="rll.stress_scores", description=__doc__)
+    parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
+    args = parser.parse_args(argv)
+
+    cals, entries, ok = [], [], True
+    for condition in CONDITIONS:
+        cal = calibrate(condition, lambda c: evaluate(expert_factory(), seeds=seeds, env=ConditionEnv(c)))
+        problems = None
+        if cal.status == "kept":
+            problems = null_problems(ConditionEnv(cal.condition), seeds)
+            ok = ok and not problems
+        ok = ok and cal.status != "failed"
+        cals.append(cal)
+        entries.append(_entry(cal, problems))
+
+    table = _table(entries, list(CONDITIONS), cals)
+    folder = _new_folder(Path(args.runs_dir))
+    (folder / "table.txt").write_text(table + "\n")
+    (folder / "result.json").write_text(json.dumps(
+        {"command": ["python", "-m", "rll.stress_scores", *(argv if argv is not None else sys.argv[1:])],
+         "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "conditions": entries, "passed": ok}, indent=2) + "\n")
+    print(table)
+    print(f"{'PASS' if ok else 'FAIL'}: {folder}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
