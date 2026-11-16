@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+runs/
+build/
+*.mp4
+!docs/media/*.mp4
+# Plans, PRDs, tickets and drafts stay local until Khoi says otherwise
+docs/research/

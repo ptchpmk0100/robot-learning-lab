@@ -1,0 +1,27 @@
+# robot-learning-lab
+
+Breadth-first extension of [teleop-il](https://github.com/ptchpmk0100/webcam-teleop-imitation), which is **finished and
+frozen**. It lives here as the git submodule `vendor/teleop-il`, pinned to one commit, installed editable
+(`uv sync`). Never edit, commit or push inside `vendor/teleop-il`; to take a newer teleop-il, Khoi asks for a bump of
+the submodule pointer. Its assets are a symlink to `/home/pmkhoi/webcam-teleop-imitation/assets` (gitignored there).
+
+New code goes in `src/` (package to be created by the first ticket) and `tests/`; import the foundation as
+`teleop_il` (Env, evaluation harness, expert, policies, dataset, controller).
+
+## Contracts (inherited from teleop-il; they win over any default)
+- Success is read from simulator state, never from a program's status output. A check must fail loudly.
+- Seeds: demos and training below 10000; held-out 10000-10099 scored only at named checkpoints (once per chosen
+  configuration, never used to choose); development seeds 20000-20099 for everything else. Any new seed block must not
+  overlap these and gets a test that says so.
+- Every stage writes a new folder under `runs/`; no `rm`, no overwrite in place.
+- Every reported number cites the command that prints it; claims are labelled `verified (command, exit N)` or
+  `claim (source)`.
+- Null checks (do-nothing 0/100, random at most 2/100) must pass wherever a new scoring path is added.
+- Python commands run as `env -u PYTHONPATH uv run ...`. Local GPU is a GTX 1650 (4 GB): real training goes to free
+  Kaggle or Colab (each upload is a fresh ask). No paid compute, no hardware purchase.
+
+## Working method
+Autopilot, one slice at a time, in this order: A1 stress suite, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2,
+P1 (M1 later), then depth. Run `/autopilot` from this folder for each slice; it grills, writes the plan, builds
+tests-first, reviews, and stops at its gates. Plans, PRDs, tickets and drafts stay local (`docs/research/` is
+gitignored) until Khoi says otherwise. Commit only code, tests, results, models and README.
