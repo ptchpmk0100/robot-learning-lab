@@ -9,6 +9,8 @@ from teleop_il.env import CUBE_HALF, HOME_ARM, Env
 
 from rll.condition import N_ARM_JOINTS, Condition, Draw
 
+_NOISE_STREAM = 0x0B5E                  # the observation noise has its own stream, apart from the condition's draw
+
 
 class ConditionEnv(Env):
     def __init__(self, condition: Condition) -> None:
@@ -24,16 +26,20 @@ class ConditionEnv(Env):
         self._grip_friction = m.geom_friction[self._grip_geoms, 0].copy()
         self._draw = condition.draw(0)
         self._control_steps = 0                                      # control steps taken since reset (times the push)
+        self._noise_rng = np.random.default_rng(0)
+        self._history: list[np.ndarray] = []                         # cube poses the policy would see, noise added
 
     def reset(self, seed: int) -> dict:
         draw = self._draw = self.condition.draw(seed)
         self._control_steps = 0
+        self._noise_rng = np.random.default_rng(np.random.SeedSequence([int(seed), _NOISE_STREAM]))
+        self._history = []
         if self.condition.changes_the_model:
             self._apply_model(draw)
         obs = super().reset(seed)
         if self._apply_start_state(draw):
             obs = self._obs()
-        return obs
+        return self._observe(obs)
 
     def step(self, action) -> dict:
         """One control step; a push gives the cube its horizontal velocity at the start of the drawn step."""
@@ -42,14 +48,29 @@ class ConditionEnv(Env):
             v = self._cube_dofadr
             self.data.qvel[v:v + 2] = d.push_speed * np.array([math.cos(d.push_angle), math.sin(d.push_angle)])
         self._control_steps += 1
-        return super().step(action)
+        return self._observe(super().step(action))
+
+    def _observe(self, obs: dict) -> dict:
+        """What the policy sees: Gaussian noise on the cube position, then the pose from `obs_delay` steps earlier (the
+        first view is held until there is enough history). Joints and time are never corrupted."""
+        d = self._draw
+        if d.obs_noise == 0.0 and d.obs_delay == 0:
+            return obs
+        pose = obs["cube_pose"].copy()
+        if d.obs_noise > 0.0:
+            pose[:3] += self._noise_rng.normal(0.0, d.obs_noise, size=3)
+        self._history.append(pose)
+        return {**obs, "cube_pose": self._history[max(len(self._history) - 1 - d.obs_delay, 0)].copy()}
 
     def snapshot(self) -> dict:
-        return {**super().snapshot(), "control_steps": self._control_steps}
+        return {**super().snapshot(), "control_steps": self._control_steps,
+                "history": [p.copy() for p in self._history], "noise_state": self._noise_rng.bit_generator.state}
 
     def restore(self, snapshot: dict) -> None:
         super().restore(snapshot)
         self._control_steps = snapshot["control_steps"]
+        self._history = [p.copy() for p in snapshot["history"]]
+        self._noise_rng.bit_generator.state = snapshot["noise_state"]
 
     def lift_height(self) -> float:
         """Height of the lowest point of the cube above the table, with the cube's true size."""

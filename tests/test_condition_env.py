@@ -224,3 +224,95 @@ def test_a_push_never_changes_whether_success_is_read_from_state():
     for _ in range(60):
         obs = env.step(obs["joint_pos"])
     assert env.success() is False and env.lift_height() == pytest.approx(0.0, abs=1e-3)
+
+
+# ---- A1-04: observation noise and delay ----
+from rll.condition import DELAY, NOISE
+
+N_STEPS = 20
+
+
+def _observed_and_true(condition, seed, steps=N_STEPS, hold=True):
+    """(what the policy sees, what the simulator holds) for the cube position after reset and each control step."""
+    env = ConditionEnv(condition)
+    obs = env.reset(seed)
+    arm = obs["joint_pos"].copy()
+    seen, true = [obs["cube_pose"].copy()], [env.cube_pose()]
+    for _ in range(steps):
+        seen.append(env.step(arm)["cube_pose"].copy())
+        true.append(env.cube_pose())
+    return np.array(seen), np.array(true)
+
+
+def test_noise_has_the_stated_standard_deviation_on_every_axis_and_is_centred():
+    errors = []
+    for seed in DEV_V2[:100]:
+        seen, true = _observed_and_true(NOISE, seed)
+        errors.append(seen[:, :3] - true[:, :3])
+    errors = np.concatenate(errors)                                   # 100 episodes x 21 observations x 3 axes
+    assert errors.std(axis=0) == pytest.approx([0.01] * 3, rel=0.05)
+    assert np.abs(errors.mean(axis=0)).max() < 0.001
+
+
+def test_noise_touches_the_cube_position_only_and_the_same_seed_gives_the_same_noise():
+    env = ConditionEnv(NOISE)
+    obs = env.reset(DEV_V2[0])
+    truth = env.cube_pose()
+    assert np.array_equal(obs["cube_pose"][3:], truth[3:])
+    assert obs["joint_pos"].tobytes() == Env().reset(DEV_V2[0])["joint_pos"].tobytes()
+    a, _ = _observed_and_true(NOISE, DEV_V2[0])
+    b, _ = _observed_and_true(NOISE, DEV_V2[0])
+    c, _ = _observed_and_true(NOISE, DEV_V2[1])
+    assert a.tobytes() == b.tobytes() and a.tobytes() != c.tobytes()
+
+
+def test_a_delay_shows_the_cube_pose_from_k_control_steps_earlier_and_holds_the_first_one_until_then():
+    moving = Condition("moving", push_step=(5, 5), push_speed=(0.6, 0.6))      # the cube must move for a delay to show
+    for k in (1, 2, 4):
+        seen, _ = _observed_and_true(replace_delay(moving, k), DEV_V2[0])
+        _, true = _observed_and_true(moving, DEV_V2[0])
+        assert np.abs(true[7, :2] - true[0, :2]).max() > 1e-3                  # it really moved
+        for t in range(N_STEPS + 1):
+            assert seen[t].tobytes() == true[max(t - k, 0)].tobytes()
+
+
+def replace_delay(condition, k):
+    return Condition(condition.name, push_step=condition.push_step, push_speed=condition.push_speed, obs_delay=(k, k))
+
+
+def test_noise_is_added_before_the_delay_so_the_delayed_view_is_an_earlier_noisy_view():
+    both = Condition("both", obs_noise=(0.01, 0.01), obs_delay=(2, 2))
+    noisy, _ = _observed_and_true(NOISE, DEV_V2[0])
+    delayed, _ = _observed_and_true(both, DEV_V2[0])
+    for t in range(N_STEPS + 1):
+        assert delayed[t].tobytes() == noisy[max(t - 2, 0)].tobytes()
+
+
+def test_noise_zero_and_delay_zero_equal_the_frozen_environment_exactly():
+    zero = Condition("zero", obs_noise=(0.0, 0.0), obs_delay=(0, 0))
+    mine, frozen = ConditionEnv(zero), Env()
+    for seed in DEV_SEEDS[:3]:
+        a, b = mine.reset(seed), frozen.reset(seed)
+        pa, pb = ExpertPolicy(), ExpertPolicy()
+        for _ in range(100):
+            a, b = mine.step(pa(a)), frozen.step(pb(b))
+            for key in ("cube_pose", "joint_pos", "time"):
+                assert np.asarray(a[key]).tobytes() == np.asarray(b[key]).tobytes()
+
+
+def test_a_delay_does_not_carry_over_into_the_next_episode():
+    env = ConditionEnv(Condition("d", push_step=(5, 5), push_speed=(0.6, 0.6), obs_delay=(2, 2)))
+    for seed in (DEV_V2[0], DEV_V2[1]):
+        obs = env.reset(seed)
+        assert obs["cube_pose"].tobytes() == env.cube_pose().tobytes()          # the first view is this episode's
+
+
+def test_restoring_a_snapshot_replays_the_same_noisy_delayed_observations():
+    env = ConditionEnv(Condition("both", obs_noise=(0.01, 0.01), obs_delay=(2, 2)))
+    arm = env.reset(DEV_V2[0])["joint_pos"].copy()
+    for _ in range(4):
+        env.step(arm)
+    snap = env.snapshot()
+    first = [env.step(arm)["cube_pose"].tobytes() for _ in range(5)]
+    env.restore(snap)
+    assert [env.step(arm)["cube_pose"].tobytes() for _ in range(5)] == first

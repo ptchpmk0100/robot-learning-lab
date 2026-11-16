@@ -51,7 +51,8 @@ def test_the_module_runs_as_a_command_without_pythonpath():
 
 
 def test_the_command_covers_every_condition_of_the_slice_in_order():
-    assert [c.name for c in CONDITIONS] == ["standard", "turned", "size", "heavy_slippery", "start_pose", "push"]
+    assert [c.name for c in CONDITIONS] == ["standard", "turned", "size", "heavy_slippery", "start_pose", "push", "noise",
+                                          "delay"]
 
 
 def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_failing_the_run(tmp_path):
@@ -117,3 +118,33 @@ def test_a_reactive_expert_that_cannot_lift_a_push_has_it_dropped_after_three_ha
 def test_a_reactive_expert_that_fails_on_standard_fails_the_run(tmp_path):
     code, result, _ = _push_run(tmp_path, reactive_factory=HoldPolicy)
     assert code != 0 and result["reactive_standard"]["passed"] is False
+
+
+# ---- A1-04: noise and delay are gated by the reactive expert reading the corrupted observation ----
+from rll.condition import DELAY
+
+
+def test_delay_is_gated_by_the_reactive_expert_and_has_no_push_rule_applied(tmp_path):
+    code = main(["--runs-dir", str(tmp_path)], seeds=FIVE, conditions=(STANDARD, DELAY))
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    delay = result["conditions"][1]
+    assert code == 0 and delay["expert"] == "reactive" and delay["status"] == "kept" and delay["raises"] == 0
+    assert delay["final"] == {"obs_delay": [2, 2]} and delay["null_problems"] == []
+    assert result["reactive_standard"]["passed"] is True
+
+
+def test_a_noise_the_reactive_expert_cannot_beat_is_halved_and_the_final_noise_is_recorded(tmp_path):
+    class NeedsLittleNoise(ReactiveExpert):
+        """Gives up when the first view is visibly off (a stand-in for an expert that noise defeats)."""
+
+        def __call__(self, obs):
+            if self._cube is None:
+                self._giveup = abs(obs["cube_pose"][2] - 0.02) > 0.0035
+            return obs["joint_pos"] if self._giveup else super().__call__(obs)
+
+    from rll.condition import NOISE
+    main(["--runs-dir", str(tmp_path)], seeds=FIVE, conditions=(STANDARD, NOISE), reactive_factory=NeedsLittleNoise)
+    (folder,) = tmp_path.iterdir()
+    noise = json.loads((folder / "result.json").read_text())["conditions"][1]
+    assert noise["halvings"] >= 1 and noise["final"]["obs_noise"][0] < 0.01

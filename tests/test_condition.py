@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from rll.condition import STANDARD, TURNED
+from rll.condition import Condition, STANDARD, TURNED
 from rll.seeds import DEV_V2
 
 
@@ -100,3 +100,26 @@ def test_halving_a_push_halves_its_speed_and_leaves_the_step_range_alone():
 def test_raising_a_push_multiplies_its_speed_and_nothing_else():
     harder = PUSH.raised(1.5)
     assert harder.push_speed == pytest.approx((0.3, 0.3)) and harder.push_step == (20, 60) and harder.name == "push"
+
+
+# ---- A1-04: observation noise and delay ----
+from rll.condition import DELAY, NOISE
+
+
+def test_noise_and_delay_start_at_the_strengths_khoi_accepted_and_only_they_corrupt_the_observation():
+    assert NOISE.obs_noise == (0.01, 0.01) and DELAY.obs_delay == (2, 2)
+    assert NOISE.corrupts_observation and DELAY.corrupts_observation
+    assert not any(c.corrupts_observation for c in (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH))
+    d = STANDARD.draw(40_003)
+    assert (d.obs_noise, d.obs_delay) == (0.0, 0)
+
+
+def test_a_delay_is_drawn_as_a_whole_number_of_control_steps():
+    assert all(DELAY.draw(seed).obs_delay == 2 and isinstance(DELAY.draw(seed).obs_delay, int) for seed in DEV_V2[:10])
+    mixed = Condition("mixed", obs_delay=(0, 4))
+    assert {mixed.draw(seed).obs_delay for seed in DEV_V2} == {0, 1, 2, 3, 4}
+
+
+def test_halving_moves_noise_and_delay_toward_none():
+    assert NOISE.halved().obs_noise == (0.005, 0.005)
+    assert DELAY.halved().obs_delay == (1.0, 1.0) and DELAY.halved().halved().draw(40_000).obs_delay == 0

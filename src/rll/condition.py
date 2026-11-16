@@ -22,6 +22,8 @@ class Draw:
     push_step: int = 0                            # control step (counted from reset) at which the push lands
     push_angle: float = 0.0                       # horizontal direction of the push, radians from +x
     push_speed: float = 0.0                       # m/s given to the cube; 0 means no push
+    obs_noise: float = 0.0                        # std in metres of the noise on each axis of the observed cube position
+    obs_delay: int = 0                            # control steps the observed cube pose lags behind the true one
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,8 @@ class Condition:
     start_offset_rad: Range = (0.0, 0.0)         # added to each of the five arm joints at the home pose
     push_step: Range = field(default=(0, 0), metadata={"halves": False})   # when the push lands (a timing, not a strength)
     push_speed: Range = (0.0, 0.0)               # cube velocity in m/s (default: no push); the direction is always drawn
+    obs_noise: Range = (0.0, 0.0)                # Gaussian noise (std, metres) on the observed cube position
+    obs_delay: Range = (0, 0)                    # observation delay in control steps (whole steps; halving rounds down)
 
     def draw(self, seed: int) -> Draw:
         """One value per axis, always in the same order and always consuming the stream, so changing one axis's range
@@ -48,6 +52,8 @@ class Condition:
             push_step=int(rng.integers(int(self.push_step[0]), int(self.push_step[1]) + 1)),
             push_angle=float(rng.uniform(0.0, 2 * np.pi)),
             push_speed=float(rng.uniform(*self.push_speed)),
+            obs_noise=float(rng.uniform(*self.obs_noise)),
+            obs_delay=int(rng.integers(int(self.obs_delay[0]), int(self.obs_delay[1]) + 1)),
         )
 
     def halved(self) -> Condition:
@@ -76,6 +82,10 @@ class Condition:
         return self.push_speed != (0.0, 0.0)
 
     @property
+    def corrupts_observation(self) -> bool:
+        return self.obs_noise != (0.0, 0.0) or self.obs_delay != (0, 0)
+
+    @property
     def changes_the_model(self) -> bool:
         return any(a in self.changed_axes() for a in ("half_edge", "mass_scale", "friction_scale"))
 
@@ -86,3 +96,5 @@ SIZE = Condition("size", half_edge=(0.015, 0.025))
 HEAVY_SLIPPERY = Condition("heavy_slippery", mass_scale=(0.5, 3.0), friction_scale=(0.5, 1.5))
 START_POSE = Condition("start_pose", start_offset_rad=(-0.2, 0.2))
 PUSH = Condition("push", push_step=(20, 60), push_speed=(0.2, 0.2))
+NOISE = Condition("noise", obs_noise=(0.01, 0.01))
+DELAY = Condition("delay", obs_delay=(2, 2))

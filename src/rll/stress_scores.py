@@ -7,19 +7,19 @@ import argparse
 import json
 import sys
 from dataclasses import replace
-from datetime import datetime, timezone
 from pathlib import Path
 
 from teleop_il.evaluation import evaluate
 from teleop_il.expert import ExpertPolicy
 
-from rll.condition import HEAVY_SLIPPERY, PUSH, SIZE, STANDARD, START_POSE, TURNED, Condition
+from rll.condition import DELAY, HEAVY_SLIPPERY, NOISE, PUSH, SIZE, STANDARD, START_POSE, TURNED, Condition
 from rll.condition_env import ConditionEnv
 from rll.experts import AwareExpert, ReactiveExpert
 from rll.gate import Calibration, at_most_push_limit, calibrate, null_problems, passes, strengthen
+from rll.run_folder import new_run_folder
 from rll.seeds import DEV_V2
 
-CONDITIONS = (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH)
+CONDITIONS = (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH, NOISE, DELAY)
 
 
 def _range_text(c: Condition) -> str:
@@ -54,19 +54,6 @@ def _table(entries: list[dict], cals: list[Calibration]) -> str:
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)) for r in rows)
 
 
-def _new_folder(runs_dir: Path) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    for n in range(1, 1000):
-        folder = runs_dir / (f"{stamp}-stress-scores" if n == 1 else f"{stamp}-{n}-stress-scores")
-        try:
-            folder.mkdir()
-            return folder
-        except FileExistsError:
-            continue
-    raise RuntimeError("could not make a new run folder")
-
-
 def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=AwareExpert,
          reactive_factory=ReactiveExpert, reference_factory=ExpertPolicy) -> int:
     parser = argparse.ArgumentParser(prog="rll.stress_scores", description=__doc__)
@@ -76,9 +63,11 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=Aware
     cals, entries, ok = [], [], True
     for condition in conditions:
         start, raises, factory = condition, 0, expert_factory
+        reactive = condition.pushes or condition.corrupts_observation
         if condition.pushes:         # the push-strength rule first (written before the run), then the reactive expert
             start, raises, _ = strengthen(
                 condition, lambda c: evaluate(reference_factory(), seeds=seeds, env=ConditionEnv(c)))
+        if reactive:
             factory = reactive_factory
         cal = replace(calibrate(start, lambda c: evaluate(factory(), seeds=seeds, env=ConditionEnv(c))),
                       initial=condition)
@@ -91,10 +80,11 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=Aware
                 cal = replace(cal, status="failed")
         ok = ok and cal.status != "failed"
         cals.append(cal)
-        entries.append(_entry(cal, reference, problems, "reactive" if condition.pushes else "aware", raises))
+        entries.append(_entry(cal, reference, problems, "reactive" if reactive else "aware", raises))
 
     reactive_standard = None
-    if any(c.pushes for c in conditions):           # the reactive expert must also lift when nothing is pushed
+    # the reactive expert must also lift when nothing is pushed or corrupted
+    if any(c.pushes or c.corrupts_observation for c in conditions):
         r = evaluate(reactive_factory(), seeds=seeds, env=ConditionEnv(STANDARD))
         reactive_standard = {"successes": r.successes, "n": r.n, "ci": [r.ci_low, r.ci_high], "passed": passes(r)}
         ok = ok and reactive_standard["passed"]
@@ -103,7 +93,7 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, expert_factory=Aware
     if reactive_standard:
         table += (f"\nreactive expert on standard: {reactive_standard['successes']}/{reactive_standard['n']} "
                   f"({'pass' if reactive_standard['passed'] else 'FAIL'})")
-    folder = _new_folder(Path(args.runs_dir))
+    folder = new_run_folder(Path(args.runs_dir), "stress-scores")
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps(
         {"command": ["python", "-m", "rll.stress_scores", *(argv if argv is not None else sys.argv[1:])],
