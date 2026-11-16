@@ -1,7 +1,7 @@
 """A named stress condition: ranges per axis and a draw that is a pure function of the seed."""
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
@@ -19,6 +19,9 @@ class Draw:
     mass_scale: float = 1.0
     friction_scale: float = 1.0
     start_offset: tuple[float, ...] = (0.0,) * N_ARM_JOINTS
+    push_step: int = 0                            # control step (counted from reset) at which the push lands
+    push_angle: float = 0.0                       # horizontal direction of the push, radians from +x
+    push_speed: float = 0.0                       # m/s given to the cube; 0 means no push
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,8 @@ class Condition:
     mass_scale: Range = (1.0, 1.0)               # times the mass the cube's size gives it
     friction_scale: Range = (1.0, 1.0)           # times the cube's sliding friction
     start_offset_rad: Range = (0.0, 0.0)         # added to each of the five arm joints at the home pose
+    push_step: Range = field(default=(0, 0), metadata={"halves": False})   # when the push lands (a timing, not a strength)
+    push_speed: Range = (0.0, 0.0)               # cube velocity in m/s (default: no push); the direction is always drawn
 
     def draw(self, seed: int) -> Draw:
         """One value per axis, always in the same order and always consuming the stream, so changing one axis's range
@@ -40,23 +45,35 @@ class Condition:
             mass_scale=float(rng.uniform(*self.mass_scale)),
             friction_scale=float(rng.uniform(*self.friction_scale)),
             start_offset=tuple(float(v) for v in rng.uniform(*self.start_offset_rad, size=N_ARM_JOINTS)),
+            push_step=int(rng.integers(int(self.push_step[0]), int(self.push_step[1]) + 1)),
+            push_angle=float(rng.uniform(0.0, 2 * np.pi)),
+            push_speed=float(rng.uniform(*self.push_speed)),
         )
 
     def halved(self) -> Condition:
         """Every range at half its distance from the default (the fixed rule that makes a condition easier)."""
         changes = {}
         for f in fields(self):
-            if f.name == "name":
+            if f.name == "name" or not f.metadata.get("halves", True):
                 continue
             default = f.default[0]
             lo, hi = getattr(self, f.name)
             changes[f.name] = (default + (lo - default) / 2, default + (hi - default) / 2)
         return replace(self, **changes)
 
+    def raised(self, factor: float) -> Condition:
+        """The push speed times `factor` (the rule that makes a push harder; nothing else changes)."""
+        lo, hi = self.push_speed
+        return replace(self, push_speed=(lo * factor, hi * factor))
+
     def changed_axes(self) -> dict[str, Range]:
         """The axes whose range differs from the default (what a table or a result file needs to show)."""
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name != "name" and getattr(self, f.name) != f.default}
+
+    @property
+    def pushes(self) -> bool:
+        return self.push_speed != (0.0, 0.0)
 
     @property
     def changes_the_model(self) -> bool:
@@ -68,3 +85,4 @@ TURNED = Condition("turned", yaw_deg=(-45.0, 45.0))
 SIZE = Condition("size", half_edge=(0.015, 0.025))
 HEAVY_SLIPPERY = Condition("heavy_slippery", mass_scale=(0.5, 3.0), friction_scale=(0.5, 1.5))
 START_POSE = Condition("start_pose", start_offset_rad=(-0.2, 0.2))
+PUSH = Condition("push", push_step=(20, 60), push_speed=(0.2, 0.2))

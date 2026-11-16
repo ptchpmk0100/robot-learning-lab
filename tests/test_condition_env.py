@@ -135,3 +135,92 @@ def test_a_start_pose_offsets_the_five_arm_joints_and_leaves_the_gripper_and_the
         assert obs["joint_pos"][:5] == pytest.approx(expected, abs=1e-9)
         assert obs["joint_pos"][5] == pytest.approx(HOME_GRIPPER, abs=1e-9)
         assert obs["cube_pose"].tobytes() == plain.reset(seed)["cube_pose"].tobytes()
+
+
+# ---- A1-03: push ----
+from teleop_il.env import CONTROL_DT
+
+from rll.condition import PUSH
+
+
+def _hold_trace(condition, seed, steps):
+    """Cube poses after each of `steps` control steps with the arm held where it starts (the cube is the only mover)."""
+    env = ConditionEnv(condition)
+    obs = env.reset(seed)
+    hold, poses = obs["joint_pos"].copy(), []
+    for _ in range(steps):
+        poses.append(env.step(hold)["cube_pose"].copy())
+    return poses
+
+
+def _no_push(condition):
+    return Condition(condition.name, push_step=condition.push_step, push_speed=(0.0, 0.0))
+
+
+def test_a_push_moves_the_cube_at_the_drawn_step_and_at_no_other_step():
+    seed = DEV_V2[3]
+    d = PUSH.draw(seed)
+    pushed, rest = _hold_trace(PUSH, seed, d.push_step + 15), _hold_trace(_no_push(PUSH), seed, d.push_step + 15)
+    for k in range(d.push_step):                                        # before the drawn step: the same, bit for bit
+        assert pushed[k].tobytes() == rest[k].tobytes()
+    assert np.linalg.norm(pushed[d.push_step][:2] - rest[d.push_step][:2]) > 1e-3
+    settled = pushed[d.push_step + 5]
+    for later in pushed[d.push_step + 6:]:                              # one push only: afterwards the cube stays put
+        assert np.allclose(later[:2], settled[:2], atol=1e-6)
+
+
+def test_the_push_goes_in_the_drawn_horizontal_direction_and_stays_on_the_table():
+    for seed in DEV_V2[:6]:
+        d = PUSH.draw(seed)
+        trace = _hold_trace(PUSH, seed, d.push_step + 8)
+        start = trace[d.push_step - 1]
+        moved = trace[d.push_step + 7][:2] - start[:2]
+        assert math.atan2(moved[1], moved[0]) == pytest.approx(d.push_angle - 2 * math.pi * (d.push_angle > math.pi),
+                                                                abs=0.15)
+        assert abs(trace[d.push_step + 7][2] - start[2]) < 1e-3
+
+
+def test_a_stronger_push_moves_the_cube_further_but_never_faster_than_the_pushed_speed_allows():
+    seed = DEV_V2[0]
+    d = PUSH.draw(seed)
+    reach = {}
+    for speed in (0.2, 0.4, 0.8):
+        trace = _hold_trace(Condition("p", push_step=(d.push_step,) * 2, push_speed=(speed, speed)), seed, d.push_step + 8)
+        reach[speed] = float(np.linalg.norm(trace[-1][:2] - trace[d.push_step - 1][:2]))
+        assert 0 < reach[speed] <= speed * 8 * CONTROL_DT
+    assert reach[0.2] < reach[0.4] < reach[0.8]
+
+
+def test_the_same_seed_replays_the_same_push_and_a_reset_clears_the_step_count():
+    env = ConditionEnv(PUSH)
+    runs = []
+    for _ in range(2):
+        obs = env.reset(DEV_V2[1])
+        runs.append([env.step(obs["joint_pos"])["cube_pose"].tobytes() for _ in range(PUSH.draw(DEV_V2[1]).push_step + 5)])
+    assert runs[0] == runs[1]
+
+
+def test_restoring_a_snapshot_replays_the_push_when_it_is_still_to_come_and_never_repeats_it():
+    seed = DEV_V2[2]
+    k = PUSH.draw(seed).push_step
+    env = ConditionEnv(PUSH)
+    obs = env.reset(seed)
+    hold = obs["joint_pos"].copy()
+    for _ in range(k - 2):
+        env.step(hold)
+    before = env.snapshot()
+    first = [env.step(hold)["cube_pose"].tobytes() for _ in range(6)]
+    after = env.snapshot()                                              # the push has already happened
+    env.restore(before)
+    assert [env.step(hold)["cube_pose"].tobytes() for _ in range(6)] == first
+    env.restore(after)
+    settled = env.step(hold)["cube_pose"]
+    assert np.allclose(env.step(hold)["cube_pose"][:2], settled[:2], atol=1e-6)
+
+
+def test_a_push_never_changes_whether_success_is_read_from_state():
+    env = ConditionEnv(PUSH)
+    obs = env.reset(DEV_V2[0])
+    for _ in range(60):
+        obs = env.step(obs["joint_pos"])
+    assert env.success() is False and env.lift_height() == pytest.approx(0.0, abs=1e-3)

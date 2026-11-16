@@ -4,6 +4,8 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from teleop_il.evaluation import HoldPolicy
 from teleop_il.expert import ExpertPolicy
 
@@ -49,7 +51,7 @@ def test_the_module_runs_as_a_command_without_pythonpath():
 
 
 def test_the_command_covers_every_condition_of_the_slice_in_order():
-    assert [c.name for c in CONDITIONS] == ["standard", "turned", "size", "heavy_slippery", "start_pose"]
+    assert [c.name for c in CONDITIONS] == ["standard", "turned", "size", "heavy_slippery", "start_pose", "push"]
 
 
 def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_failing_the_run(tmp_path):
@@ -70,3 +72,48 @@ def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_fai
     turned = json.loads((folder / "result.json").read_text())["conditions"][1]
     assert code == 0
     assert (turned["status"], turned["halvings"], turned["final"]) == ("dropped", 3, {"yaw_deg": [-5.625, 5.625]})
+
+
+# ---- A1-03: push, the reactive expert and the push-strength rule ----
+from teleop_il.evaluation import HoldPolicy
+
+from rll.condition import PUSH
+from rll.experts import ReactiveExpert
+
+FIVE = DEV_V2[:5]
+
+
+def _push_run(tmp_path, **factories):
+    code = main(["--runs-dir", str(tmp_path)], seeds=FIVE, conditions=(STANDARD, PUSH), **factories)
+    (folder,) = tmp_path.iterdir()
+    return code, json.loads((folder / "result.json").read_text()), (folder / "table.txt").read_text()
+
+
+def test_push_is_gated_by_the_reactive_expert_after_the_strength_rule_and_standard_by_it_too(tmp_path):
+    code, result, table = _push_run(tmp_path)
+    push = result["conditions"][1]
+    assert code == 0 and push["name"] == "push" and push["status"] == "kept" and push["expert"] == "reactive"
+    assert push["successes"] == 5                                              # the reactive expert, 5 of 5
+    assert push["reference"]["successes"] * 100 <= 50 * push["reference"]["n"]    # the foundation expert needs reaction
+    assert 0 < push["raises"] <= 3 and push["initial"]["push_speed"] == [0.2, 0.2]
+    assert push["final"]["push_speed"][0] == pytest.approx(0.2 * 1.5 ** push["raises"])
+    assert push["null_problems"] == []
+    assert result["reactive_standard"]["successes"] == 5 and result["reactive_standard"]["passed"] is True
+    assert "reactive" in table and "push_speed" in table
+
+
+def test_a_push_the_foundation_expert_still_lifts_after_the_raises_fails_the_run_loudly(tmp_path):
+    code, result, _ = _push_run(tmp_path, reference_factory=ReactiveExpert)      # a "foundation" that follows the cube
+    push = result["conditions"][1]
+    assert code != 0 and push["status"] == "failed" and push["raises"] == 3
+
+
+def test_a_reactive_expert_that_cannot_lift_a_push_has_it_dropped_after_three_halvings_of_its_speed(tmp_path):
+    _, result, _ = _push_run(tmp_path, reactive_factory=HoldPolicy)
+    push = result["conditions"][1]
+    assert (push["status"], push["halvings"]) == ("dropped", 3)
+
+
+def test_a_reactive_expert_that_fails_on_standard_fails_the_run(tmp_path):
+    code, result, _ = _push_run(tmp_path, reactive_factory=HoldPolicy)
+    assert code != 0 and result["reactive_standard"]["passed"] is False

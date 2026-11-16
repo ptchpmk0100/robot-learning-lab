@@ -22,15 +22,34 @@ class ConditionEnv(Env):
         # MuJoCo takes contact friction from the higher-priority geom, so the grasp friction lives on the gripper's geoms
         self._grip_geoms = np.flatnonzero(m.geom_priority > m.geom_priority[self._cube_geom])
         self._grip_friction = m.geom_friction[self._grip_geoms, 0].copy()
+        self._draw = condition.draw(0)
+        self._control_steps = 0                                      # control steps taken since reset (times the push)
 
     def reset(self, seed: int) -> dict:
-        draw = self.condition.draw(seed)
+        draw = self._draw = self.condition.draw(seed)
+        self._control_steps = 0
         if self.condition.changes_the_model:
             self._apply_model(draw)
         obs = super().reset(seed)
         if self._apply_start_state(draw):
             obs = self._obs()
         return obs
+
+    def step(self, action) -> dict:
+        """One control step; a push gives the cube its horizontal velocity at the start of the drawn step."""
+        d = self._draw
+        if d.push_speed > 0.0 and self._control_steps == d.push_step:
+            v = self._cube_dofadr
+            self.data.qvel[v:v + 2] = d.push_speed * np.array([math.cos(d.push_angle), math.sin(d.push_angle)])
+        self._control_steps += 1
+        return super().step(action)
+
+    def snapshot(self) -> dict:
+        return {**super().snapshot(), "control_steps": self._control_steps}
+
+    def restore(self, snapshot: dict) -> None:
+        super().restore(snapshot)
+        self._control_steps = snapshot["control_steps"]
 
     def lift_height(self) -> float:
         """Height of the lowest point of the cube above the table, with the cube's true size."""

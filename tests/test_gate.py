@@ -58,3 +58,37 @@ def test_a_broken_harness_that_calls_every_episode_a_success_fails_loudly():
 
     problems = null_problems(AlwaysSucceeds(TURNED), DEV_V2[:10])
     assert any("do-nothing" in p for p in problems) and any("random" in p for p in problems)
+
+
+# ---- A1-03: the push-strength rule, written before the run ----
+from rll.condition import PUSH
+from rll.gate import PUSH_MAX_FOUNDATION, PUSH_MAX_RAISES, PUSH_RAISE_FACTOR, strengthen
+
+
+def test_the_push_strength_rule_is_the_one_written_before_the_run():
+    assert (PUSH_MAX_FOUNDATION, PUSH_RAISE_FACTOR, PUSH_MAX_RAISES) == (50, 1.5, 3)
+
+
+def _foundation_lifts_below_speed(limit: float):
+    return lambda c: _result(100 if c.push_speed[1] < limit else 10)
+
+
+def test_a_push_the_foundation_expert_already_fails_is_kept_at_the_starting_strength():
+    cond, raises, result = strengthen(PUSH, lambda c: _result(50))
+    assert (cond, raises, result.successes) == (PUSH, 0, 50)             # 50 of 100 is allowed, 51 is not
+
+
+def test_a_push_the_foundation_expert_still_lifts_is_raised_by_a_factor_of_1_5_until_it_does_not():
+    cond, raises, _ = strengthen(PUSH, _foundation_lifts_below_speed(0.4))
+    assert raises == 2 and cond.push_speed == pytest.approx((0.45, 0.45))     # 0.2, 0.3 lift; 0.45 does not
+
+
+def test_the_raising_stops_after_three_raises_and_reports_the_last_strength_tried():
+    cond, raises, result = strengthen(PUSH, lambda c: _result(100))
+    assert raises == 3 and cond.push_speed == pytest.approx((0.675, 0.675)) and result.successes == 100
+
+
+def test_the_rule_only_raises_it_never_loosens_the_gate():
+    seen = []
+    strengthen(PUSH, lambda c: seen.append(c.push_speed[1]) or _result(100))
+    assert seen == sorted(seen) and len(seen) == 4

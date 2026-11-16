@@ -12,6 +12,9 @@ GATE_MIN_SUCCESSES = 90          # expert lifts at least 90 of 100; scaled by n 
 MAX_HALVINGS = 3
 NULL_HOLD_PER_100 = 0            # do-nothing: 0 of 100
 NULL_RANDOM_PER_100 = 2          # random actions: at most 2 of 100
+PUSH_MAX_FOUNDATION = 50         # the unmodified expert may lift at most 50 of 100 on a push (it must need reaction)
+PUSH_RAISE_FACTOR = 1.5          # written before the run: while it lifts more, raise the push speed by this factor,
+PUSH_MAX_RAISES = 3              # at most this many times; the gate itself is never loosened
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,10 @@ class Calibration:
     halvings: int
     result: EvalResult           # the expert's result at `condition`
     status: str                  # "kept", "dropped" (physical condition still unsolved) or "failed" (standard)
+
+
+def at_most_push_limit(result: EvalResult) -> bool:
+    return result.successes * 100 <= PUSH_MAX_FOUNDATION * result.n
 
 
 def passes(result: EvalResult) -> bool:
@@ -40,6 +47,19 @@ def calibrate(condition: Condition, solve: Callable[[Condition], EvalResult]) ->
         if halvings == MAX_HALVINGS:
             return Calibration(condition, current, halvings, result, "dropped")
         current, halvings = current.halved(), halvings + 1
+
+
+def strengthen(condition: Condition, reference_solve: Callable[[Condition], EvalResult]
+               ) -> tuple[Condition, int, EvalResult]:
+    """The push-strength rule: while the unmodified expert (`reference_solve`) lifts more than 50 of 100, raise the push
+    speed by 1.5, at most three times. Returns the strength reached, the raises used and the unmodified expert's result
+    there. Raising only; the expert's own gate is judged afterwards and is never loosened."""
+    current, raises = condition, 0
+    while True:
+        result = reference_solve(current)
+        if at_most_push_limit(result) or raises == PUSH_MAX_RAISES:
+            return current, raises, result
+        current, raises = current.raised(PUSH_RAISE_FACTOR), raises + 1
 
 
 def null_problems(env, seeds) -> list[str]:

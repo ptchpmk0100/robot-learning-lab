@@ -1,6 +1,8 @@
 """S1: a condition and a seed fully determine what is drawn; ranges are literals Khoi accepted at G1."""
 from dataclasses import replace
 
+import pytest
+
 from rll.condition import STANDARD, TURNED
 from rll.seeds import DEV_V2
 
@@ -59,3 +61,42 @@ def test_halving_moves_every_axis_halfway_back_to_its_default():
     assert HEAVY_SLIPPERY.halved().mass_scale == (0.75, 2.0)
     assert HEAVY_SLIPPERY.halved().friction_scale == (0.75, 1.25)
     assert START_POSE.halved().start_offset_rad == (-0.1, 0.1)
+
+
+# ---- A1-03: push ----
+import math
+
+from rll.condition import PUSH
+
+
+def test_adding_the_push_axes_left_every_earlier_draw_where_it_was():
+    """Golden values printed by the code before the push axes existed (command: Condition.draw on seed 40003)."""
+    assert TURNED.draw(40_003).yaw_deg == -27.174816285817325
+    assert SIZE.draw(40_003).half_edge == 0.024279320557541652
+    d = HEAVY_SLIPPERY.draw(40_003)
+    assert (d.mass_scale, d.friction_scale) == (1.0334693996917026, 0.8400633288465443)
+    assert START_POSE.draw(40_003).start_offset[0] == -0.0426120479164942
+
+
+def test_push_starts_at_the_strength_khoi_accepted_and_standard_has_no_push():
+    assert PUSH.push_speed == (0.2, 0.2) and PUSH.push_step == (20, 60)
+    assert all(STANDARD.draw(seed).push_speed == 0.0 for seed in DEV_V2)
+    assert not STANDARD.pushes and not TURNED.pushes and PUSH.pushes
+
+
+def test_every_push_draw_is_a_whole_step_inside_the_range_with_any_horizontal_direction():
+    draws = [PUSH.draw(seed) for seed in DEV_V2]
+    assert all(isinstance(d.push_step, int) and 20 <= d.push_step <= 60 for d in draws)
+    assert min(d.push_step for d in draws) < 25 and max(d.push_step for d in draws) > 55
+    assert all(0.0 <= d.push_angle < 2 * math.pi and d.push_speed == 0.2 for d in draws)
+    assert min(d.push_angle for d in draws) < 0.5 and max(d.push_angle for d in draws) > 5.8
+
+
+def test_halving_a_push_halves_its_speed_and_leaves_the_step_range_alone():
+    half = PUSH.halved()
+    assert half.push_speed == (0.1, 0.1) and half.push_step == (20, 60)
+
+
+def test_raising_a_push_multiplies_its_speed_and_nothing_else():
+    harder = PUSH.raised(1.5)
+    assert harder.push_speed == pytest.approx((0.3, 0.3)) and harder.push_step == (20, 60) and harder.name == "push"

@@ -24,3 +24,37 @@ def test_the_aware_expert_reads_the_cube_size_from_the_observation_not_from_the_
     env, expert = ConditionEnv(Condition("small", half_edge=(0.015, 0.015))), AwareExpert()
     expert(env.reset(DEV_V2[0]))
     assert expert.cube_half_edge == 0.015
+
+
+# ---- A1-03: the reactive expert ----
+from teleop_il.expert import APPROACH_STEPS, DESCEND_STEPS, ExpertPolicy
+
+from rll.condition import PUSH, STANDARD
+from rll.experts import FOLLOW_UNTIL_STEP, ReactiveExpert
+
+HARD = Condition("hard_push", push_step=(20, 60), push_speed=(0.675, 0.675))       # 0.2 raised by 1.5 three times
+LATE = Condition("late_push", push_step=(70, 70), push_speed=(0.675, 0.675))       # lands during the descent
+
+
+def test_the_reactive_expert_follows_the_cube_until_the_gripper_starts_closing():
+    assert FOLLOW_UNTIL_STEP == APPROACH_STEPS + DESCEND_STEPS == 85
+
+
+def test_the_reactive_expert_lifts_a_strongly_pushed_cube_where_the_foundation_expert_mostly_does_not():
+    env = ConditionEnv(HARD)
+    assert evaluate(ReactiveExpert(), seeds=TWENTY, env=env).successes >= 18
+    assert evaluate(ExpertPolicy(), seeds=TWENTY, env=env).successes <= 10
+
+
+def test_the_reactive_expert_also_follows_a_cube_pushed_while_the_gripper_is_already_descending():
+    assert evaluate(ReactiveExpert(), seeds=TWENTY, env=ConditionEnv(LATE)).successes >= 18
+
+
+def test_the_reactive_expert_still_lifts_an_unpushed_cube():
+    assert evaluate(ReactiveExpert(), seeds=TWENTY, env=ConditionEnv(STANDARD)).successes >= 18
+
+
+def test_the_reactive_expert_reads_the_cube_size_from_the_observation_like_the_aware_expert():
+    env, expert = ConditionEnv(Condition("small", half_edge=(0.015, 0.015))), ReactiveExpert()
+    expert(env.reset(DEV_V2[0]))
+    assert expert.cube_half_edge == 0.015

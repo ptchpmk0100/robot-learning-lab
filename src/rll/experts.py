@@ -51,3 +51,17 @@ class AwareExpert(ExpertPolicy):
         q = self._arm.track(target, 8)
         q[5] = grip
         return q
+
+
+FOLLOW_UNTIL_STEP = APPROACH_STEPS + DESCEND_STEPS      # the step the gripper starts closing: the cube is followed until then
+
+
+class ReactiveExpert(AwareExpert):
+    """The aware expert that re-reads the cube's position from every observation until the gripper starts closing, so
+    a cube that is pushed while the gripper is open (hovering or descending) is followed. Afterwards the last position
+    read is kept. It reads only the observation, like a policy."""
+
+    def __call__(self, obs):
+        if self._cube is not None and self._step < FOLLOW_UNTIL_STEP:
+            self._cube = np.array(obs["cube_pose"][:3], float)
+        return super().__call__(obs)
