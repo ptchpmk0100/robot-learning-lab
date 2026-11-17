@@ -191,3 +191,55 @@ Kaggle, Colab or GPU build was used.
 - **The graph keeps a dynamic batch size.** A first version fixed it at 2 (built zeros and queries from the batch length); a
   test that runs the graph at batch sizes 1 and 37 caught it.
 - **Not done:** flow matching (C2), the three-design comparison (C3), image inputs, held-out scoring, C++ parity of the ACT graph.
+
+## Injected latency (D2)
+
+The rollout can make every chunk arrive late: a chunk requested from the observation of step t arrives at step t+k and is
+played from index k, anchored at the gripper position the network saw at the request; until the first chunk arrives the arm
+holds the pose it started in. Delays are whole 50 ms control steps of simulated time, 0 to 300 ms (0 to 6 steps); a value
+between steps is refused. Requests keep the plain policy's schedule (every step for the ensemble), so only latency changes,
+not network speed. This is not the stress suite's `delay` condition, which makes the *observed cube pose* old; here the
+observation is fresh and the answer is old. Code: `src/rll/delayed_policy.py`, `src/rll/latency_scores.py`.
+
+```
+env -u PYTHONPATH uv run python -m rll.latency_scores --policy <policy folder> [--policy ...]    # about 15-25 min per policy
+```
+
+It scores the standard task on development v2 seeds 40000-40099 at 0, 50, ..., 300 ms, runs the null checks, writes a new
+folder under `runs/`, and exits 0 only if the null checks pass and the 0 ms row equals the plain policy's seed for seed.
+A low score at a long delay is a measurement, not a failure. No new seed block; held-out seeds are not used.
+
+**Result** (verified: `rll.latency_scores` once per policy, exit 0 each, null checks pass, 0 ms row equal to the plain policy
+in every folder; lifts of 100 per delay, 0 / 50 / 100 / 150 / 200 / 250 / 300 ms; the exact command is in each `result.json`):
+
+| policy | 0 | 50 | 100 | 150 | 200 | 250 | 300 | folder |
+|---|---|---|---|---|---|---|---|---|
+| B2 robust MLP seed 0 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | `20261117T181345Z-latency-scores` |
+| B2 robust MLP seed 1 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | `20261117T181438Z-latency-scores` |
+| B2 robust MLP seed 2 | 100 | 100 | 100 | 100 | 99 | 98 | 98 | `20261117T181426Z-latency-scores` |
+| MLP (C1 control) | 100 | 100 | 100 | 100 | 100 | 100 | 100 | `20261117T181717Z-latency-scores` |
+| ACT seed 0 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | `20261117T182154Z-latency-scores` |
+| ACT seed 1 | 100 | 100 | 99 | 100 | 100 | 100 | 100 | `20261117T182231Z-latency-scores` |
+| ACT seed 2 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | `20261117T182150Z-latency-scores` |
+
+**What this says.** Up to 300 ms of pipelined latency costs these policies at most 2 lifts of 100 (B2 seed 2 from 200 ms),
+and the ACT seed 1 miss at 100 ms (99) sits between two 100s, so it reads as noise rather than a delay effect (claim: a
+reading of the table, not a test). The task is easy to delay: the cube is at rest, and chunks are 20 steps (1 s) long, so a
+6-step-old chunk still points at the right place. This does not show that latency is harmless: the model is pipelined (a new
+request every step, each arriving late), the standard task has no push or noise, and real asynchronous execution, where one
+inference runs at a time, is D3. A harder test of latency, where it costs something, needs a moving cube or a shorter chunk.
+
+### Why these choices
+- **Latency in the policy wrapper, not the environment.** The harness policy sees an observation and returns a command, so
+  a subclass of `PolicyV2` (no edit to the vendored foundation) can hold requests in flight; the environment stays frozen.
+  The cost is that the blend and hysteresis lines are a copy of `PolicyV2.__call__`; the test that the commands at delay 0
+  equal `PolicyV2`'s exactly, and the scorer's seed-for-seed check, are what keep the copy honest.
+- **Delay 0 must equal the plain policy.** The scorer fails if it does not, so a wrapper that changed behaviour at no delay
+  cannot produce a table.
+- **Settings the plain policy cannot play are refused.** A re-plan interval above the 20-step chunk crashes `PolicyV2`
+  (found in review: an extra trigger of mine hid that), and a delay of a whole chunk or more would hold the arm forever.
+- **Not done:** asynchronous execution (D3), real-time chunking (D4), latency combined with stress conditions, held-out
+  scoring. The review's lower findings were left: the policy loader and table code repeat their sibling `policy_scores`,
+  and the 0 ms check compares outcomes, not commands (commands are compared in the unit test).
+- **Review note.** The scoring ran on the first commits; review afterwards only added validation for settings outside the
+  scored range (ensemble, 0 to 6 steps), so no scored path changed.
