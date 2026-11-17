@@ -15,9 +15,9 @@ def _scorer(successes):
     return lambda onnx, seeds, m, execute: [i < successes for i in range(len(seeds))]
 
 
-def _run(tmp_path, successes, nulls=(), design="mlp"):
-    args = ["--design", design, "--data", DEMOS, "--seed", "0", "--epochs", "1", "--runs-dir", str(tmp_path / "runs")]
-    code = main(args, scorer=_scorer(successes), null_checks=lambda: list(nulls), limit=2)
+def _run(tmp_path, successes, nulls=(), design="mlp", data=DEMOS):
+    args = ["--design", design, "--data", str(data), "--seed", "0", "--epochs", "1", "--runs-dir", str(tmp_path / "runs")]
+    code = main(args, scorer=_scorer(successes), null_checks=lambda: list(nulls))
     (folder,) = (tmp_path / "runs").iterdir()
     return code, folder, json.loads((folder / "result.json").read_text())
 
@@ -49,3 +49,26 @@ def test_the_gate_seeds_are_the_development_block_and_overlap_no_training_or_hel
     assert list(DEV_SEEDS) == list(range(20_000, 20_100))
     for other in (set(range(10_000)), set(HELD_OUT_SEEDS), set(HELD_OUT_V2), set(DEV_V2)):
         assert set(DEV_SEEDS).isdisjoint(other)
+
+
+def test_a_scorer_that_returns_fewer_than_100_outcomes_fails_the_gate(tmp_path):
+    args = ["--design", "mlp", "--data", DEMOS, "--seed", "0", "--epochs", "1", "--runs-dir", str(tmp_path / "runs")]
+    code = main(args, scorer=lambda onnx, seeds, m, execute: [True] * 10, null_checks=lambda: [])
+    (folder,) = (tmp_path / "runs").iterdir()
+    assert code == 1 and not json.loads((folder / "result.json").read_text())["passed"]
+
+
+def test_training_on_fewer_than_80_demos_fails_the_gate_even_at_100_of_100(tmp_path):
+    from teleop_il.dataset import DatasetWriter, read_dataset
+    ds = read_dataset(DEMOS)
+    writer = DatasetWriter(tmp_path / "small")
+    for e in ds.episodes[:30]:
+        writer.add(e)
+    writer.close()
+    code, _, result = _run(tmp_path, 100, data=tmp_path / "small")
+    assert code == 1 and result["train_episodes"] < 80 and result["required_train_episodes"] == 80
+
+
+def test_the_real_null_checks_find_nothing_wrong_with_the_harness():
+    from rll.design_gate import default_null_checks
+    assert default_null_checks() == []

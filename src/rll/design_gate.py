@@ -1,7 +1,7 @@
 """`python -m rll.design_gate --design {mlp,act} --data EXPERT_DEMOS --seed N`: the expert-clone gate. Trains the design
 on the 80 training demos of the scripted-expert data, scores it on the development seeds 20000-20099 with the foundation's
 harness, runs the null checks, and compares the exported ONNX with PyTorch on recorded observations. Exit 0 only if it
-lifts at least 90 of 100, the null checks pass and ONNX agrees within 1e-4; a new folder under runs/ either way."""
+lifts at least 90 of 100 (exactly 100 seeds, trained on exactly 80 demos), the null checks pass and ONNX agrees within 1e-4; a new folder under runs/ either way."""
 from __future__ import annotations
 
 import argparse
@@ -13,11 +13,12 @@ from pathlib import Path
 
 import numpy as np
 
-from rll import train_design
+from rll import designs, train_design
 from rll.run_folder import new_run_folder
 
 REQUIRED = 90                 # of 100 development seeds (ticket 20, design gate of the foundation)
 ONNX_TOLERANCE = 1e-4
+TRAIN_EPISODES = 80           # the gate is defined on 80 demos; fewer or more is not this gate
 
 
 def default_scorer(onnx, seeds, m, execute):
@@ -41,9 +42,9 @@ def onnx_max_abs_diff(folder, model, data, episodes: int = 5) -> float:
     return float(np.abs(pv.OnnxPolicyV2(Path(folder) / "policy.onnx").actions(x) - pv.torch_actions(model, x)).max())
 
 
-def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks, limit=None) -> int:
+def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks) -> int:
     ap = argparse.ArgumentParser(prog="rll.design_gate", description=__doc__)
-    ap.add_argument("--design", required=True, choices=train_design.designs.NAMES)
+    ap.add_argument("--design", required=True, choices=designs.NAMES)
     ap.add_argument("--data", required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--epochs", type=int, default=200)
@@ -60,8 +61,6 @@ def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks, l
                   "--batch-size", str(args.batch_size), "--lr", str(args.lr), "--runs-dir", str(folder)]
     if args.width:
         train_argv += ["--width", str(args.width)]
-    if limit is not None:
-        train_argv += ["--train-episodes", str(limit)]
     policy, model, run = train_design.train_folder(train_design.parser().parse_args(train_argv), train_argv)
 
     seeds = list(DEV_SEEDS)
@@ -70,11 +69,12 @@ def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks, l
     low, high = wilson_interval(k, n)
     problems = null_checks()
     diff = onnx_max_abs_diff(policy, model, args.data)
-    passed = k * 100 >= REQUIRED * n and not problems and diff <= ONNX_TOLERANCE
+    passed = (n == len(DEV_SEEDS) and k * 100 >= REQUIRED * n and run["train_episodes"] == TRAIN_EPISODES
+              and not problems and diff <= ONNX_TOLERANCE)
     result = {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.design_gate",
                           *(argv if argv is not None else sys.argv[1:])],
               "design": args.design, "seed": args.seed, "data": args.data, "policy_folder": policy.name,
-              "train_episodes": run["train_episodes"], "parameters": run["parameters"], "seeds": [seeds[0], seeds[-1]],
+              "train_episodes": run["train_episodes"], "required_train_episodes": TRAIN_EPISODES, "parameters": run["parameters"], "seeds": [seeds[0], seeds[-1]],
               "n": n, "successes": k, "ci": [low, high], "per_seed": [bool(o) for o in outcomes],
               "required": REQUIRED, "null_problems": problems, "onnx_max_abs_diff": diff,
               "onnx_tolerance": ONNX_TOLERANCE, "training_seconds": run["seconds"],

@@ -36,3 +36,9 @@ def test_run_json_names_the_data_by_the_hash_of_its_manifest(tmp_path):
     run = json.loads((folder / "run.json").read_text())
     assert run["data"] == DEMOS
     assert run["data_manifest_sha256"] == hashlib.sha256((Path(DEMOS) / "manifest.json").read_bytes()).hexdigest()
+
+
+def test_training_leaves_the_data_untouched(tmp_path):
+    before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(DEMOS).iterdir()}
+    main(_args(tmp_path, "mlp"))
+    assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(DEMOS).iterdir()} == before

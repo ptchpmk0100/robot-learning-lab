@@ -73,8 +73,7 @@ def train_folder(args, argv=None):
 def main(argv=None) -> int:
     args = parser().parse_args(argv)
     folder, _, run = train_folder(args, argv)
-    x_rows, seconds = run["rows"], run["seconds"]
-    print(f"trained {args.design} seed {args.seed} on {x_rows} rows ({run['parameters']} parameters) in {seconds:.0f} s; "
+    print(f"trained {args.design} seed {args.seed} on {run['rows']} rows ({run['parameters']} parameters) in {run['seconds']:.0f} s; "
           f"written to {folder}")
     return 0
 
