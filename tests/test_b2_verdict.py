@@ -5,15 +5,13 @@ import json
 
 from rll.b2_verdict import main
 
-NAMES = ["standard", "size", "start_pose"]
 
-
-def _result(tmp_path, name, scores, passed=True):
-    """scores: {condition: [seed0, seed1, seed2]} out of 100."""
-    policies = [{"path": f"p{i}", "conditions": [{"name": c, "n": 100, "successes": scores[c][i], "null_problems": []}
-                                                 for c in NAMES]} for i in range(3)]
+def _result(tmp_path, name, scores, passed=True, *, seeds=(40000, 40099), n=100):
+    """scores: {condition: [seed0, seed1, seed2]} out of 100, in the shape rll.policy_scores writes."""
+    policies = [{"path": f"p{i}", "conditions": [{"name": c, "final": {}, "n": n, "successes": scores[c][i],
+                                                 "null_problems": []} for c in scores]} for i in range(3)]
     path = tmp_path / f"{name}.json"
-    path.write_text(json.dumps({"policies": policies, "passed": passed}))
+    path.write_text(json.dumps({"seeds": list(seeds), "n": n, "policies": policies, "passed": passed}))
     return str(path)
 
 
@@ -56,3 +54,40 @@ def test_inputs_that_do_not_match_are_an_input_error_not_a_verdict(tmp_path):
     other = tmp_path / "other.json"
     other.write_text(json.dumps({"policies": [{"path": "p", "conditions": []}], "passed": True}))
     assert main([_result(tmp_path, "base", BASE), str(other), "--runs-dir", str(tmp_path / "r")]) == 2
+
+
+GOOD = {"standard": [100] * 3, "size": [95] * 3, "start_pose": [97, 89, 94]}
+
+
+def _verdict(tmp_path, new_path):
+    return main([_result(tmp_path, "base", BASE), new_path, "--runs-dir", str(tmp_path / "r")])
+
+
+def test_a_missing_file_is_an_input_error(tmp_path):
+    assert _verdict(tmp_path, str(tmp_path / "no-such-file.json")) == 2
+
+
+def test_a_file_that_is_not_json_is_an_input_error(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json {")
+    assert _verdict(tmp_path, str(bad)) == 2
+
+
+def test_a_file_without_the_result_keys_is_an_input_error(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"policies": [{"path": "p"}] * 3, "passed": True}))      # no conditions, no seeds
+    assert _verdict(tmp_path, str(bad)) == 2
+
+
+def test_scores_without_a_standard_row_are_an_input_error_not_a_silent_pass(tmp_path):
+    no_standard = {k: v for k, v in GOOD.items() if k != "standard"}
+    base = _result(tmp_path, "base2", {k: v for k, v in BASE.items() if k != "standard"})
+    assert main([base, _result(tmp_path, "new2", no_standard), "--runs-dir", str(tmp_path / "r")]) == 2
+
+
+def test_scores_on_different_seeds_are_an_input_error(tmp_path):
+    assert _verdict(tmp_path, _result(tmp_path, "new", GOOD, seeds=(20000, 20099))) == 2
+
+
+def test_scores_with_a_different_number_of_episodes_are_an_input_error(tmp_path):
+    assert _verdict(tmp_path, _result(tmp_path, "new", GOOD, n=50)) == 2

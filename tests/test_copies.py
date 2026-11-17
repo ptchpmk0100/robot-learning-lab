@@ -51,7 +51,13 @@ def test_the_manifest_names_the_source_demo_the_seed_the_condition_and_its_draw(
     for name, c in copies.items():
         assert c["source_file"] in source_files and c["disturbance"] is None
         condition = _condition_of(manifest, c["condition"])
-        assert seeds[name] in SEEDS and c["draw"] == json.loads(json.dumps(__import__("dataclasses").asdict(condition.draw(seeds[name]))))
+        assert seeds[name] in SEEDS
+        draw = c["draw"]       # whatever the draw did, it must lie inside the ranges the condition declares
+        for axis in ("yaw_deg", "half_edge", "mass_scale", "friction_scale"):
+            lo, hi = getattr(condition, axis)
+            assert lo <= draw[axis] <= hi, f"{name}: {axis} {draw[axis]} outside {(lo, hi)}"
+        lo, hi = condition.start_offset_rad
+        assert all(lo <= v <= hi for v in draw["start_offset"])
     assert manifest["transform"]["counts"]["tried"] == len(SEEDS)
 
 

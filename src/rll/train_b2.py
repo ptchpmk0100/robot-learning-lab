@@ -18,6 +18,9 @@ from rll.copies import label_rows
 from rll.run_folder import new_run_folder
 
 
+EXECUTE = "ensemble"     # how rll.policy_scores plays the chunks. A scoring choice, not a property of the weights.
+
+
 @dataclass
 class TrainingSet:
     x: np.ndarray
@@ -91,7 +94,7 @@ def main(argv=None) -> int:
                        *(argv if argv is not None else sys.argv[1:])],
            "data": str(args.data), "old_copies": args.old_copies, "condition_copies": args.condition_copies,
            "recovery_copies": args.recovery_copies, "seed": args.seed, "epochs": args.epochs, "chunk": pv.CHUNK,
-           "hidden": 256, "m": pv.ENSEMBLE_M, "execute": "ensemble", "seconds": seconds, "losses": result.losses,
+           "hidden": result.model.net[0].out_features, "m": pv.ENSEMBLE_M, "execute": EXECUTE, "seconds": seconds, "losses": result.losses,
            "training_set": {k: (len(v) if isinstance(v, list) else v) for k, v in ts.report.items()}}
     (folder / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     print(f"trained seed {args.seed} on {ts.report['rows']} rows ({ts.report['masked_rows']} left out inside a "

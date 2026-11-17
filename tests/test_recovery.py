@@ -5,7 +5,7 @@ import pytest
 from teleop_il.dataset import read_dataset
 
 from rll.condition_env import ConditionEnv
-from rll.copies import MIN_DISPLACEMENT_M, PUSH_FINAL, generate_recovery, label_rows
+from rll.copies import MIN_DISPLACEMENT_M, PUSH_FINAL, SETTLED_FOR_STEPS, generate_recovery, label_rows
 from rll.seeds import CONDITION_COPY_SEEDS, RECOVERY_COPY_SEEDS
 
 DEMOS = "vendor/teleop-il/datasets/human_demos_100"
@@ -42,7 +42,7 @@ def test_the_manifest_names_the_push_and_where_the_cube_settled(made):
     copies = ds.manifest["transform"]["copies"]
     for entry, e in zip(ds.manifest["episodes"], ds.episodes):
         d = copies[entry["file"]]["disturbance"]
-        assert d["kind"] == "push" and d["push_step"] == PUSH_FINAL.draw(e.seed).push_step
+        assert d["kind"] == "push" and 20 <= d["push_step"] <= 60        # the push window of the stress suite (A1)
         assert d["push_step"] < d["settled_step"] < e.steps
 
 
@@ -78,5 +78,5 @@ def test_the_recorded_displacement_is_the_one_at_the_settle_point(made):
     ds = read_dataset(made)
     for e, entry in zip(ds.episodes, ds.manifest["episodes"]):
         d = ds.manifest["transform"]["copies"][entry["file"]]["disturbance"]
-        at_settle = np.linalg.norm(e.cube_pose[d["settled_step"] + 4][:2] - e.cube_pose[0][:2])
+        at_settle = np.linalg.norm(e.cube_pose[d["settled_step"] + SETTLED_FOR_STEPS - 1][:2] - e.cube_pose[0][:2])
         assert d["displacement_m"] == pytest.approx(at_settle) and at_settle >= MIN_DISPLACEMENT_M

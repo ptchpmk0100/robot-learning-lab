@@ -75,5 +75,8 @@ def test_the_command_writes_a_new_policy_folder_that_the_scorer_can_load(folders
     run = json.loads((first / "run.json").read_text())
     assert (first / "policy.onnx").exists() and (first / "policy.pt").exists()
     assert run["seed"] == 0 and run["m"] == 0.01 and run["training_set"]["masked_rows"] >= 1
+    import torch
+    weights = torch.load(first / "policy.pt")
+    assert run["hidden"] == weights["net.0.weight"].shape[0]      # run.json reports the width of the saved network
     assert score(["--policy", str(first), "--runs-dir", str(tmp_path / "scores")], seeds=DEV_V2[:1],
                  conditions=(STANDARD,)) == 0
