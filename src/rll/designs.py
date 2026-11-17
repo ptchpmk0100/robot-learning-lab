@@ -33,9 +33,10 @@ NAMES = tuple(_DESIGNS)
 
 
 def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHUNK, hidden: int | None = None, lr: float = 1e-3,
-          batch_size: int = 256) -> pv.TrainResult:
+          batch_size: int = 256, progress=None) -> pv.TrainResult:
     """Behaviour cloning of design `name` on features `x` and labels `y`; the loop of `teleop_il.policy_v2.train`
-    (same seeding order, batches and optimiser), so the MLP trains to the same weights."""
+    (same seeding order, batches and optimiser), so the MLP trains to the same weights. `progress(epoch, loss)`, if given,
+    is called after every epoch."""
     import torch
     design = _DESIGNS[name]
     torch.manual_seed(seed)
@@ -47,7 +48,7 @@ def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHU
     gen = torch.Generator().manual_seed(seed)
     with torch.no_grad():
         losses = [float(design.loss(model, xt, yt))]
-    for _ in range(epochs):
+    for epoch in range(1, epochs + 1):
         order = torch.randperm(len(xt), generator=gen)
         total, n = 0.0, 0
         for i in range(0, len(xt), batch_size):
@@ -58,5 +59,7 @@ def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHU
             opt.step()
             total, n = total + loss.item() * len(idx), n + len(idx)
         losses.append(total / n)
+        if progress:
+            progress(epoch, losses[-1])
     model.eval()
     return pv.TrainResult(model=model, losses=losses)

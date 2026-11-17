@@ -51,8 +51,13 @@ def train_folder(args, argv=None):
 
     x, y, n_demos = training_arrays(args.data, args.train_episodes)
     t0 = time.time()
+
+    def progress(epoch, loss):
+        if epoch % 10 == 0:
+            print(f"epoch {epoch}/{args.epochs} loss {loss:.4f} {time.time() - t0:.0f} s", file=sys.stderr, flush=True)
+
     result = designs.train(args.design, x, y, epochs=args.epochs, seed=args.seed, hidden=args.width,
-                           batch_size=args.batch_size, lr=args.lr)
+                           batch_size=args.batch_size, lr=args.lr, progress=progress)
     seconds = time.time() - t0
     folder = new_run_folder(Path(args.runs_dir), f"{args.design}-policy")
     torch.save(result.model.state_dict(), folder / "policy.pt")
