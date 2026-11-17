@@ -42,3 +42,11 @@ def test_training_leaves_the_data_untouched(tmp_path):
     before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(DEMOS).iterdir()}
     main(_args(tmp_path, "mlp"))
     assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(DEMOS).iterdir()} == before
+
+
+def test_training_prints_a_progress_line_every_10_epochs(tmp_path, capsys):
+    args = _args(tmp_path, "mlp")
+    args[args.index("--epochs") + 1] = "20"
+    main(args)
+    lines = [l for l in capsys.readouterr().err.splitlines() if l.startswith("epoch ")]
+    assert [l.split()[1] for l in lines] == ["10/20", "20/20"] and all("loss" in l and " s" in l for l in lines)
