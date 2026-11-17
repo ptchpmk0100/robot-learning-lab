@@ -35,6 +35,12 @@ def test_the_command_scores_the_policy_on_each_condition_and_writes_a_new_folder
     assert result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]
 
 
+def test_the_result_records_how_long_the_scoring_took(tmp_path):
+    _, (folder,) = _run(tmp_path, lambda path: ExpertPolicy())
+    seconds = json.loads((folder / "result.json").read_text())["seconds"]
+    assert isinstance(seconds, float) and 0 < seconds < 600       # four short episodes on two conditions
+
+
 POLICY = "vendor/teleop-il/models/state_policy_v2/copies_seed0"
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from teleop_il.evaluation import evaluate
@@ -50,6 +51,7 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, policy_factory=load_
     parser.add_argument("--conditions-from", help="a stress_scores result.json: score its conditions at their final ranges")
     parser.add_argument("--policy", action="append", required=True, help="a policy folder (repeatable)")
     args = parser.parse_args(argv)
+    started = time.time()
     if args.conditions_from:
         conditions = conditions_from_result(args.conditions_from)
 
@@ -71,7 +73,8 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, policy_factory=load_
     (folder / "result.json").write_text(json.dumps(
         {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.policy_scores",
                      *(argv if argv is not None else sys.argv[1:])],
-         "conditions_from": args.conditions_from, "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "policies": policies, "passed": ok}, indent=2) + "\n")
+         "conditions_from": args.conditions_from, "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "seconds": time.time() - started,
+         "policies": policies, "passed": ok}, indent=2) + "\n")
     print(table)
     print(f"{'PASS' if ok else 'FAIL'}: {folder}")
     return 0 if ok else 1
