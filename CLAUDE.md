@@ -25,3 +25,10 @@ Autopilot, one slice at a time, in this order: A1 stress suite, B2, C1, D2, E1, 
 P1 (M1 later), then depth. Run `/autopilot` from this folder for each slice; it grills, writes the plan, builds
 tests-first, reviews, and stops at its gates. Plans, PRDs, tickets and drafts stay local (`docs/research/` is
 gitignored) until Khoi says otherwise. Commit only code, tests, results, models and README.
+
+## Commits
+One meaningful commit per logical change (a fix with its test, a new module, a README section), tests green first,
+pushed to the working branch as it is made, so the GitHub history reads as what was found and fixed. Never one big
+upload. No AI attribution anywhere: no `Co-Authored-By`, no `Claude-Session`, no "Generated with". Before a push run
+`git log @{u}..HEAD --format=%B` and check. Ask first before a force-push, a merge into `main`, or deleting a branch
+or repo.
