@@ -28,7 +28,7 @@ def training_arrays(data, limit=None):
             np.vstack([pv.episode_labels(e) for e in episodes]), len(episodes))
 
 
-def main(argv=None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rll.train_design", description=__doc__)
     parser.add_argument("--design", required=True, choices=designs.NAMES)
     parser.add_argument("--data", required=True)
@@ -39,8 +39,11 @@ def main(argv=None) -> int:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--train-episodes", type=int, default=None, help="use at most this many training demos")
     parser.add_argument("--runs-dir", default="runs")
-    args = parser.parse_args(argv)
+    return parser
 
+
+def train_folder(args, argv=None):
+    """Train as `args` say and write the folder; returns (folder, trained model, run dict)."""
     import torch
     torch.set_num_threads(4)
     from teleop_il import policy_v2 as pv
@@ -64,7 +67,14 @@ def main(argv=None) -> int:
            "parameters": int(sum(p.numel() for p in result.model.parameters())),
            "seconds": seconds, "losses": result.losses}
     (folder / "run.json").write_text(json.dumps(run, indent=2) + "\n")
-    print(f"trained {args.design} seed {args.seed} on {len(x)} rows ({run['parameters']} parameters) in {seconds:.0f} s; "
+    return folder, result.model, run
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    folder, _, run = train_folder(args, argv)
+    x_rows, seconds = run["rows"], run["seconds"]
+    print(f"trained {args.design} seed {args.seed} on {x_rows} rows ({run['parameters']} parameters) in {seconds:.0f} s; "
           f"written to {folder}")
     return 0
 

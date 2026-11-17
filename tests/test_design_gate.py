@@ -1,0 +1,51 @@
+"""C1 seams S6 and S7: the expert-clone gate command exits 0 only when the design lifts at least 90 of 100 development
+seeds, the null checks pass and the exported network matches PyTorch; the gate seeds overlap nothing that trains."""
+import json
+
+import pytest
+from teleop_il.evaluation import DEV_SEEDS, HELD_OUT_SEEDS
+
+from rll.design_gate import main
+from rll.seeds import DEV_V2, HELD_OUT_V2
+
+DEMOS = "vendor/teleop-il/datasets/human_demos_100"     # stands in for the expert demos: the gate's logic is the same
+
+
+def _scorer(successes):
+    return lambda onnx, seeds, m, execute: [i < successes for i in range(len(seeds))]
+
+
+def _run(tmp_path, successes, nulls=(), design="mlp"):
+    args = ["--design", design, "--data", DEMOS, "--seed", "0", "--epochs", "1", "--runs-dir", str(tmp_path / "runs")]
+    code = main(args, scorer=_scorer(successes), null_checks=lambda: list(nulls), limit=2)
+    (folder,) = (tmp_path / "runs").iterdir()
+    return code, folder, json.loads((folder / "result.json").read_text())
+
+
+def test_90_of_100_passes(tmp_path):
+    code, folder, result = _run(tmp_path, 90)
+    assert code == 0 and result["passed"] and result["successes"] == 90 and result["n"] == 100
+    assert folder.name.endswith("-design-gate") and (folder / "table.txt").exists()
+
+
+def test_89_of_100_fails_with_a_nonzero_exit(tmp_path):
+    code, _, result = _run(tmp_path, 89)
+    assert code == 1 and not result["passed"] and result["required"] == 90
+
+
+def test_a_failed_null_check_fails_the_gate_even_at_100_of_100(tmp_path):
+    code, _, result = _run(tmp_path, 100, nulls=["random policy succeeded 5/100"])
+    assert code == 1 and result["null_problems"] == ["random policy succeeded 5/100"]
+
+
+def test_the_result_records_the_design_the_onnx_agreement_and_the_policy_folder(tmp_path):
+    code, folder, result = _run(tmp_path, 100, design="act")
+    assert result["design"] == "act" and result["onnx_max_abs_diff"] < 1e-4 and result["seeds"] == [20000, 20099]
+    assert (folder / result["policy_folder"] / "policy.onnx").exists()
+    assert result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]
+
+
+def test_the_gate_seeds_are_the_development_block_and_overlap_no_training_or_held_out_seed():
+    assert list(DEV_SEEDS) == list(range(20_000, 20_100))
+    for other in (set(range(10_000)), set(HELD_OUT_SEEDS), set(HELD_OUT_V2), set(DEV_V2)):
+        assert set(DEV_SEEDS).isdisjoint(other)
