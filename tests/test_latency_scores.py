@@ -87,7 +87,7 @@ def test_the_module_runs_as_a_command_without_pythonpath():
 
 
 def test_a_real_policy_folder_scores_through_the_real_delayed_policy(tmp_path):
-    folder = "runs/20261117T133035Z-design-gate/20261117T133058Z-mlp-policy"
+    folder = "vendor/teleop-il/models/state_policy_v2/copies_seed0"      # shipped with the pinned foundation
     code = main(["--runs-dir", str(tmp_path), "--policy", folder], seeds=DEV_V2[:2], levels_ms=(0, 300))
     (out,) = tmp_path.iterdir()
     policy = json.loads((out / "result.json").read_text())["policies"][0]

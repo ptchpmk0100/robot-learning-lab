@@ -63,7 +63,7 @@ def test_until_the_first_chunk_arrives_the_arm_holds_the_pose_it_started_in(exec
 
 def test_the_chunk_requested_at_step_zero_is_played_from_index_k_when_it_arrives_at_step_k():
     k = 4
-    out = run(make(DelayedPolicyV2, delay_steps=k, execute=100), steps=k + 2)       # one request only (re-plan every 100)
+    out = run(make(DelayedPolicyV2, delay_steps=k, execute=20), steps=k + 2)        # one request only (re-plan every 20, the chunk length)
     o0 = obs_at(0)["joint_pos"]
     chunk = network(observe(None, o0, None)[0])[0]
     # the target is where the gripper was at the request plus the move at index k, not the move at index 0
@@ -89,10 +89,35 @@ def test_a_longer_delay_changes_the_commands_and_the_hysteresis_still_applies():
 
 
 def test_reset_forgets_pending_chunks_and_the_held_pose():
+    """Episode two starts elsewhere and is cut short, so a leftover request, hold or chunk from episode one would show."""
     policy = make(DelayedPolicyV2, delay_steps=3)
-    first = run(policy, steps=10)
-    second = run(policy, steps=10)
-    assert np.array_equal(first, second)
+    run(policy, steps=2)                                  # ends with requests still on their way
+    fresh = make(DelayedPolicyV2, delay_steps=3)
+
+    def shifted(t):
+        return {**obs_at(t), "joint_pos": obs_at(t)["joint_pos"] + 0.3}
+
+    policy.reset()
+    fresh.reset()
+    got = np.array([policy(shifted(t)) for t in range(8)])
+    assert np.array_equal(got, np.array([fresh(shifted(t)) for t in range(8)]))
+    assert np.array_equal(got[0], shifted(0)["joint_pos"])             # holds the new start, not the old one
+
+
+def test_replanning_every_few_steps_still_pipelines_when_the_delay_is_longer_than_the_interval():
+    out = run(make(DelayedPolicyV2, delay_steps=6, execute=2), steps=14)
+    o = [obs_at(s)["joint_pos"] for s in range(14)]
+    chunk = lambda s: network(observe(None, o[s], None)[0])[0]
+    assert np.array_equal(out[5], o[0])                                              # nothing has arrived yet
+    assert np.allclose(out[6, :3], o[0][:3] + chunk(0)[6, :3])                       # the request of step 0, at index 6
+    assert np.allclose(out[8, :3], o[2][:3] + chunk(2)[6, :3])                       # the request of step 2 arrives at 8
+    assert np.allclose(out[9, :3], o[2][:3] + chunk(2)[7, :3])
+
+
+@pytest.mark.parametrize("kwargs", [{"delay_steps": 20}, {"delay_steps": 0, "execute": 21}, {"delay_steps": 0, "execute": 0}])
+def test_settings_the_plain_policy_cannot_play_are_refused(kwargs):
+    with pytest.raises(ValueError):
+        make(DelayedPolicyV2, **kwargs)
 
 
 @pytest.mark.parametrize("ms, steps", [(0, 0), (50, 1), (150, 3), (300, 6)])
