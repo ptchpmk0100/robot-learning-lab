@@ -138,3 +138,53 @@ slice that sets the camera accuracy budget, so that the policy's noise tolerance
   files scored on different seeds, episode counts or condition ranges, so a mismatch can never look like a pass.
 - **Not done:** noise-aware training, a held-out v2 score for the new policies, and Kaggle or Colab training (not needed:
   the local CPU was enough).
+
+## Swappable policy designs and an ACT-style transformer (C1)
+
+A policy design is a network and its loss behind one contract: raw state `(B, 6)` in, a raw chunk `(B, 20, 4)` out (moves in
+metres and a closed logit), normalisation inside, the contract of `teleop_il.policy_v2`. The harness policy, the ONNX export
+and the scorer therefore take any design unchanged. Two designs exist: `mlp` (the foundation's network, wrapped) and `act`
+(a transformer encoder-decoder trained as a conditional VAE; z = 0 and no chunk read at inference, so the graph is
+deterministic).
+
+The **expert-clone gate** (fixed in teleop-il ticket 20, unchanged): train on the 80 training demos of the scripted-expert
+data, then lift at least 90 of 100 development seeds 20000-20099, null checks passing, and the exported ONNX within 1e-4 of
+PyTorch. `rll.design_gate` exits 0 only if all three hold.
+
+```
+D=/home/pmkhoi/webcam-teleop-imitation/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val
+env -u PYTHONPATH uv run python -m rll.design_gate --design act --data $D --seed N       # N = 0, 1, 2; exit 0 pass, 1 fail
+env -u PYTHONPATH uv run python -m rll.design_gate --design mlp --data $D --seed 0       # control: the foundation's design
+env -u PYTHONPATH uv run python -m rll.train_design --design act --data DIR --seed N     # training only
+env -u PYTHONPATH uv run python -m rll.policy_latency --policy <policy folder>          # one ONNX call, median and p95
+```
+
+**Result** (verified: each `rll.design_gate` command above, exit 0, `result.json` in the folder named; 100 development seeds,
+null checks pass in every row; the first and only tuning cycle, nothing was changed after seeing a score):
+
+| design | seed | lifts of 100 (95% CI) | ONNX max difference | training | folder |
+|---|---|---|---|---|---|
+| mlp | 0 | 100 (0.96-1.00) | 9.2e-05 | 22 s | `runs/20261117T133035Z-design-gate` |
+| act | 0 | 100 (0.96-1.00) | 3.6e-05 | 2477 s | `runs/20261117T133138Z-design-gate` |
+| act | 1 | 97 (0.92-0.99) | 4.2e-05 | 3028 s | `runs/20261117T141427Z-design-gate` |
+| act | 2 | 100 (0.96-1.00) | 2.7e-05 | 2188 s | `runs/20261117T150555Z-design-gate` |
+
+Size and speed (verified: `rll.policy_latency` on the seed-0 folders, exit 0, `runs/20261117T154354Z-policy-latency` and
+`runs/20261117T154356Z-policy-latency`): the MLP has 88,144 parameters and takes a median 0.047 ms per call (p95 0.065);
+the ACT has 948,676 and takes 0.970 ms (p95 1.323), on the CPU provider of ONNX Runtime.
+
+**What this does and does not say.** The transformer clones the expert as well as the MLP does on this task (97 to 100 against
+100), at about 11 times the parameters, 20 times the time per call and 100 to 140 times the training time. On a 6-number
+state observation a transformer has little to add; the comparison that matters (stress conditions, three seeds each) is C3,
+and the image-input versions come later. The three misses of seed 1 were not analysed. Training ran on the local CPU; no
+Kaggle, Colab or GPU build was used.
+
+### Why these choices
+- **The seam is `rll.designs`, outside the frozen foundation.** Its training loop copies `teleop_il.policy_v2.train` (same
+  seeding order, batches, optimiser); a test checks the MLP trained through it equals the foundation's own output within 1e-6.
+- **The latent is dropped at inference (z = 0).** The exported graph takes the observation alone, so it keeps ONNX contract v2
+  and is deterministic. The KL term matters for that: with it off, a test run on 3 demos (scratch script, claim) scored 0.94
+  to 0.99 of the mean predictor's error with z = 0, against 0.53 to 0.57 with the KL weight at ACT's default of 10.
+- **The graph keeps a dynamic batch size.** A first version fixed it at 2 (built zeros and queries from the batch length); a
+  test that runs the graph at batch sizes 1 and 37 caught it.
+- **Not done:** flow matching (C2), the three-design comparison (C3), image inputs, held-out scoring, C++ parity of the ACT graph.
