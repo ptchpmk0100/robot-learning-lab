@@ -68,3 +68,73 @@ costs nothing (100/100 each), because the cube is at rest until pushed.
   the suite cannot change recorded results unnoticed.
 - **Not built yet:** an optional `--policy` argument on the command (ticket 30, once policy loading is defined), and any
   scoring of held-out v2.
+
+## Robust state policy (B2)
+
+The state policy of teleop-il (80 demos plus 626 transformed copies) scored 84/100 on `size` and 93/100 on `start_pose`.
+B2 retrains it with copies made under the stress conditions and with push-recovery copies, three training seeds, and
+scores it on the same conditions. The pass rule was fixed before any retrained number existed: on the mean of the three
+seeds, every condition whose baseline mean is under 90/100 must reach 90, `standard` loses at most 3 points, and the
+null checks pass. Only `size` was bound (baseline mean 84.0).
+
+```
+env -u PYTHONPATH uv run python -m rll.copies vendor/teleop-il/datasets/human_demos_100              # condition copies, seeds 2000-2999
+env -u PYTHONPATH uv run python -m rll.copies vendor/teleop-il/datasets/human_demos_100 --recovery   # recovery copies, seeds 3000-3999
+env -u PYTHONPATH uv run python -m rll.train_b2 --seed N --old-copies vendor/teleop-il/datasets/transformed_copies_798 \
+    --condition-copies <condition-copies>/dataset --recovery-copies <recovery-copies>/dataset            # N = 0, 1, 2
+env -u PYTHONPATH uv run python -m rll.policy_scores --conditions-from runs/20261116T162305Z-stress-scores/result.json --policy <folder> ...
+env -u PYTHONPATH uv run python -m rll.b2_verdict <baseline result.json> <new result.json>               # exit 0 pass, 10 fail, 2 inputs differ
+```
+
+Each command writes a new folder under `runs/`. Training took about 26 minutes per seed on the local CPU with the three
+seeds in parallel (verified: `seconds` in each `run.json`, e.g. 1562 s for seed 0).
+
+**Training data** (verified: `runs/20261116T182532Z-b2-policy/run.json`, identical for the three seeds): 80 demos, 626 old
+copies, 624 condition copies and 526 recovery copies, 256292 rows of which 1242 are left out (the rows inside a push).
+Only copies of the 80 training demos are used; the 20 validation demos have no copies in training. Condition copies keep
+797 of 1000 tries (`turned`, `size`, `heavy_slippery`, `start_pose`, 250 tries each); recovery copies keep 688 of 1000
+(verified: the `counts` in each dataset manifest).
+
+**Result** (verified: `rll.policy_scores`, exit 0 for both, 100 development v2 seeds 40000-40099 per cell, null checks pass
+in every row; baseline `runs/20261116T172821Z-policy-scores`, new `runs/20261117T101612Z-policy-scores`). Cells are the
+three training seeds, then the mean:
+
+| condition | baseline | new |
+|---|---|---|
+| standard | 100 100 100 → 100.0 | 100 100 100 → 100.0 |
+| turned | 100 100 99 → 99.7 | 100 100 100 → 100.0 |
+| size (bound) | 85 91 76 → 84.0 | 100 100 99 → **99.7** |
+| heavy_slippery | 100 100 100 → 100.0 | 100 100 100 → 100.0 |
+| start_pose | 97 89 94 → 93.3 | 100 95 98 → 97.7 |
+| push | 98 99 97 → 98.0 | 100 100 99 → 99.7 |
+| noise | 100 100 88 → 96.0 | 87 97 90 → 91.3 |
+| delay | 100 100 100 → 100.0 | 100 100 100 → 100.0 |
+
+**Verdict:** PASS (verified: `rll.b2_verdict` on the two files above, exit 0, `runs/20261117T102537Z-b2-verdict`). `size`
+rose from 84.0 to 99.7 and `standard` stayed at 100.0. The held-out v2 seeds 30000-30099 were not scored: B2 has no
+chosen configuration yet.
+
+**A cost we did not fix: noise.** The mean fell from 96.0 to 91.3 and one seed scored 87. The rule does not bind it (its
+baseline was above 90) and no noise data was trained. The drop is smaller than the spread between seeds inside either
+set (baseline 88 to 100, new 87 to 97), and the reactive expert itself lifts only 94/100 at this noise level, so we
+read it as within seed spread (claim: a reading of the table above, not a test). Noise-aware training is left for the
+slice that sets the camera accuracy budget, so that the policy's noise tolerance is measured before it is changed.
+
+### Why these choices
+- **Pass rule fixed first, and per-seed minima printed but not ruled on.** With three seeds of 100 episodes the mean is
+  the steadier number; the minima are shown so a bad seed cannot hide.
+- **Recovery copies are re-anchored, not replayed open loop.** The push lands at the drawn step, the path is blended over
+  10 steps to the settled cube, and the copy is kept only if the cube moved at least 2 cm at the settle point and then
+  lifts. Rows from the push step to the settle step are never labels, because the arm there is reacting to a cube the
+  demo never saw. Claim (earlier session, no command in this one): replaying the original path open loop under a push
+  lifted 19 of 60 copies.
+- **The displacement is measured at the settle point.** Claim (earlier session): a first version counted movement
+  during the grasp and 79 of 767 kept copies had never moved 2 cm; that run is discarded and not used.
+- **Copies store plain state, not environment snapshots.** Claim (earlier session): snapshots from the condition
+  environment did not survive the dataset round trip, so each episode stores plain state and replays from it.
+- **Noise and delay get no copies, push goes to recovery.** Noise and delay corrupt what the policy sees, not the path a
+  demo takes, so a transformed path cannot teach them.
+- **The verdict is a command, not a reading.** It exits 2 on unreadable files, a file without a `standard` row, or two
+  files scored on different seeds, episode counts or condition ranges, so a mismatch can never look like a pass.
+- **Not done:** noise-aware training, a held-out v2 score for the new policies, and Kaggle or Colab training (not needed:
+  the local CPU was enough).
