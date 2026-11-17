@@ -41,3 +41,19 @@ def test_the_mlp_through_the_interface_gives_the_output_of_the_foundations_own_t
     expected = pv.torch_actions(pv.train(three_demos, epochs=3, seed=7).model, x[:50])
     got = pv.torch_actions(designs.train("mlp", x, y, epochs=3, seed=7).model, x[:50])
     np.testing.assert_allclose(got, expected, atol=1e-6, rtol=0)
+
+
+def test_the_act_design_gives_the_same_output_every_time_for_the_same_observation(xy):
+    x, y = xy
+    model = designs.train("act", x, y, epochs=1, seed=0).model
+    first, second = pv.torch_actions(model, x[:20]), pv.torch_actions(model, x[:20])
+    np.testing.assert_array_equal(first, second)
+
+
+def test_the_act_design_trained_on_three_demos_beats_the_mean_move_on_them(xy):
+    x, y = xy
+    model = designs.train("act", x, y, epochs=40, seed=0, batch_size=32).model
+    moves = y[..., :3]
+    err = np.abs(pv.torch_actions(model, x)[..., :3] - moves).mean()
+    mean_err = np.abs(moves - moves.reshape(-1, 3).mean(0)).mean()      # what a policy that ignored the input would score
+    assert err < 0.75 * mean_err           # the MLP gets 0.57 of mean_err on the same budget; the gate judges real quality

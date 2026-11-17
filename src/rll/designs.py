@@ -12,6 +12,7 @@ from teleop_il import policy_v2 as pv
 
 class _Mlp:
     """The foundation's state MLP and its loss (L1 on normalised moves plus binary cross-entropy on the closed logit)."""
+    default_width = 256
 
     @staticmethod
     def build(x_mean, x_std, y_mean, y_std, chunk, hidden):
@@ -25,11 +26,13 @@ class _Mlp:
         return (out[..., :3] - target_moves).abs().mean() + torch.nn.BCEWithLogitsLoss()(out[..., 3], y[..., 3])
 
 
-_DESIGNS = {"mlp": _Mlp}
+from rll.act_design import Act
+
+_DESIGNS = {"mlp": _Mlp, "act": Act}
 NAMES = tuple(_DESIGNS)
 
 
-def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHUNK, hidden: int = 256, lr: float = 1e-3,
+def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHUNK, hidden: int | None = None, lr: float = 1e-3,
           batch_size: int = 256) -> pv.TrainResult:
     """Behaviour cloning of design `name` on features `x` and labels `y`; the loop of `teleop_il.policy_v2.train`
     (same seeding order, batches and optimiser), so the MLP trains to the same weights."""
@@ -38,7 +41,7 @@ def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHU
     torch.manual_seed(seed)
     moves = y[..., :3].reshape(-1, 3)
     model = design.build(x.mean(0), np.maximum(x.std(0), pv._X_FLOOR), moves.mean(0),
-                         np.maximum(moves.std(0), pv._Y_FLOOR), chunk, hidden)
+                         np.maximum(moves.std(0), pv._Y_FLOOR), chunk, hidden or design.default_width)
     xt, yt = torch.from_numpy(x.astype(np.float32)), torch.from_numpy(y.astype(np.float32))
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     gen = torch.Generator().manual_seed(seed)
