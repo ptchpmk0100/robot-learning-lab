@@ -149,7 +149,8 @@ deterministic).
 
 The **expert-clone gate** (fixed in teleop-il ticket 20, unchanged): train on the 80 training demos of the scripted-expert
 data, then lift at least 90 of 100 development seeds 20000-20099, null checks passing, and the exported ONNX within 1e-4 of
-PyTorch. `rll.design_gate` exits 0 only if all three hold.
+PyTorch. `rll.design_gate` exits 0 only if all three hold, and only if it trained on exactly 80 demos and scored exactly 100
+seeds (checks added in review; the four runs below satisfy them: `train_episodes` 80 and `n` 100 in each `result.json`).
 
 ```
 D=/home/pmkhoi/webcam-teleop-imitation/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val
@@ -160,7 +161,8 @@ env -u PYTHONPATH uv run python -m rll.policy_latency --policy <policy folder>  
 ```
 
 **Result** (verified: each `rll.design_gate` command above, exit 0, `result.json` in the folder named; 100 development seeds,
-null checks pass in every row; the first and only tuning cycle, nothing was changed after seeing a score):
+null checks pass in every row; gate cycle 1 of the budget of 3 passed on the first run, and the network and its training
+settings were not changed after any gate score; the exact command of each row is in the `command` field of its `result.json`):
 
 | design | seed | lifts of 100 (95% CI) | ONNX max difference | training | folder |
 |---|---|---|---|---|---|
@@ -183,8 +185,9 @@ Kaggle, Colab or GPU build was used.
 - **The seam is `rll.designs`, outside the frozen foundation.** Its training loop copies `teleop_il.policy_v2.train` (same
   seeding order, batches, optimiser); a test checks the MLP trained through it equals the foundation's own output within 1e-6.
 - **The latent is dropped at inference (z = 0).** The exported graph takes the observation alone, so it keeps ONNX contract v2
-  and is deterministic. The KL term matters for that: with it off, a test run on 3 demos (scratch script, claim) scored 0.94
-  to 0.99 of the mean predictor's error with z = 0, against 0.53 to 0.57 with the KL weight at ACT's default of 10.
+  and is deterministic. The KL term matters for that. Claim (a scratch script run before the gate, not kept in the repo, so
+  not reproducible from it): on 3 demos with it off, the z = 0 prediction had 0.94 to 0.99 of the mean predictor's error,
+  against 0.53 to 0.57 with the KL weight at ACT's default of 10 (the MLP: 0.57). The overfit test's 0.75 limit comes from this.
 - **The graph keeps a dynamic batch size.** A first version fixed it at 2 (built zeros and queries from the batch length); a
   test that runs the graph at batch sizes 1 and 37 caught it.
 - **Not done:** flow matching (C2), the three-design comparison (C3), image inputs, held-out scoring, C++ parity of the ACT graph.
