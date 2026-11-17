@@ -15,7 +15,7 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   overlap these and gets a test that says so.
 - Every stage writes a new folder under `runs/`; no `rm`, no overwrite in place.
 - Every reported number cites the command that prints it; claims are labelled `verified (command, exit N)` or
-  `claim (source)`.
+  `claim (source)`. A claim that rests on a scratch script keeps that script and its command in the repo, or is dropped.
 - Null checks (do-nothing 0/100, random at most 2/100) must pass wherever a new scoring path is added.
 - Python commands run as `env -u PYTHONPATH uv run ...`. Local GPU is a GTX 1650 (4 GB): real training goes to free
   Kaggle or Colab (each upload is a fresh ask). No paid compute, no hardware purchase.
@@ -30,5 +30,6 @@ gitignored) until Khoi says otherwise. Commit only code, tests, results, models 
 One meaningful commit per logical change (a fix with its test, a new module, a README section), tests green first,
 pushed to the working branch as it is made, so the GitHub history reads as what was found and fixed. Never one big
 upload. No AI attribution anywhere: no `Co-Authored-By`, no `Claude-Session`, no "Generated with". Before a push run
-`git log @{u}..HEAD --format=%B` and check. Ask first before a force-push, a merge into `main`, or deleting a branch
+`git log @{u}..HEAD --format=%B | grep -iE '^co-authored-by|^claude-session|generated with'` and expect no output (match
+trailers, not the word "claude": the filename `CLAUDE.md` appears in honest subject lines). Ask first before a force-push, a merge into `main`, or deleting a branch
 or repo.
