@@ -57,3 +57,13 @@ def test_the_act_design_trained_on_three_demos_beats_the_mean_move_on_them(xy):
     err = np.abs(pv.torch_actions(model, x)[..., :3] - moves).mean()
     mean_err = np.abs(moves - moves.reshape(-1, 3).mean(0)).mean()      # what a policy that ignored the input would score
     assert err < 0.75 * mean_err           # the MLP gets 0.57 of mean_err on the same budget; the gate judges real quality
+
+
+def test_every_design_exports_to_onnx_that_matches_pytorch_within_1e_4_on_recorded_observations(xy, tmp_path):
+    x, y = xy
+    for name in designs.NAMES:
+        model = designs.train(name, x, y, epochs=1, seed=0).model
+        path = pv.export_onnx(model, tmp_path / f"{name}.onnx")
+        for batch in (x[:1], x[:37]):                       # the graph takes any batch size
+            np.testing.assert_allclose(pv.OnnxPolicyV2(path).actions(batch), pv.torch_actions(model, batch),
+                                       atol=1e-4, rtol=0, err_msg=name)

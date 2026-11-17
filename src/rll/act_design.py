@@ -47,11 +47,12 @@ class ActNet(nn.Module):
     def _decode(self, obs_n, z):
         tokens = torch.stack([self.latent_in(z), self.state_in(obs_n)], dim=1) + self.enc_pos
         memory = self.encoder(tokens)
-        return self.out(self.decoder(self.queries.expand(len(obs_n), -1, -1), memory))
+        queries = self.queries + torch.zeros_like(obs_n[:, :1, None])      # (B, chunk, d); B stays a dynamic dimension
+        return self.out(self.decoder(queries, memory))
 
     def normalized(self, obs):                       # inference: z = 0, nothing but the observation is read
         obs_n = (obs - self.x_mean) / self.x_std
-        return self._decode(obs_n, torch.zeros(len(obs_n), LATENT, dtype=obs_n.dtype))
+        return self._decode(obs_n, torch.zeros_like(obs_n[:, :1]).repeat(1, LATENT))
 
     def forward(self, obs):                          # raw observation in; moves in metres and the closed logit out
         out = self.normalized(obs)
