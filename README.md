@@ -308,3 +308,73 @@ turned (readings up to 0.52) and was moved to 0.65, which gave the table above.
   reported, not gated), a test that could not fail (`success` read from the estimate; now discriminating) and untested
   grasp-phase occlusion (now tested). After these fixes the scorer stayed unchanged; the estimator changed three times, each time with
   a new full scoring.
+
+## Teleop quality numbers (F1)
+
+How well does the webcam teleop track a hand, measured against the simulator instead of by eye? `rll.teleop_quality` scores
+a session log (the `--log` of the live demo, `.npz`) with four numbers and a replay check:
+
+```
+env -u PYTHONPATH uv run python -m rll.teleop_quality runs/f1-session/ruler-3.npz
+```
+
+It writes a new folder under `runs/` (`result.json`, `table.txt`) and exits 0 only if every gate below holds and no marker
+problem is found. The gates were written down before any real number was seen and were not changed afterwards.
+
+| Number | Gate | What is compared |
+|---|---|---|
+| Controller error | median <= 3 mm (p95 reported) | commanded gripper target against `ee`, MuJoCo's own gripper position read live |
+| Ruler scale | 0.7-1.4 arm cm per hand cm, per axis; 5 usable repeats; repeats within 30% of their mean | a hand move of exactly 10 cm (marked with keys 1/2 left-right, 3/4 up-down) against the arm's move |
+| Lag | <= 100 ms | `teleop_il.diagnose.estimate_lag_s`, hand against gripper |
+| Standing jitter | <= 1 mm rms | the gripper while the hand is held still (keys 5/6) |
+| Replay | the targets must reproduce exactly | landmarks fed through `Teleop` again |
+
+**Result** (verified: `env -u PYTHONPATH uv run python -m rll.teleop_quality runs/f1-session/ruler-3.npz`, exit 1,
+`runs/20261118T142840Z-teleop-quality`; log of 2536 frames, 164.6 s, 15.4 FPS; its SHA-256 is in `result.json`; `runs/` is not
+in the repository, so the log is not either):
+
+| | gate | measured | |
+|---|---|---|---|
+| Controller error, median (p95) | <= 3 mm | 1.50 mm (11.70 mm), 2323 frames | pass |
+| Lag | <= 100 ms | 10 ms left-right, 0 ms up-down | pass |
+| Replay targets against the log | exact | 0.000000 mm | pass |
+| Standing jitter | <= 1 mm | **1.62 mm** rms over 375 frames | **fail** |
+| Ruler scale | 0.7-1.4 | **not measured** | the scorer refuses, see below |
+
+- **The command exits 1 and F1 is a partial result.** Jitter is above its gate, and the ruler scale was not measured.
+  Neither gate was loosened and the still stretch was not recorded again to look for a pass. Why the jitter is 1.62 mm
+  (landmark noise that the One-Euro filter passes, the way the hand was held, or the low frame rate are all untested
+  candidates) was not isolated.
+- **The ruler scale is unmeasured because the scorer refused to print one.** The scorer needs the markers to read
+  1, 2, 1, 2 ... once per repeat; the third session logged `2121212121212121212121` (a press at both ends of every stroke,
+  and no `1` before the first `2`), and the scorer printed that instead of a scale. Separately, Khoi could not keep the
+  ruler in place for the whole session, so the hand moves were not held to 10 cm (claim: Khoi, after the session; the
+  scorer cannot check a distance, it relies on the person). A scale from that log would not have been a measurement. The
+  ruler check of ticket 05 therefore stays open.
+- **The simulator side is exact, the replayed gripper is not.** Replaying the landmarks reproduces every commanded target
+  (0 mm). The replayed gripper differs from the logged one (median 0.20 mm, p95 14.46 mm, max 46.74 mm on this log) because
+  the time the live loop gave the physics is not in the log; that is why controller error reads the logged `ee` and the
+  replayed gripper is only a timing cross-check, not gated.
+- **Frame rate.** This session ran at 15.4 FPS and the demo's own recording-mode check (>= 25 FPS) printed FAIL; the
+  earlier sessions ran at 15.7 and 21.6 FPS (claim: the demo's summary line in the terminal, not in `result.json`). The
+  lag and error numbers are for that frame rate.
+
+**How it got here** (verified: each folder is one run of the command above on the named log, exit 1).
+`ruler-1` (`runs/20261118T104505Z-teleop-quality`) had only two usable marker pairs, no up-down marker and an `n` press that
+reset the arm. Scoring it showed that a repeat which reached a workspace limit mid-move was counted, because only the frame
+of the second press was checked; that was fixed (its own commit, with the test written first) and the whole move is now
+checked. `ruler-2` (`runs/20261118T112627Z-teleop-quality`) mixed left-right and up-down repeats under one key pair
+(`121212122121`), so the scorer was changed to one key pair per block (1/2, 3/4, 5/6) and to refuse a pair whose arm moved
+more along the other axis. Re-scoring `ruler-2` with that mapping fails loudly (`runs/20261118T114822Z-teleop-quality`).
+The third session is the table above.
+
+### Why these choices
+- **The simulator is the ground truth.** `ee` is read from MuJoCo during the session, not recomputed, so controller error does
+  not depend on the replay's timing.
+- **Every number has a gate before it has a value,** and a marker problem makes the command fail instead of printing a scale.
+- **Null checks.** In the tests: a still hand with the markers pressed fails the scale gate and shows jitter under 0.1 mm;
+  shuffled markers fail the scale gate; a log without markers still reports its controller error but fails; tampered targets
+  fail the replay (21 tests, `tests/test_teleop_quality.py`). On the real sessions the shuffled-markers null check could not
+  run on `ruler-3`, because no valid marker order was found.
+- **Not done:** the ruler scale (needs the ruler fixed to the desk and one press per end), a repeat of the jitter stretch,
+  any change to the teleop code (`vendor/teleop-il` is frozen), lift runs, held-out seeds.
