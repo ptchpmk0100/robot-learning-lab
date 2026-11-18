@@ -126,7 +126,9 @@ _SETTLE_FRAMES = 5          # the hand is held still before each marker; the pos
 
 def _pose_at(log: dict[str, np.ndarray], frame: int) -> tuple[np.ndarray, np.ndarray]:
     window = slice(max(frame - _SETTLE_FRAMES + 1, 0), frame + 1)
-    return log["ee"][window].mean(axis=0), log["filtered"][window, :2].mean(axis=0)
+    image = log["filtered"][window, :2]
+    image = image[~np.isnan(image).any(axis=1)]                          # frames in which the hand was not seen have no image position
+    return log["ee"][window].mean(axis=0), image.mean(axis=0) if len(image) else np.full(2, np.nan)
 
 
 AXIS_KEYS = {"left_right": ("1", "2"), "up_down": ("3", "4")}    # start mark, far mark: one pair per block
@@ -191,8 +193,11 @@ def ruler_problems(ruler: dict) -> list[str]:
             problems.append(f"{axis}: scale {mean:.2f} outside {SCALE_BAND[0]}-{SCALE_BAND[1]} arm cm per hand cm")
         if r["spread"] > SCALE_SPREAD_MAX:
             problems.append(f"{axis}: repeats spread {r['spread']:.2f} of the mean, more than {SCALE_SPREAD_MAX}")
-        if not float(np.mean(r["m_per_image"])) > 0:
-            problems.append(f"{axis}: the arm moves against the hand (metres per image {np.mean(r['m_per_image']):.2f})")
+        seen = [m for m in r["m_per_image"] if np.isfinite(m)]
+        if not seen:
+            problems.append(f"{axis}: the hand was not seen at any marker, so the gain per image cannot be read")
+        elif not float(np.mean(seen)) > 0:
+            problems.append(f"{axis}: the arm moves against the hand (metres per image {np.mean(seen):.2f})")
     return problems
 
 
@@ -230,7 +235,7 @@ def _table(result: dict) -> str:
         if r["n"]:
             lines.append(f"ruler {axis}: {r['n']} repeats (clipped {r['clipped']}), scale "
                          f"{' '.join(f'{v:.2f}' for v in r['scale'])}, mean {np.mean(r['scale']):.2f}, spread {r['spread']:.2f}, "
-                         f"m per image {np.mean(r['m_per_image']):.2f}   gate: {SCALE_BAND[0]}-{SCALE_BAND[1]}, spread <= {SCALE_SPREAD_MAX}")
+                         f"m per image {np.nanmean(r['m_per_image']) if np.isfinite(r['m_per_image']).any() else float('nan'):.2f}   gate: {SCALE_BAND[0]}-{SCALE_BAND[1]}, spread <= {SCALE_SPREAD_MAX}")
         else:
             lines.append(f"ruler {axis}: no usable repeats (clipped {r['clipped']})")
     rp = result["replay"]

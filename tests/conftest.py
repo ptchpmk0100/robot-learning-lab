@@ -21,7 +21,6 @@ class _Result:
 
 def hand_landmarks(u: float, v: float, size: float = 0.2):
     """21 MediaPipe-style points: the wrist at (u, v), the palm points a fixed `size` of the image away."""
-    pts = [(u, v)] * 21
     pts = [(u + size * (i % 5 - 2) / 4, v - size * (1 + i // 5) / 4) for i in range(21)]
     pts[0] = (u, v)
     return [_Point(x, y) for x, y in pts], [_Point(0.01 * (i % 5), 0.01 * (i // 5)) for i in range(21)]

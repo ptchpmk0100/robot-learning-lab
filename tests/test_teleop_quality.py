@@ -101,7 +101,7 @@ def test_the_lag_is_how_long_the_arm_trails_the_hand(make_session_log):
 
 
 # ---- seam 3: ruler_scale -------------------------------------------------------------------------------------------
-from rll.teleop_quality import ruler_scale  # noqa: E402
+from rll.teleop_quality import ruler_problems, ruler_scale  # noqa: E402
 
 
 def _ruler_session(repeats=5):
@@ -184,6 +184,32 @@ def test_a_pair_whose_arm_moved_along_the_other_axis_is_an_error_not_a_scale(rul
 def test_an_arm_that_moves_the_wrong_way_shows_as_a_negative_metres_per_image(ruler_log):
     flipped = {**ruler_log, "ee": ruler_log["ee"] * np.array([1.0, -1.0, 1.0])}
     assert np.mean(ruler_scale(flipped)["left_right"]["m_per_image"]) < -0.5
+
+
+def _hand_lost(log, frames):
+    lost = {**log, "filtered": log["filtered"].copy()}
+    lost["filtered"][frames] = np.nan
+    return lost
+
+
+def test_one_lost_frame_at_a_marker_does_not_spoil_the_repeat(ruler_log):
+    """Real session ruler-3, frame 1935: the hand was not seen in the frame of a '4' press."""
+    lost = _hand_lost(ruler_log, marker_frames(ruler_log, "2")[0])
+    m = ruler_scale(lost)["left_right"]["m_per_image"]
+    assert np.all(np.isfinite(m)) and abs(np.mean(m) - 0.6) < 0.01
+
+
+def test_a_hand_that_was_not_seen_at_some_markers_is_not_reported_as_an_arm_moving_against_the_hand(ruler_log):
+    twos = marker_frames(ruler_log, "2")
+    lost = _hand_lost(ruler_log, np.concatenate([np.arange(f - 6, f + 1) for f in twos[:2]]))      # two repeats: no picture at all
+    r = ruler_scale(lost)
+    assert np.isnan(r["left_right"]["m_per_image"]).sum() == 2
+    assert not [p for p in ruler_problems(r) if "against" in p or "nan" in p]
+
+
+def test_a_hand_never_seen_at_a_marker_is_reported_as_such(ruler_log):
+    problems = ruler_problems(ruler_scale(_hand_lost(ruler_log, slice(None))))
+    assert any("not seen" in p for p in problems) and not any("against" in p for p in problems)
 
 
 # ---- seam 4: the command -----------------------------------------------------------------------------------------
