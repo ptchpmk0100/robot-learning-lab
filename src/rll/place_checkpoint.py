@@ -24,10 +24,15 @@ from rll.seeds import HELD_OUT_V2
 MIN_PER_100 = 50                 # the roadmap's check for G1: policy at least 50 of 100 held-out
 
 
+def _same(path) -> str:
+    """One spelling of a folder (`./a`, `a` and its absolute path are the same policy)."""
+    return str(Path(path).resolve())
+
+
 def _scored_before(runs_dir: Path) -> set[str]:
     done: set[str] = set()
     for result in runs_dir.glob("*-place-checkpoint/result.json"):
-        done |= {p["path"] for p in json.loads(result.read_text())["policies"]}
+        done |= {_same(p["path"]) for p in json.loads(result.read_text())["policies"]}
     return done
 
 
@@ -40,10 +45,14 @@ def main(argv=None, *, seeds=HELD_OUT_V2, policy_factory=load_place_policy) -> i
     if not set(seeds) <= set(HELD_OUT_V2):
         parser.error("only the held-out v2 block 30000-30099 is scored here")
     dev = Path(args.dev_result)
-    if not dev.is_file() or json.loads(dev.read_text()).get("passed") is not True:
+    dev_data = json.loads(dev.read_text()) if dev.is_file() else {}
+    if dev_data.get("passed") is not True:
         parser.error(f"{dev} is not a passed place_scores result: choose on development v2 first")
+    unchosen = [p for p in args.policy if _same(p) not in {_same(q["path"]) for q in dev_data.get("policies", [])}]
+    if unchosen:
+        parser.error(f"not scored in {dev}, so not chosen on development v2: {', '.join(unchosen)}")
     runs_dir = Path(args.runs_dir)
-    again = sorted(set(args.policy) & _scored_before(runs_dir))
+    again = sorted(p for p in args.policy if _same(p) in _scored_before(runs_dir))
     if again:
         parser.error(f"already scored at a checkpoint (once per chosen configuration): {', '.join(again)}")
     started = time.time()
@@ -51,9 +60,11 @@ def main(argv=None, *, seeds=HELD_OUT_V2, policy_factory=load_place_policy) -> i
     problems = null_problems(PlaceEnv(), seeds)
     policies = []
     for path in args.policy:
-        r = evaluate(policy_factory(path), seeds=seeds, env=PlaceEnv())
-        policies.append({"path": path, "n": r.n, "successes": r.successes, "ci": [r.ci_low, r.ci_high],
-                         "meets_bar": lifts_at_least(r.successes, r.n, MIN_PER_100)})
+        result = evaluate(policy_factory(path), seeds=seeds, env=PlaceEnv())
+        policies.append({"path": path, "n": result.n, "successes": result.successes,
+                         "ci": [result.ci_low, result.ci_high],
+                         "failed_seeds": [int(s) for s, ok in zip(seeds, result.per_seed) if not ok],
+                         "meets_bar": lifts_at_least(result.successes, result.n, MIN_PER_100)})
     ok = not problems and all(p["meets_bar"] for p in policies)
 
     rows = [("policy", "places", "95% CI", "bar 50/100")] + [

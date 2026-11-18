@@ -27,8 +27,12 @@ from rll.seeds import DEV_V2
 GATE_MIN_PER_100 = 90            # the roadmap's check for G1: expert at least 90 of 100
 
 
-def _entry(result) -> dict:
-    return {"n": result.n, "successes": result.successes, "ci": [result.ci_low, result.ci_high]}
+def _entry(result, seeds=None) -> dict:
+    """The counts of a result; with `seeds`, also which of them failed (so a score is never a bare number)."""
+    entry = {"n": result.n, "successes": result.successes, "ci": [result.ci_low, result.ci_high]}
+    if seeds is not None:
+        entry["failed_seeds"] = [int(seed) for seed, ok in zip(seeds, result.per_seed) if not ok]
+    return entry
 
 
 def _table(expert: dict, lift: dict, problems: list[str], policies: list[dict]) -> str:
@@ -51,7 +55,7 @@ def main(argv=None, *, seeds=DEV_V2, expert_factory=PlaceExpert, policy_factory=
     problems = null_problems(PlaceEnv(), seeds)
     expert = evaluate(expert_factory(), seeds=seeds, env=PlaceEnv())
     lift = evaluate(ExpertPolicy(), seeds=seeds, env=PlaceEnv())
-    policies = [{"path": path, **_entry(evaluate(policy_factory(path), seeds=seeds, env=PlaceEnv()))} for path in args.policy]
+    policies = [{"path": path, **_entry(evaluate(policy_factory(path), seeds=seeds, env=PlaceEnv()), seeds)} for path in args.policy]
     gate_ok = lifts_at_least(expert.successes, expert.n, GATE_MIN_PER_100)
     ok = gate_ok and not problems and lift.successes == 0
 
@@ -63,7 +67,7 @@ def main(argv=None, *, seeds=DEV_V2, expert_factory=PlaceExpert, policy_factory=
                      *(argv if argv is not None else sys.argv[1:])],
          "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "seconds": time.time() - started,
          "gate": {"expert_min_per_100": GATE_MIN_PER_100, "foundation_lift_expert_max": 0},
-         "expert": _entry(expert), "policies": policies, "foundation_lift_expert": _entry(lift), "null_problems": problems,
+         "expert": _entry(expert, seeds), "policies": policies, "foundation_lift_expert": _entry(lift), "null_problems": problems,
          "gate_ok": gate_ok, "passed": ok}, indent=2) + "\n")
     print(table)
     print(f"{'PASS' if ok else 'FAIL'}: {folder}")

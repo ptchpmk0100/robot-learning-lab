@@ -14,7 +14,8 @@ FEW = HELD_OUT_V2[:4]
 @pytest.fixture
 def dev_result(tmp_path):
     path = tmp_path / "dev.json"
-    path.write_text(json.dumps({"passed": True, "seeds": [40000, 40099], "n": 100}))
+    path.write_text(json.dumps({"passed": True, "seeds": [40000, 40099], "n": 100,
+                                "policies": [{"path": p} for p in ("a", "b", "c", "strong", "weak")]}))
     return path
 
 
@@ -69,3 +70,32 @@ def test_a_missing_or_failed_development_result_is_refused(tmp_path):
     failed.write_text(json.dumps({"passed": False}))
     with pytest.raises(SystemExit):
         _run(tmp_path, failed)
+
+
+def test_the_same_folder_written_another_way_is_still_a_second_checkpoint(tmp_path, dev_result):
+    assert _run(tmp_path, dev_result, policies=("a",)) == 0
+    for again in ("./a", str(__import__("pathlib").Path("a").resolve())):
+        with pytest.raises(SystemExit):
+            _run(tmp_path, dev_result, policies=(again,))
+    assert len(list((tmp_path / "runs").iterdir())) == 1
+
+
+def test_a_policy_the_development_result_never_scored_is_refused(tmp_path, dev_result):
+    with pytest.raises(SystemExit):
+        _run(tmp_path, dev_result, policies=("a", "never-scored"))
+    assert not (tmp_path / "runs").exists() or list((tmp_path / "runs").iterdir()) == []
+
+
+def test_a_development_result_without_policies_chooses_nothing(tmp_path):
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps({"passed": True}))
+    with pytest.raises(SystemExit):
+        _run(tmp_path, bare, policies=("a",))
+
+
+def test_the_failed_seeds_of_every_policy_are_in_the_result(tmp_path, dev_result):
+    factory = lambda path: HoldPolicy() if path == "weak" else PlaceExpert()
+    _run(tmp_path, dev_result, policies=("strong", "weak"), factory=factory)
+    (folder,) = (tmp_path / "runs").iterdir()
+    strong, weak = json.loads((folder / "result.json").read_text())["policies"]
+    assert strong["failed_seeds"] == [] and weak["failed_seeds"] == list(FEW)

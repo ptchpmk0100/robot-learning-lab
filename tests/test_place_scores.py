@@ -74,3 +74,10 @@ def test_a_policy_that_places_is_counted_from_simulator_state(tmp_path):
     main(["--runs-dir", str(tmp_path), "--policy", "p"], seeds=FEW, policy_factory=lambda path: PlaceExpert())
     (folder,) = tmp_path.iterdir()
     assert json.loads((folder / "result.json").read_text())["policies"][0]["successes"] == 4
+
+
+def test_the_failed_seeds_of_the_expert_and_of_each_policy_are_in_the_result(tmp_path):
+    main(["--runs-dir", str(tmp_path), "--policy", "p"], seeds=FEW, policy_factory=lambda path: HoldPolicy())
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    assert result["expert"]["failed_seeds"] == [] and result["policies"][0]["failed_seeds"] == list(FEW)
