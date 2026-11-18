@@ -155,6 +155,17 @@ def test_a_repeat_whose_target_hit_the_workspace_limit_is_left_out_and_counted_a
     assert r["left_right"]["n"] == 4 and r["left_right"]["clipped"] == 1 and r["up_down"]["n"] == 5
 
 
+def test_a_repeat_whose_target_sat_on_the_workspace_limit_during_the_move_is_clipped_even_if_it_left_the_limit_by_the_end_marker(ruler_log):
+    """Real session ruler-1: the target sat on the z ceiling for seconds and was 0.3 mm below it at the '2' marker, because
+    the controller shifts its reference at the limit so the hand can come back at once. The arm travelled 4 cm, not 11."""
+    from teleop_il.teleop import TeleopConfig
+    ones, twos = marker_frames(ruler_log, "1"), marker_frames(ruler_log, "2")
+    edited = {**ruler_log, "target": ruler_log["target"].copy()}
+    edited["target"][ones[5] + 3:twos[5] - 3, 2] = TeleopConfig().high[2]             # the first up-down repeat, mid-move
+    r = ruler_scale(edited)
+    assert r["up_down"]["n"] == 4 and r["up_down"]["clipped"] == 1 and r["left_right"]["n"] == 5
+
+
 def test_an_arm_that_moves_the_wrong_way_shows_as_a_negative_metres_per_image(ruler_log):
     flipped = {**ruler_log, "ee": ruler_log["ee"] * np.array([1.0, -1.0, 1.0])}
     assert np.mean(ruler_scale(flipped)["left_right"]["m_per_image"]) < -0.5

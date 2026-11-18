@@ -134,7 +134,7 @@ def ruler_scale(log: dict[str, np.ndarray], ruler_m: float = RULER_M) -> dict:
     that follows (hand at the far mark); the axis is the one the arm moved most along. The scale of a repeat is the arm's
     travel divided by the ruler distance (1.0 = arm and hand move the same distance). `m_per_image` is the arm's travel
     per image width (left-right) or height (up-down), signed so that the design gain (0.6, 0.5) comes out positive.
-    A repeat whose target reached the workspace limit is left out and counted in `clipped`: the arm could not follow."""
+    A repeat whose target reached the workspace limit at any frame between its markers is left out and counted in `clipped`: the arm could not follow."""
     cfg = TeleopConfig()
     marks = sorted([(int(i), "1") for i in marker_frames(log, "1")] + [(int(i), "2") for i in marker_frames(log, "2")])
     if [k for _, k in marks] != ["1", "2"] * (len(marks) // 2):
@@ -144,8 +144,8 @@ def ruler_scale(log: dict[str, np.ndarray], ruler_m: float = RULER_M) -> dict:
         (ee_a, img_a), (ee_b, img_b) = _pose_at(log, start), _pose_at(log, end)
         d_arm, d_img = ee_b - ee_a, img_b - img_a
         axis = "left_right" if abs(d_arm[1]) >= abs(d_arm[2]) else "up_down"
-        target = log["target"][end]
-        if np.any(target <= np.array(cfg.low) + 1e-9) or np.any(target >= np.array(cfg.high) - 1e-9):
+        move = log["target"][start:end + 1]                  # the controller shifts its reference at a limit, so the
+        if np.any(move <= np.array(cfg.low) + 1e-9) or np.any(move >= np.array(cfg.high) - 1e-9):    # end frame can look free
             out[axis]["clipped"] += 1
             continue
         arm, image = (d_arm[1], d_img[0]) if axis == "left_right" else (d_arm[2], -d_img[1])
