@@ -438,6 +438,13 @@ The expert finishes in 206 to 221 of the 300 control steps (verified: `env -u PY
 about 600 s each on the local CPU; the exact command is in each `run.json`). The development budget was 3 cycles; cycle 1
 already cleared the bar, so nothing was changed and cycles 2 and 3 were not used.
 
+**Where the policies fail** (verified: `env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/place_failures.py runs/20261118T184121Z-place-scores/result.json`,
+exit 0; the same scoring repeated after the review fixes, same 96 / 96 / 96, which lists each policy's failed seeds). The
+three scores are not the same four seeds: 40022 and 40095 fail for all three, 40001 and 40010 for two, 40067 and 40077 for one.
+Four of those six seeds have the cube and target 8.2 to 8.9 cm apart, near the 8 cm minimum, while only 22 of the 100 seeds are
+under 10 cm apart (median 12.8 cm). So the policies fail most where the target is closest to the cube. The scripted expert
+places all of them. Why was not isolated (claim: a reading of six seeds, not a test).
+
 **Held-out v2 (30000-30099): not scored yet.** It is scored once, by `rll.place_checkpoint`, after the review.
 
 ### Why these choices
