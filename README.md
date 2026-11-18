@@ -10,8 +10,25 @@ verified step at a time: stress testing, data generation, policy designs, deploy
 git clone --recurse-submodules <this repo>
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
-env -u PYTHONPATH uv run pytest
+env -u PYTHONPATH uv run pytest                  # everything, about 17 minutes
+env -u PYTHONPATH uv run pytest -m 'not slow'    # without the 6 slowest tests, about 13 minutes
 ```
+
+## Progress
+
+One thin, verified level per development path, in the order A1, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2, P1.
+Each result and the command that prints it are in the section linked.
+
+| Slice | What it adds | Result | Section |
+|---|---|---|---|
+| A1 | Named stress conditions, expert gate, null checks | merged | [Stress suite](#stress-suite-a1) |
+| B2 | Retraining with condition and recovery copies | PASS: `size` 84.0 to 99.7, `standard` 100.0; the mean fell on noise (96.0 to 91.3) | [Robust state policy](#robust-state-policy-b2) |
+| C1 | Swappable policy designs, ACT-style transformer | gate passed: mlp 100, act 100, 97, 100 of 100 | [Policy designs](#swappable-policy-designs-and-an-act-style-transformer-c1) |
+| D2 | Injected latency, 0 to 300 ms | seven policies scored | [Injected latency](#injected-latency-d2) |
+| E1 | Cube position from the camera | six of eight rows lift 96-100 of 100; the gate fails on two ACT seeds | [Camera estimator](#cube-position-from-the-camera-e1) |
+| F1 | Teleop quality numbers | controller error 1.50 mm and lag pass; jitter 1.62 mm fails; ruler scale not measured | [Teleop quality](#teleop-quality-numbers-f1) |
+| G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
+| H1 to P1 | reinforcement learning, ROS 2, safety, language, physics, benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
