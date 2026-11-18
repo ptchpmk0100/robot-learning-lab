@@ -137,6 +137,7 @@ def test_opening_the_gripper_and_lifting_away_turns_the_same_state_into_a_placed
     assert env.is_placed()
 
 
+@pytest.mark.slow
 def test_do_nothing_scores_zero_of_100_and_the_foundation_lift_expert_zero_of_100_on_dev_style_seeds(env):
     seeds = PLACE_DEMO_SEEDS
     assert evaluate(HoldPolicy(), seeds=seeds, env=env).successes == 0

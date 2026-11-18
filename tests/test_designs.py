@@ -50,6 +50,7 @@ def test_the_act_design_gives_the_same_output_every_time_for_the_same_observatio
     np.testing.assert_array_equal(first, second)
 
 
+@pytest.mark.slow
 def test_the_act_design_trained_on_three_demos_beats_the_mean_move_on_them(xy):
     x, y = xy
     model = designs.train("act", x, y, epochs=40, seed=0, batch_size=32).model

@@ -43,6 +43,7 @@ def test_a_cube_tipped_45_degrees_about_x_has_its_lowest_corner_at_the_hand_comp
     assert env.lift_height() == pytest.approx(0.05 - CUBE_HALF * math.sqrt(2), abs=1e-9)
 
 
+@pytest.mark.slow
 def test_standard_gives_the_frozen_envs_outcome_on_every_development_v1_seed():
     mine = evaluate(ExpertPolicy(), seeds=DEV_SEEDS, env=ConditionEnv(STANDARD))
     frozen = evaluate(ExpertPolicy(), seeds=DEV_SEEDS, env=Env())

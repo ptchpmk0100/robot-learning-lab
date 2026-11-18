@@ -1,4 +1,5 @@
 """S2: the condition-aware expert, judged through the harness (success read from simulator state)."""
+import pytest
 from teleop_il.evaluation import evaluate
 
 from rll.condition import START_POSE, Condition
@@ -40,6 +41,7 @@ def test_the_reactive_expert_follows_the_cube_until_the_gripper_starts_closing()
     assert FOLLOW_UNTIL_STEP == APPROACH_STEPS + DESCEND_STEPS == 85
 
 
+@pytest.mark.slow
 def test_the_reactive_expert_lifts_a_strongly_pushed_cube_where_the_foundation_expert_mostly_does_not():
     env = ConditionEnv(HARD)
     assert evaluate(ReactiveExpert(), seeds=TWENTY, env=env).successes >= 18

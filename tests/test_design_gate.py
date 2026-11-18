@@ -38,6 +38,7 @@ def test_a_failed_null_check_fails_the_gate_even_at_100_of_100(tmp_path):
     assert code == 1 and result["null_problems"] == ["random policy succeeded 5/100"]
 
 
+@pytest.mark.slow
 def test_the_result_records_the_design_the_onnx_agreement_and_the_policy_folder(tmp_path):
     code, folder, result = _run(tmp_path, 100, design="act")
     assert result["design"] == "act" and result["onnx_max_abs_diff"] < 1e-4 and result["seeds"] == [20000, 20099]
@@ -69,6 +70,7 @@ def test_training_on_fewer_than_80_demos_fails_the_gate_even_at_100_of_100(tmp_p
     assert code == 1 and result["train_episodes"] < 80 and result["required_train_episodes"] == 80
 
 
+@pytest.mark.slow
 def test_the_real_null_checks_find_nothing_wrong_with_the_harness():
     from rll.design_gate import default_null_checks
     assert default_null_checks() == []
