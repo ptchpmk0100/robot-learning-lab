@@ -1,0 +1,77 @@
+"""`python -m rll.place_checkpoint --dev-result FILE --policy DIR [--policy DIR ...]`: the G1 checkpoint. The policies that
+were chosen on development v2 are scored once on held-out v2 (30000-30099) and nothing is chosen from the numbers.
+
+Exit 0 only if every policy places the cube in at least 50 of 100 seeds (the roadmap's G1 check) and the null checks pass on
+the held-out seeds. Guards, so the block stays clean: `--dev-result` must be a passed `place_scores` result (the choice was
+made there); a policy folder that an earlier checkpoint in the same runs folder already scored is refused (once per chosen
+configuration); only the held-out v2 block is accepted. Writes a new folder under runs/."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from teleop_il.evaluation import evaluate
+
+from rll.gate import lifts_at_least, null_problems
+from rll.place import PlaceEnv
+from rll.place_policy import load_place_policy
+from rll.run_folder import new_run_folder
+from rll.seeds import HELD_OUT_V2
+
+MIN_PER_100 = 50                 # the roadmap's check for G1: policy at least 50 of 100 held-out
+
+
+def _scored_before(runs_dir: Path) -> set[str]:
+    done: set[str] = set()
+    for result in runs_dir.glob("*-place-checkpoint/result.json"):
+        done |= {p["path"] for p in json.loads(result.read_text())["policies"]}
+    return done
+
+
+def main(argv=None, *, seeds=HELD_OUT_V2, policy_factory=load_place_policy) -> int:
+    parser = argparse.ArgumentParser(prog="rll.place_checkpoint", description=__doc__)
+    parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
+    parser.add_argument("--dev-result", required=True, help="the passed place_scores result.json that chose the policies")
+    parser.add_argument("--policy", action="append", required=True, help="a train_place folder (repeatable)")
+    args = parser.parse_args(argv)
+    if not set(seeds) <= set(HELD_OUT_V2):
+        parser.error("only the held-out v2 block 30000-30099 is scored here")
+    dev = Path(args.dev_result)
+    if not dev.is_file() or json.loads(dev.read_text()).get("passed") is not True:
+        parser.error(f"{dev} is not a passed place_scores result: choose on development v2 first")
+    runs_dir = Path(args.runs_dir)
+    again = sorted(set(args.policy) & _scored_before(runs_dir))
+    if again:
+        parser.error(f"already scored at a checkpoint (once per chosen configuration): {', '.join(again)}")
+    started = time.time()
+
+    problems = null_problems(PlaceEnv(), seeds)
+    policies = []
+    for path in args.policy:
+        r = evaluate(policy_factory(path), seeds=seeds, env=PlaceEnv())
+        policies.append({"path": path, "n": r.n, "successes": r.successes, "ci": [r.ci_low, r.ci_high],
+                         "meets_bar": lifts_at_least(r.successes, r.n, MIN_PER_100)})
+    ok = not problems and all(p["meets_bar"] for p in policies)
+
+    rows = [("policy", "places", "95% CI", "bar 50/100")] + [
+        (p["path"], f"{p['successes']}/{p['n']}", f"{p['ci'][0]:.2f}-{p['ci'][1]:.2f}", "met" if p["meets_bar"] else "MISSED")
+        for p in policies] + [("null checks", "pass" if not problems else "FAIL: " + "; ".join(problems), "", "")]
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    table = "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows)
+    folder = new_run_folder(runs_dir, "place-checkpoint")
+    (folder / "table.txt").write_text(table + "\n")
+    (folder / "result.json").write_text(json.dumps(
+        {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.place_checkpoint",
+                     *(argv if argv is not None else sys.argv[1:])],
+         "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "seconds": time.time() - started, "min_per_100": MIN_PER_100,
+         "dev_result": str(dev), "null_problems": problems, "policies": policies, "passed": ok}, indent=2) + "\n")
+    print(table)
+    print(f"{'PASS' if ok else 'FAIL'}: {folder}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

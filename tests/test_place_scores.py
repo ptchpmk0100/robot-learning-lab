@@ -56,3 +56,21 @@ def test_the_default_expert_is_the_place_expert():
 
     import rll.place_scores as scores
     assert inspect.signature(scores.main).parameters["expert_factory"].default is PlaceExpert
+
+
+# ---- policies on development v2: a measurement, never a gate ------------------------------------------------------------
+
+def test_a_policy_is_scored_next_to_the_expert_and_a_low_score_does_not_fail_the_command(tmp_path):
+    code = main(["--runs-dir", str(tmp_path), "--policy", "some/folder"], seeds=FEW, policy_factory=lambda path: HoldPolicy())
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 0 and result["passed"] is True
+    assert [p["path"] for p in result["policies"]] == ["some/folder"]
+    assert result["policies"][0]["successes"] == 0 and result["policies"][0]["n"] == 4
+    assert "some/folder" in (folder / "table.txt").read_text()
+
+
+def test_a_policy_that_places_is_counted_from_simulator_state(tmp_path):
+    main(["--runs-dir", str(tmp_path), "--policy", "p"], seeds=FEW, policy_factory=lambda path: PlaceExpert())
+    (folder,) = tmp_path.iterdir()
+    assert json.loads((folder / "result.json").read_text())["policies"][0]["successes"] == 4
