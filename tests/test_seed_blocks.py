@@ -35,3 +35,12 @@ def test_the_copy_blocks_share_nothing_with_the_old_copies_the_demos_the_other_b
             assert block.isdisjoint(other)
     assert set(CONDITION_COPY_SEEDS).isdisjoint(RECOVERY_COPY_SEEDS)
     assert max(RECOVERY_COPY_SEEDS) < 10_000                # training seeds stay below 10000
+
+
+def test_the_estimator_tuning_block_is_100_training_range_seeds_that_share_nothing_with_any_other_block():
+    from rll.seeds import CONDITION_COPY_SEEDS, ESTIMATOR_TUNE_SEEDS, RECOVERY_COPY_SEEDS
+    assert ESTIMATOR_TUNE_SEEDS == tuple(range(4_000, 4_100))
+    assert max(ESTIMATOR_TUNE_SEEDS) < 10_000               # training range: never a held-out or development seed
+    used = set(range(0, 2_000)) | set(CONDITION_COPY_SEEDS) | set(RECOVERY_COPY_SEEDS)
+    for other in (used, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
+        assert set(ESTIMATOR_TUNE_SEEDS).isdisjoint(other)

@@ -243,3 +243,68 @@ inference runs at a time, is D3. A harder test of latency, where it costs someth
   and the 0 ms check compares outcomes, not commands (commands are compared in the unit test).
 - **Review note.** The scoring ran on the first commits; review afterwards only added validation for settings outside the
   scored range (ensemble, 0 to 6 steps), so no scored path changed.
+
+## Cube position from the camera (E1)
+
+Until now every policy read the cube pose straight from the simulator. `rll.cube_estimator.CubeEstimator` reads it from the
+policy camera instead (96x128, the vendored `Env.render`): the cube is the only pure-green object, so its pixels give a ray
+from the camera, which meets the table plane at the cube's height. The camera's pose is taken as known (a calibration; a
+wrong one is the camera-shift condition, E3). `rll.estimated_env.EstimatedEnv` feeds that estimate to a policy in place of
+`cube_pose` (orientation: identity; success still read from MuJoCo state). The estimator also gets the arm's own state, the
+gripper position and whether the jaws are closed, to tell a cube that is held and rising from one that is only hidden by the
+gripper, and one that slid along the table. Details and the reasons are in the module docstring. No training: the estimator
+is geometry.
+
+```
+env -u PYTHONPATH uv run python -m rll.estimator_scores --policy <policy folder> [--policy ...]    # about 55 min for 7 policies
+```
+
+It scores on development v2 seeds 40000-40099, runs the null checks on the camera env, writes a new folder under `runs/`
+and exits 0 only if (1) the first-picture rms error in x and y is at most 2 mm (the A1 camera accuracy budget), (2) the null
+checks pass (do-nothing 0/100, random at most 2/100), and (3) the scripted expert and every policy lift at least 95 of 100
+through the camera. Settings were chosen on tuning seeds 4000-4099 (new block, training range, a test says it shares nothing
+with the others); held-out seeds are not used.
+
+**Result** (verified: `rll.estimator_scores` with the seven policies of D2, exit 1, `runs/20261118T033245Z-estimator-scores`;
+the exact command is in its `result.json`; 100 development v2 seeds; null checks pass):
+
+| | lifts of 100 through the camera (95% CI) | same policy on true state |
+|---|---|---|
+| scripted expert | 100 (0.96-1.00) | 100 |
+| B2 robust MLP seed 0 / 1 / 2 | 100 / 96 / 100 | 100 / 100 / 100 |
+| MLP (C1 control) | 99 | 100 |
+| ACT seed 0 / 1 / 2 | 96 / **85** / **94** | 100 / 100 / 100 |
+
+- **The estimate is accurate where nothing is in the way:** from the first picture (cube at rest, 100 seeds) the rms error is
+  0.70 mm in x and 0.53 mm in y (largest single error 1.98 and 1.31 mm); the height is the table height by construction, so
+  it is not a measurement. That passes the 2 mm budget.
+- **The command exits 1 because two ACT policies fall under 95:** ACT seed 1 lifts 85 and ACT seed 2 lifts 94 of 100 through
+  the camera, against 100 and 100 on true state. The gate was not loosened. The other six rows pass.
+- **Error during the episode is larger than at the first picture** (`episode_error` in `result.json`: rms 1.4-2.3 mm in x,
+  1.6-3.2 mm in y, 1.9-7.3 mm in height), because the gripper hides part of the cube while it descends and closes, and the
+  jaw slides the cube a few millimetres. In every failure we looked at, the policy had knocked the cube 2 to 10 cm along the
+  table and the estimate lagged while the jaw hid it (claim: reading of failures on the tuning seeds with scratch scripts, not
+  kept in the repo; not reproducible from it). Why the policies on true state recover and these do not was not isolated.
+
+**How it got here** (verified: each folder below is a full scoring of the seven policies by `rll.estimator_scores`, exit 1;
+only the last is the final code). A first estimator that kept the first-picture position for the whole episode lifted B2
+seed 1 82 of 100 (`runs/20261118T014058Z-estimator-scores`): that policy knocks the cube along the table and a kept
+position cannot follow. Telling slides from lifts with the gripper's own state fixed that (96) and moved the ACT seeds to
+86 and 93 with a jaw threshold of 0.5 (`runs/20261118T023500Z-estimator-scores`); the threshold was too tight for a cube held
+turned (readings up to 0.52) and was moved to 0.65, which gave the table above.
+
+### Why these choices
+- **Geometry, not a network.** On 100 resting cubes the plain centroid-and-plane estimate already had sub-millimetre rms
+  error (claim: a scratch script before the code was written, not kept; the kept test and the first-picture row above
+  measure the same thing), so training one would have added nothing at the budget. A learned estimator is the comparison in E6.
+- **The gate is on the first picture, not on every step,** because during a grasp the gripper hides the cube and no single
+  camera can promise 2 mm there; the lift rate through the camera is the check on that.
+- **The camera sees the cube, the policy sees only the estimate.** A test checks that success comes from simulator state even
+  when the estimate says otherwise, and that the observed orientation is the identity.
+- **Not done:** noise-aware training (the open question from B2: the estimator's real error is now measured, about 1-3 mm in
+  the episode, but a trained-in tolerance was not tried), a tracker that follows the cube through occlusion (E5), a turned or
+  resized cube, a pushed cube under the stress suite, camera shift, held-out scoring.
+- **Review notes.** Two fresh reviewers (Standards, Spec) found that the height axis of the gate was trivially zero (now
+  reported, not gated), a test that could not fail (`success` read from the estimate; now discriminating) and untested
+  grasp-phase occlusion (now tested). After these fixes the scorer stayed unchanged; the estimator changed three times, each time with
+  a new full scoring.
