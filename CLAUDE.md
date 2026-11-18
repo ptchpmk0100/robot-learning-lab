@@ -19,6 +19,10 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
 - Null checks (do-nothing 0/100, random at most 2/100) must pass wherever a new scoring path is added.
 - Python commands run as `env -u PYTHONPATH uv run ...`. Local GPU is a GTX 1650 (4 GB): real training goes to free
   Kaggle or Colab (each upload is a fresh ask). No paid compute, no hardware purchase.
+- Lint with `env -u PYTHONPATH uv run ruff check src tests scripts` before a commit (ruff is a dev dependency; it found an
+  unused import in F1 that reading had missed). Recent code passes; older files may not, so check what you changed.
+- A diagnostic whose numbers go into the README is kept in `scripts/` with its command in its docstring, not left in a scratch
+  folder (see the contract on scratch scripts above).
 
 ## Working method
 Autopilot, one slice at a time, in this order: A1 stress suite, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2,
