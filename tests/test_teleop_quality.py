@@ -77,8 +77,8 @@ def test_a_marker_key_is_found_by_the_frame_it_was_logged_in(make_session_log):
 
 
 def test_standing_jitter_is_the_rms_wobble_of_the_real_gripper_between_the_still_markers(make_session_log):
-    log = load_log(make_session_log(_still, secs=5.0, keys={1.0: "3", 4.0: "4"}))
-    start, end = marker_frames(log, "3")[0], marker_frames(log, "4")[0]
+    log = load_log(make_session_log(_still, secs=5.0, keys={1.0: "5", 4.0: "6"}))
+    start, end = marker_frames(log, "5")[0], marker_frames(log, "6")[0]
     wobble = np.where(np.arange(end - start) % 2 == 0, 0.001, -0.001)               # +1 mm, -1 mm, +1 mm ...
     log["ee"][start:end] = log["ee"][start:end].mean(axis=0) + np.stack([wobble, 0 * wobble, 0 * wobble], axis=1)
     log["ee"][:start] += 0.05                                                       # a lot of motion outside the segment
@@ -86,7 +86,7 @@ def test_standing_jitter_is_the_rms_wobble_of_the_real_gripper_between_the_still
 
 
 def test_standing_jitter_fails_loudly_without_both_markers(make_session_log):
-    log = load_log(make_session_log(_still, secs=3.0, keys={1.0: "3"}))
+    log = load_log(make_session_log(_still, secs=3.0, keys={1.0: "5"}))
     with pytest.raises(ValueError, match="marker"):
         standing_jitter(log)
 
@@ -107,15 +107,15 @@ from rll.teleop_quality import ruler_scale  # noqa: E402
 def _ruler_session(repeats=5):
     """Waypoints and keys of a ruler protocol: still 1 s at A (key 1), move to B in 0.5 s, still 1 s (key 2), back in 0.5 s."""
     way, keys, t = [(0.0, 0.4, 0.5)], {}, 0.0
-    for a, b in (((0.4, 0.5), (0.55, 0.5)), ((0.5, 0.6), (0.5, 0.4))):     # right by 0.15 of the width; up by 0.2 of the height
+    for (a, b), (k1, k2) in zip((((0.4, 0.5), (0.55, 0.5)), ((0.5, 0.6), (0.5, 0.4))), (("1", "2"), ("3", "4"))):   # right by 0.15 of the width; up by 0.2 of the height
         t += 2.0
         way.append((t, *a))                                                # 2 s to get into the block's start position
         for _ in range(repeats):
             way += [(t + 1.0, *a), (t + 1.5, *b), (t + 2.5, *b), (t + 3.0, *a)]
-            keys[t + 0.95], keys[t + 2.45] = "1", "2"
+            keys[t + 0.95], keys[t + 2.45] = k1, k2
             t += 3.0
     way.append((t + 3.0, *a))
-    keys[t + 0.1], keys[t + 2.9] = "3", "4"                                # the hand held still for 3 s
+    keys[t + 0.1], keys[t + 2.9] = "5", "6"                                # the hand held still for 3 s
     return way, keys, t + 3.0
 
 
@@ -159,11 +159,26 @@ def test_a_repeat_whose_target_sat_on_the_workspace_limit_during_the_move_is_cli
     """Real session ruler-1: the target sat on the z ceiling for seconds and was 0.3 mm below it at the '2' marker, because
     the controller shifts its reference at the limit so the hand can come back at once. The arm travelled 4 cm, not 11."""
     from teleop_il.teleop import TeleopConfig
-    ones, twos = marker_frames(ruler_log, "1"), marker_frames(ruler_log, "2")
+    threes, fours = marker_frames(ruler_log, "3"), marker_frames(ruler_log, "4")
     edited = {**ruler_log, "target": ruler_log["target"].copy()}
-    edited["target"][ones[5] + 3:twos[5] - 3, 2] = TeleopConfig().high[2]             # the first up-down repeat, mid-move
+    edited["target"][threes[0] + 3:fours[0] - 3, 2] = TeleopConfig().high[2]             # the first up-down repeat, mid-move
     r = ruler_scale(edited)
     assert r["up_down"]["n"] == 4 and r["up_down"]["clipped"] == 1 and r["left_right"]["n"] == 5
+
+
+def test_each_axis_has_its_own_marker_pair_so_one_dropped_marker_cannot_pair_across_blocks(ruler_log):
+    r = ruler_scale(ruler_log)                                              # 1 and 2 are left-right, 3 and 4 are up-down
+    assert r["left_right"]["n"] == 5 and r["up_down"]["n"] == 5
+    mixed = {**ruler_log, "key": ruler_log["key"].copy()}
+    mixed["key"][marker_frames(mixed, "3")[0]] = ""                          # an up-down start not pressed ...
+    with pytest.raises(ValueError, match="alternate"):
+        ruler_scale(mixed)                                                   # ... is an error in the 3/4 pair, never a shifted pairing
+
+
+def test_a_pair_whose_arm_moved_along_the_other_axis_is_an_error_not_a_scale(ruler_log):
+    swapped = {**ruler_log, "key": np.array([{"3": "1", "4": "2"}.get(str(k), str(k)) for k in ruler_log["key"]])}
+    with pytest.raises(ValueError, match="moved"):
+        ruler_scale(swapped)                                                 # the up-down moves were pressed as 1 and 2
 
 
 def test_an_arm_that_moves_the_wrong_way_shows_as_a_negative_metres_per_image(ruler_log):
@@ -201,7 +216,7 @@ def test_a_good_ruler_session_passes_and_the_command_writes_a_new_folder_with_nu
 
 
 def test_a_still_hand_with_markers_pressed_fails_the_scale_gate_and_shows_no_jitter(make_session_log, tmp_path):
-    keys = {1.0 + 0.5 * i: ("1" if i % 2 == 0 else "2") for i in range(10)} | {7.0: "3", 10.0: "4"}
+    keys = {1.0 + 0.5 * i: ("1" if i % 2 == 0 else "2") for i in range(10)} | {7.0: "5", 10.0: "6"}
     path = make_session_log(_still, secs=11.0, keys=keys, name="still.npz")
     code, _, result = _run(tmp_path, path)
     assert code == 1 and result["passed"] is False

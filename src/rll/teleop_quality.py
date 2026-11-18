@@ -99,8 +99,8 @@ def _segment(log: dict[str, np.ndarray], start_key: str, end_key: str, first_aft
     return int(starts[0]), int(ends[0])
 
 
-def standing_jitter(log: dict[str, np.ndarray], start_key: str = "3", end_key: str = "4") -> dict:
-    """How much the real gripper wobbles while the hand is held still (between the `3` and `4` markers), in mm."""
+def standing_jitter(log: dict[str, np.ndarray], start_key: str = "5", end_key: str = "6") -> dict:
+    """How much the real gripper wobbles while the hand is held still (between the `5` and `6` markers), in mm."""
     a, b = _segment(log, start_key, end_key)
     use = scored_frames(log)[a:b]
     ee = log["ee"][a:b][use]
@@ -129,32 +129,44 @@ def _pose_at(log: dict[str, np.ndarray], frame: int) -> tuple[np.ndarray, np.nda
     return log["ee"][window].mean(axis=0), log["filtered"][window, :2].mean(axis=0)
 
 
+AXIS_KEYS = {"left_right": ("1", "2"), "up_down": ("3", "4")}    # start mark, far mark: one pair per block
+STILL_KEYS = ("5", "6")                                          # start and end of the still stretch
+_WRONG_AXIS_MIN_M = 0.02          # a pair whose arm moved more than this along the other axis was pressed in the wrong block
+
+
 def ruler_scale(log: dict[str, np.ndarray], ruler_m: float = RULER_M) -> dict:
-    """Arm travel per hand travel along the ruler. Each `1` marker (hand at the start mark) is paired with the `2` marker
-    that follows (hand at the far mark); the axis is the one the arm moved most along. The scale of a repeat is the arm's
+    """Arm travel per hand travel along the ruler. Left-right repeats are marked `1` (hand at the start mark) and `2` (far
+    mark), up-down repeats `3` and `4`. Each pair must alternate; a dropped marker is an error, and so is a pair whose arm
+    moved along the other axis (the keys of a block were pressed in the other block). The scale of a repeat is the arm's
     travel divided by the ruler distance (1.0 = arm and hand move the same distance). `m_per_image` is the arm's travel
     per image width (left-right) or height (up-down), signed so that the design gain (0.6, 0.5) comes out positive.
-    A repeat whose target reached the workspace limit at any frame between its markers is left out and counted in `clipped`: the arm could not follow."""
+    A repeat whose target reached the workspace limit at any frame between its markers is left out and counted in
+    `clipped`: the arm could not follow."""
     cfg = TeleopConfig()
-    marks = sorted([(int(i), "1") for i in marker_frames(log, "1")] + [(int(i), "2") for i in marker_frames(log, "2")])
-    if [k for _, k in marks] != ["1", "2"] * (len(marks) // 2):
-        raise ValueError("the ruler markers 1 and 2 must alternate 1, 2, 1, 2 ...: got " + "".join(k for _, k in marks))
-    out = {name: {"n": 0, "clipped": 0, "scale": [], "m_per_image": []} for name in ("left_right", "up_down")}
-    for (start, _), (end, _) in zip(marks[0::2], marks[1::2]):
-        (ee_a, img_a), (ee_b, img_b) = _pose_at(log, start), _pose_at(log, end)
-        d_arm, d_img = ee_b - ee_a, img_b - img_a
-        axis = "left_right" if abs(d_arm[1]) >= abs(d_arm[2]) else "up_down"
-        move = log["target"][start:end + 1]                  # the controller shifts its reference at a limit, so the
-        if np.any(move <= np.array(cfg.low) + 1e-9) or np.any(move >= np.array(cfg.high) - 1e-9):    # end frame can look free
-            out[axis]["clipped"] += 1
-            continue
-        arm, image = (d_arm[1], d_img[0]) if axis == "left_right" else (d_arm[2], -d_img[1])
-        out[axis]["n"] += 1
-        out[axis]["scale"].append(float(abs(arm) / ruler_m))
-        out[axis]["m_per_image"].append(float(arm / image) if abs(image) > 1e-9 else float("nan"))
-    for entry in out.values():
-        s = np.array(entry["scale"])
-        entry["spread"] = float((s.max() - s.min()) / s.mean()) if len(s) else float("nan")
+    out = {}
+    for axis, (k1, k2) in AXIS_KEYS.items():
+        marks = sorted([(int(i), k1) for i in marker_frames(log, k1)] + [(int(i), k2) for i in marker_frames(log, k2)])
+        if [k for _, k in marks] != [k1, k2] * (len(marks) // 2):
+            raise ValueError(f"the {axis} markers {k1} and {k2} must alternate {k1}, {k2}, {k1}, {k2} ...: got "
+                             + "".join(k for _, k in marks))
+        entry = out[axis] = {"n": 0, "clipped": 0, "scale": [], "m_per_image": []}
+        for (start, _), (end, _) in zip(marks[0::2], marks[1::2]):
+            (ee_a, img_a), (ee_b, img_b) = _pose_at(log, start), _pose_at(log, end)
+            d_arm, d_img = ee_b - ee_a, img_b - img_a
+            arm, other = (d_arm[1], d_arm[2]) if axis == "left_right" else (d_arm[2], d_arm[1])
+            if abs(other) > abs(arm) and abs(other) > _WRONG_AXIS_MIN_M:
+                raise ValueError(f"{axis} markers {k1}/{k2} at t={log['t'][start]:.1f} s: the arm moved {1e3 * abs(other):.0f} mm "
+                                 f"along the other axis and {1e3 * abs(arm):.0f} mm along this one: keys pressed in the wrong block")
+            move = log["target"][start:end + 1]                  # the controller shifts its reference at a limit, so the
+            if np.any(move <= np.array(cfg.low) + 1e-9) or np.any(move >= np.array(cfg.high) - 1e-9):    # end frame can look free
+                entry["clipped"] += 1
+                continue
+            image = d_img[0] if axis == "left_right" else -d_img[1]
+            entry["n"] += 1
+            entry["scale"].append(float(abs(arm) / ruler_m))
+            entry["m_per_image"].append(float(arm / image) if abs(image) > 1e-9 else float("nan"))
+        s_ = np.array(entry["scale"])
+        entry["spread"] = float((s_.max() - s_.min()) / s_.mean()) if len(s_) else float("nan")
     return out
 
 
@@ -185,12 +197,18 @@ def ruler_problems(ruler: dict) -> list[str]:
 
 
 def shuffled_markers(log: dict[str, np.ndarray], seed: int = 0) -> dict[str, np.ndarray]:
-    """The same log with its 1 and 2 markers pressed at random frames instead: the ruler gate must not pass on it."""
+    """The same log with its ruler markers (1-4) pressed at random frames instead, each pair keeping its count: the ruler
+    gate must not pass on it."""
     keys = log["key"].copy()
-    count = int(np.isin(keys, ("1", "2")).sum())
-    keys[np.isin(keys, ("1", "2"))] = ""
-    spots = np.sort(np.random.default_rng(seed).choice(np.flatnonzero(keys == ""), size=count, replace=False))
-    keys[spots] = ["1", "2"] * (count // 2) + ["1"] * (count % 2)
+    counts = {pair: int(np.isin(keys, pair).sum()) for pair in AXIS_KEYS.values()}
+    keys[np.isin(keys, [k for pair in AXIS_KEYS.values() for k in pair])] = ""
+    rng = np.random.default_rng(seed)
+    chosen = rng.choice(np.flatnonzero(keys == ""), size=sum(counts.values()), replace=False)
+    offset = 0
+    for (k1, k2), n in counts.items():
+        spots = np.sort(chosen[offset:offset + n])
+        keys[spots] = [k1, k2] * (n // 2) + [k1] * (n % 2)
+        offset += n
     return {**log, "key": keys}
 
 
