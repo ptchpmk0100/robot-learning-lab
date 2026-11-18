@@ -106,7 +106,7 @@ def standing_jitter(log: dict[str, np.ndarray], start_key: str = "5", end_key: s
     ee = log["ee"][a:b][use]
     if len(ee) < 10:
         raise ValueError(f"only {len(ee)} scored frames between the still-hand markers: not enough to measure")
-    return {"frames": int(len(ee)), "rms_mm": float(np.sqrt(((ee - ee.mean(axis=0)) ** 2).sum(axis=1).mean()) * 1e3)}
+    return {"frames": len(ee), "rms_mm": float(np.sqrt(((ee - ee.mean(axis=0)) ** 2).sum(axis=1).mean()) * 1e3)}
 
 
 def hand_arm_lag_ms(log: dict[str, np.ndarray]) -> dict:
@@ -227,8 +227,8 @@ def _json_safe(x):
 
 def _table(result: dict) -> str:
     c, j, lag = result["controller_error"], result.get("jitter"), result["lag_ms"]
-    lines = [f"controller error ({c['frames']} frames): median {c['median_mm']:.2f} mm (x y z "
-             f"{' '.join(f'{v:.2f}' for v in c['median_abs_mm'])}), p95 {c['p95_mm']:.2f} mm   gate: median <= {CONTROLLER_MEDIAN_MM_MAX:g}",
+    lines = [(f"controller error ({c['frames']} frames): median {c['median_mm']:.2f} mm (x y z "
+              f"{' '.join(f'{v:.2f}' for v in c['median_abs_mm'])}), p95 {c['p95_mm']:.2f} mm   gate: median <= {CONTROLLER_MEDIAN_MM_MAX:g}"),
              f"lag: left-right {lag['left_right']:.0f} ms, up-down {lag['up_down']:.0f} ms   gate: <= {LAG_MS_MAX:g}",
              "standing jitter: " + (f"{j['rms_mm']:.2f} mm rms over {j['frames']} frames   gate: <= {JITTER_MM_MAX:g}" if j else "not measured")]
     for axis, r in (result.get("ruler") or {}).items():

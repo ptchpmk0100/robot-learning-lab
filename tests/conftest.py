@@ -4,7 +4,6 @@ os.environ.setdefault("MUJOCO_GL", "egl")        # camera images render without 
 
 
 # ---- F1: sessions made by the real live loop (teleop_il.live.run_session) with a fake camera and a fake clock ----------
-import numpy as np
 import pytest
 
 

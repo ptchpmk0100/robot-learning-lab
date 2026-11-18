@@ -34,7 +34,7 @@ def test_replaying_a_session_with_several_attempts_resets_the_teleop_at_each_new
 
 
 # ---- seam 2: score_tracking: controller error, standing jitter, lag ---------------------------------------------------
-from rll.teleop_quality import controller_error  # noqa: E402
+from rll.teleop_quality import controller_error
 
 
 def test_controller_error_is_the_commanded_target_against_the_simulator_gripper_per_axis(make_session_log):
@@ -62,7 +62,7 @@ def test_controller_error_ignores_frames_without_a_hand_without_the_clutch_and_u
     assert abs(scored["median_mm"] - clean["median_mm"]) < 1e-9 and abs(scored["p95_mm"] - clean["p95_mm"]) < 1e-9
 
 
-from rll.teleop_quality import hand_arm_lag_ms, marker_frames, standing_jitter  # noqa: E402
+from rll.teleop_quality import hand_arm_lag_ms, marker_frames, standing_jitter
 
 
 def _still(t):
@@ -101,7 +101,7 @@ def test_the_lag_is_how_long_the_arm_trails_the_hand(make_session_log):
 
 
 # ---- seam 3: ruler_scale -------------------------------------------------------------------------------------------
-from rll.teleop_quality import ruler_problems, ruler_scale  # noqa: E402
+from rll.teleop_quality import ruler_problems, ruler_scale
 
 
 def _ruler_session(repeats=5):
@@ -213,9 +213,9 @@ def test_a_hand_never_seen_at_a_marker_is_reported_as_such(ruler_log):
 
 
 # ---- seam 4: the command -----------------------------------------------------------------------------------------
-import json  # noqa: E402
+import json
 
-from rll.teleop_quality import main  # noqa: E402
+from rll.teleop_quality import main
 
 
 def _save(tmp_path, log, name="edited.npz"):
