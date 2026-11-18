@@ -397,3 +397,81 @@ The third session is the table above.
   run on `ruler-3`, because no valid marker order was found.
 - **Not done:** the ruler scale (needs the ruler fixed to the desk and one press per end), a repeat of the jitter stretch,
   any change to the teleop code (`vendor/teleop-il` is frozen), lift runs, held-out seeds.
+
+## Place at a marked target (G1)
+
+The first step up the task ladder: instead of lifting the cube, put it on a marked spot. `rll.place.PlaceEnv` is the frozen
+simulator plus a flat blue disc on the table that collides with nothing (the cube stays the only green object). The target
+is drawn from the seed, inside the spawn rectangle and at least 8 cm from the cube, and is in the observation as `target_xy`.
+**Placed** means, for one second in a row and read from MuJoCo state: the cube's centre is within 2 cm of the target centre
+in x and y; the cube rests on the table (bottom under 5 mm, speed under 1 cm/s, spin under 0.1 rad/s); and nothing but the
+floor touches it, so a cube still held in the jaws does not count.
+
+The roadmap check for this level is: scripted expert at least 90 of 100, learned policy at least 50 of 100 held-out.
+
+```
+env -u PYTHONPATH uv run python -m rll.place_scores                          # expert gate and null checks on development v2 (365 s)
+env -u PYTHONPATH uv run python -m rll.place_demos                           # 100 expert demos, seeds 5000-5099 (125 s)
+env -u PYTHONPATH uv run python -m rll.train_place --data <demos>/dataset --seed N        # N = 0, 1, 2 (about 600 s each, three in parallel)
+env -u PYTHONPATH uv run python -m rll.place_scores --policy <folder> [--policy ...]      # the same, plus each policy
+env -u PYTHONPATH uv run python -m rll.place_checkpoint --dev-result <place_scores result.json> --policy <folder> ...   # held-out v2, once
+```
+
+Each command writes a new folder under `runs/`. `place_scores`, `place_demos` and `place_checkpoint` exit 0 only if their gates
+hold; `train_place` exits 0 when it has trained (a policy is judged by the scoring commands). Timings are the `seconds` field
+of each `result.json` or `run.json`. Policies are the foundation's MLP (88,912 parameters, verified: `parameters` in `run.json`) reading 9 values: its 6 cube-relative ones plus the gripper minus the place point. They run with PyTorch weights;
+ONNX is not part of this level.
+
+**Result** (verified: the commands above, exit 0 each, 100 development v2 seeds 40000-40099, null checks pass):
+
+| | places of 100 (95% CI) | folder |
+|---|---|---|
+| scripted place expert | 100 (0.96-1.00) | `runs/20261118T175141Z-place-scores` (exit 0) |
+| foundation lift expert, unmodified | 0 (0.00-0.04) | same folder: lifting alone is never placing |
+| MLP, training seed 0 (`runs/20261118T180913Z-place-policy`) | 96 (0.90-0.98) | `runs/20261118T182201Z-place-scores` (exit 0) |
+| MLP, training seed 1 (`runs/20261118T180912Z-place-policy`) | 96 (0.90-0.98) | same |
+| MLP, training seed 2 (`runs/20261118T180913Z-2-place-policy`) | 96 (0.90-0.98) | same |
+
+The expert finishes in 206 to 221 of the 300 control steps (verified: `env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/place_expert_steps.py`, 100 of 100 placed on the tuning seeds 5000-5099, exit 0). Demos:
+`runs/20261118T175645Z-place-demos` (100 of 100 placed, exit 0). Policies: seed 0 `runs/20261118T180913Z-place-policy`, seed 1
+`runs/20261118T180912Z-place-policy`, seed 2 `runs/20261118T180913Z-2-place-policy` (80 training demos, 200 epochs, chunk 20,
+about 600 s each on the local CPU; the exact command is in each `run.json`). The development budget was 3 cycles; cycle 1
+already cleared the bar, so nothing was changed and cycles 2 and 3 were not used.
+
+**Where the policies fail** (verified: `env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/place_failures.py runs/20261118T184121Z-place-scores/result.json`,
+exit 0; the same scoring repeated after the review fixes, same 96 / 96 / 96, which lists each policy's failed seeds). The
+three scores are not the same four seeds: 40022 and 40095 fail for all three, 40001 and 40010 for two, 40067 and 40077 for one.
+Four of those six seeds have the cube and target 8.2 to 8.9 cm apart, near the 8 cm minimum, while only 22 of the 100 seeds are
+under 10 cm apart (median 12.8 cm). So the policies fail most where the target is closest to the cube. The scripted expert
+places all of them. Why was not isolated (claim: a reading of six seeds, not a test).
+
+**G1 checkpoint: held-out v2 (30000-30099), scored once** (verified: `env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.place_checkpoint
+--dev-result runs/20261118T184121Z-place-scores/result.json --policy runs/20261118T180913Z-place-policy --policy
+runs/20261118T180912Z-place-policy --policy runs/20261118T180913Z-2-place-policy`, exit 0, `runs/20261118T184908Z-place-checkpoint`;
+null checks pass). The configuration was chosen on development v2 in cycle 1 and nothing was changed afterwards; the review
+fixes that came before were to the checkpoint's own guard and to the result files, not to the environment, expert or policies.
+
+| | places of 100 (95% CI) | bar of 50 |
+|---|---|---|
+| MLP, training seed 0 | 94 (0.88-0.97) | met |
+| MLP, training seed 1 | 98 (0.93-0.99) | met |
+| MLP, training seed 2 | 99 (0.95-1.00) | met |
+
+Held-out v2 had never been scored before this run. The roadmap check for G1 holds: expert 100 of 100 (at least 90) and every
+policy at least 50 of 100 held-out. Both held-out and development scores are of the same three trained policies, so they are
+not independent confirmations of one another: held-out is the one that was kept unseen while the choice was made.
+
+### Why these choices
+- **Success needs the cube free of the arm.** A first test of "cube held on the target" passed for the wrong reason: the cube
+  sat on the target while the arm was still approaching, so success had already latched. The contact rule is therefore
+  tested on the instantaneous rule (`is_placed`), and the latch is tested separately.
+- **The target is at least 8 cm from the cube,** so doing nothing, and lifting without putting down, can never succeed by
+  accident (do-nothing 0 of 100, random at most 2 of 100, foundation lift expert 0 of 100: the gate command checks all three).
+- **The grasp offset is evaluated at the target.** The jaw offset turns with the pan joint, so the gripper point that puts a
+  held cube's centre on the target is the grasp point of the target, not of the cube.
+- **Same policy design as C1's cheaper one.** C1 showed the transformer gives nothing on a state observation (verified: the C1 table above, `rll.design_gate`
+  exit 0: ACT 97-100 of 100 against 100 for the MLP, at 20 times the time per call), so only the MLP was trained. The place features change only the observation width; `rll.designs` still uses the foundation's own class at 6.
+- **Held-out is guarded by the command.** `place_checkpoint` refuses seeds outside the block, a development result that did
+  not pass, and a policy folder an earlier checkpoint already scored.
+- **Not done:** stress conditions on place, reading the target from the camera, ACT or ONNX or C++ for place, human demos,
+  and the next levels (stack, insertion).

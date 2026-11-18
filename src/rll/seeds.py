@@ -5,3 +5,4 @@ HELD_OUT_V2: tuple[int, ...] = tuple(range(30_000, 30_100))   # named checkpoint
 CONDITION_COPY_SEEDS: tuple[int, ...] = tuple(range(2_000, 3_000))   # copies under conditions (B2); below 10000, training only
 RECOVERY_COPY_SEEDS: tuple[int, ...] = tuple(range(3_000, 4_000))    # recovery copies (B2); the old copies used 1000-1999
 ESTIMATOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(4_000, 4_100))   # E1: where the camera estimator's settings are chosen; below 10000
+PLACE_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_000, 5_100))   # G1: scripted-expert place demos and expert tuning; below 10000

@@ -1,5 +1,5 @@
 """Swappable policy designs (C1). A design is a network and its loss behind one contract: the model maps raw observations
-(B, 6) to raw action chunks (B, CHUNK, 4) (moves in metres and a closed logit), normalisation inside, exactly the
+(B, 6; G1's place policy has 9, the width is read from the data) to raw action chunks (B, CHUNK, 4) (moves in metres and a closed logit), normalisation inside, exactly the
 contract of `teleop_il.policy_v2`, so `PolicyV2`, the ONNX export and the scorer take any design unchanged.
 
 A design provides `build(x_mean, x_std, y_mean, y_std, chunk, hidden)` and `loss(model, x, y)` (x raw observations,
@@ -10,13 +10,27 @@ import numpy as np
 from teleop_il import policy_v2 as pv
 
 
+def _wide_mlp_class():
+    """The foundation's MLP (same layers and normalisation) for an observation of another width than 6."""
+    from torch import nn
+
+    class WideMlp(pv._model_class()):
+        def __init__(self, x_mean, x_std, y_mean, y_std, chunk: int, hidden: int) -> None:
+            super().__init__(x_mean, x_std, y_mean, y_std, chunk, hidden)
+            self.net[0] = nn.Linear(len(x_mean), hidden)
+
+    return WideMlp
+
+
 class _Mlp:
     """The foundation's state MLP and its loss (L1 on normalised moves plus binary cross-entropy on the closed logit)."""
     default_width = 256
 
     @staticmethod
     def build(x_mean, x_std, y_mean, y_std, chunk, hidden):
-        return pv._model_class()(x_mean, x_std, y_mean, y_std, chunk, hidden)
+        if len(x_mean) == pv.OBS_SIZE:                 # the foundation's own class, so C1's results do not move
+            return pv._model_class()(x_mean, x_std, y_mean, y_std, chunk, hidden)
+        return _wide_mlp_class()(x_mean, x_std, y_mean, y_std, chunk, hidden)
 
     @staticmethod
     def loss(model, x, y):
