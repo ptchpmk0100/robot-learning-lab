@@ -321,6 +321,20 @@ env -u PYTHONPATH uv run python -m rll.teleop_quality runs/f1-session/ruler-3.np
 It writes a new folder under `runs/` (`result.json`, `table.txt`) and exits 0 only if every gate below holds and no marker
 problem is found. The gates were written down before any real number was seen and were not changed afterwards.
 
+**Taking a session** (about 5 minutes, needs a webcam and a person; the log is written only when you quit with `q`):
+
+```
+env -u PYTHONPATH uv run python -m teleop_il.live --no-assist --attempt-secs 1800 --secs 1800 --log runs/f1-session/<name>.npz
+```
+
+The two long timeouts matter: without them the demo ends an attempt after 30 s and resets the arm. Fix two marks exactly
+10 cm apart on the desk for each axis (a ruler held in the hand drifts), keep the wrist inside the picture, and press
+SPACE once. Then press `1` with the hand held still at the start mark, move 10 cm, hold still and press `2`; repeat at least
+7 times (a repeat that reaches the workspace limit is not counted, 5 usable ones are needed). The same with `3` and `4`
+for up-down, starting low in the picture so the arm has room to rise. Last, hold the hand completely still, press `5`, wait
+20 s, press `6`, and press `q`. Do not press `n`, `w`, `s`, `g` or `r`. Rehearse for a minute and score that log first:
+the scorer's marker errors show a wrong key order at once.
+
 | Number | Gate | What is compared |
 |---|---|---|
 | Controller error | median <= 3 mm (p95 reported) | commanded gripper target against `ee`, MuJoCo's own gripper position read live |
@@ -351,6 +365,11 @@ in the repository, so the log is not either):
   ruler in place for the whole session, so the hand moves were not held to 10 cm (claim: Khoi, after the session; the
   scorer cannot check a distance, it relies on the person). A scale from that log would not have been a measurement. The
   ruler check of ticket 05 therefore stays open.
+- **What the strokes looked like** (verified: `env -u PYTHONPATH uv run python scripts/ruler_strokes.py runs/f1-session/ruler-3.npz`,
+  exit 0): the 21 left-right strokes moved the hand 0.13 to 0.45 of the image width and the arm 7.8 to 24.5 cm, and the
+  arm's target sat on a workspace limit in 9 of them; the 17 up-down strokes moved the hand 0.46 to 0.62 of the image height
+  and the arm 6.3 to 23.3 cm, with 11 clipped. One distance cannot give a threefold spread, which agrees with the ruler not
+  being held in place.
 - **The simulator side is exact, the replayed gripper is not.** Replaying the landmarks reproduces every commanded target
   (0 mm). The replayed gripper differs from the logged one (median 0.20 mm, p95 14.46 mm, max 46.74 mm on this log) because
   the time the live loop gave the physics is not in the log; that is why controller error reads the logged `ee` and the
