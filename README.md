@@ -445,7 +445,21 @@ Four of those six seeds have the cube and target 8.2 to 8.9 cm apart, near the 8
 under 10 cm apart (median 12.8 cm). So the policies fail most where the target is closest to the cube. The scripted expert
 places all of them. Why was not isolated (claim: a reading of six seeds, not a test).
 
-**Held-out v2 (30000-30099): not scored yet.** It is scored once, by `rll.place_checkpoint`, after the review.
+**G1 checkpoint: held-out v2 (30000-30099), scored once** (verified: `env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.place_checkpoint
+--dev-result runs/20261118T184121Z-place-scores/result.json --policy runs/20261118T180913Z-place-policy --policy
+runs/20261118T180912Z-place-policy --policy runs/20261118T180913Z-2-place-policy`, exit 0, `runs/20261118T184908Z-place-checkpoint`;
+null checks pass). The configuration was chosen on development v2 in cycle 1 and nothing was changed afterwards; the review
+fixes that came before were to the checkpoint's own guard and to the result files, not to the environment, expert or policies.
+
+| | places of 100 (95% CI) | bar of 50 |
+|---|---|---|
+| MLP, training seed 0 | 94 (0.88-0.97) | met |
+| MLP, training seed 1 | 98 (0.93-0.99) | met |
+| MLP, training seed 2 | 99 (0.95-1.00) | met |
+
+Held-out v2 had never been scored before this run. The roadmap check for G1 holds: expert 100 of 100 (at least 90) and every
+policy at least 50 of 100 held-out. Both held-out and development scores are of the same three trained policies, so they are
+not independent confirmations of one another: held-out is the one that was kept unseen while the choice was made.
 
 ### Why these choices
 - **Success needs the cube free of the arm.** A first test of "cube held on the target" passed for the wrong reason: the cube
