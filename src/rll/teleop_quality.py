@@ -1,4 +1,4 @@
-"""F1, how well the webcam teleop tracks, scored from a recorded session log against the simulator's own state.
+"""`python -m rll.teleop_quality LOG`: F1, how well the webcam teleop tracks, scored from a recorded session log against the simulator's own state.
 
 A session log (`--log` of the live demo) holds the hand landmarks, the commanded target, the key presses and `ee`, the
 gripper position MuJoCo reported during the session. Controller error, jitter and lag read `ee` as the ground truth. The
@@ -7,6 +7,10 @@ gripper position is only a timing cross-check, because the live loop advanced ph
 the log (median 1 mm, p95 8 mm apart on real sessions)."""
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +18,8 @@ import numpy as np
 from teleop_il.diagnose import estimate_lag_s
 from teleop_il.env import Env
 from teleop_il.teleop import HandFrame, Teleop, TeleopConfig
+
+from rll.run_folder import new_run_folder
 
 _NAN3 = np.full(3, np.nan)
 _REPLAY_SEED = 0            # only the arm matters in free air; the cube is placed from the log, so the seed is not read
@@ -151,3 +157,135 @@ def ruler_scale(log: dict[str, np.ndarray], ruler_m: float = RULER_M) -> dict:
         entry["spread"] = float((s.max() - s.min()) / s.mean()) if len(s) else float("nan")
     return out
 
+
+# Gates, fixed with Khoi before any number was seen (grill Q4, 2026-11-18). A failed gate is reported, never retuned.
+SCALE_BAND = (0.7, 1.4)          # arm cm per hand cm, mean of the repeats, each axis (1:1 is the intent)
+SCALE_SPREAD_MAX = 0.30          # (max - min) / mean over the repeats of an axis
+REPEATS_MIN = 5                  # usable repeats per axis
+CONTROLLER_MEDIAN_MM_MAX = 3.0   # median |target - real gripper|; p95 is reported only
+LAG_MS_MAX = 100.0
+JITTER_MM_MAX = 1.0
+REPLAY_TARGET_MAX_M = 1e-6       # the replay must reproduce the logged targets
+
+
+def ruler_problems(ruler: dict) -> list[str]:
+    problems = []
+    for axis, r in ruler.items():
+        if r["n"] < REPEATS_MIN:
+            problems.append(f"{axis}: {r['n']} usable repeats (clipped {r['clipped']}), need {REPEATS_MIN}")
+            continue
+        mean = float(np.mean(r["scale"]))
+        if not SCALE_BAND[0] <= mean <= SCALE_BAND[1]:
+            problems.append(f"{axis}: scale {mean:.2f} outside {SCALE_BAND[0]}-{SCALE_BAND[1]} arm cm per hand cm")
+        if r["spread"] > SCALE_SPREAD_MAX:
+            problems.append(f"{axis}: repeats spread {r['spread']:.2f} of the mean, more than {SCALE_SPREAD_MAX}")
+        if not float(np.mean(r["m_per_image"])) > 0:
+            problems.append(f"{axis}: the arm moves against the hand (metres per image {np.mean(r['m_per_image']):.2f})")
+    return problems
+
+
+def shuffled_markers(log: dict[str, np.ndarray], seed: int = 0) -> dict[str, np.ndarray]:
+    """The same log with its 1 and 2 markers pressed at random frames instead: the ruler gate must not pass on it."""
+    keys = log["key"].copy()
+    count = int(np.isin(keys, ("1", "2")).sum())
+    keys[np.isin(keys, ("1", "2"))] = ""
+    spots = np.sort(np.random.default_rng(seed).choice(np.flatnonzero(keys == ""), size=count, replace=False))
+    keys[spots] = ["1", "2"] * (count // 2) + ["1"] * (count % 2)
+    return {**log, "key": keys}
+
+
+def _json_safe(x):
+    if isinstance(x, dict):
+        return {k: _json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_json_safe(v) for v in x]
+    return float(x) if isinstance(x, (np.floating,)) else int(x) if isinstance(x, np.integer) else x
+
+
+def _table(result: dict) -> str:
+    c, j, lag = result["controller_error"], result.get("jitter"), result["lag_ms"]
+    lines = [f"controller error ({c['frames']} frames): median {c['median_mm']:.2f} mm (x y z "
+             f"{' '.join(f'{v:.2f}' for v in c['median_abs_mm'])}), p95 {c['p95_mm']:.2f} mm   gate: median <= {CONTROLLER_MEDIAN_MM_MAX:g}",
+             f"lag: left-right {lag['left_right']:.0f} ms, up-down {lag['up_down']:.0f} ms   gate: <= {LAG_MS_MAX:g}",
+             "standing jitter: " + (f"{j['rms_mm']:.2f} mm rms over {j['frames']} frames   gate: <= {JITTER_MM_MAX:g}" if j else "not measured")]
+    for axis, r in (result.get("ruler") or {}).items():
+        if r["n"]:
+            lines.append(f"ruler {axis}: {r['n']} repeats (clipped {r['clipped']}), scale "
+                         f"{' '.join(f'{v:.2f}' for v in r['scale'])}, mean {np.mean(r['scale']):.2f}, spread {r['spread']:.2f}, "
+                         f"m per image {np.mean(r['m_per_image']):.2f}   gate: {SCALE_BAND[0]}-{SCALE_BAND[1]}, spread <= {SCALE_SPREAD_MAX}")
+        else:
+            lines.append(f"ruler {axis}: no usable repeats (clipped {r['clipped']})")
+    rp = result["replay"]
+    lines.append(f"replay: targets differ from the log by at most {rp['target_max_mm']:.6f} mm; replayed gripper vs logged: "
+                 f"median {rp['ee_median_mm']:.2f}, p95 {rp['ee_p95_mm']:.2f}, max {rp['ee_max_mm']:.2f} mm (timing cross-check, not gated)")
+    lines += ["PROBLEMS:"] + [f"  {p}" for p in result["problems"]] if result["problems"] else ["no problems"]
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="rll.teleop_quality", description=__doc__)
+    parser.add_argument("log", type=Path, help="a session log (.npz) written by the live demo with --log")
+    parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
+    args = parser.parse_args(argv)
+    log = load_log(args.log)
+    problems: list[str] = []
+
+    replay = replay_session(log)
+    use = scored_frames(log)
+    target_gap = float(np.abs(replay.targets[use] - log["target"][use]).max()) if use.any() else float("nan")
+    ee_gap = np.linalg.norm(replay.ee[use] - log["ee"][use], axis=1) * 1e3 if use.any() else np.array([float("nan")])
+    if not target_gap <= REPLAY_TARGET_MAX_M:
+        problems.append(f"replay does not reproduce the logged targets (max gap {target_gap * 1e3:.4f} mm)")
+
+    controller = controller_error(log) if use.any() else {"frames": 0, "median_abs_mm": [float("nan")] * 3,
+                                                          "median_mm": float("nan"), "p95_mm": float("nan")}
+    if not controller["median_mm"] <= CONTROLLER_MEDIAN_MM_MAX:
+        problems.append(f"controller error median {controller['median_mm']:.2f} mm above {CONTROLLER_MEDIAN_MM_MAX:g}")
+    lag = hand_arm_lag_ms(log)
+    for axis, value in lag.items():
+        if not value <= LAG_MS_MAX:
+            problems.append(f"lag {axis} {value:.0f} ms (above {LAG_MS_MAX:g} or not measurable)")
+    jitter = None
+    try:
+        jitter = standing_jitter(log)
+        if jitter["rms_mm"] > JITTER_MM_MAX:
+            problems.append(f"standing jitter {jitter['rms_mm']:.2f} mm above {JITTER_MM_MAX:g}")
+    except ValueError as e:
+        problems.append(f"jitter: marker problem: {e}")
+    ruler = None
+    try:
+        ruler = ruler_scale(log)
+        problems += ruler_problems(ruler)
+    except ValueError as e:
+        problems.append(f"ruler: marker problem: {e}")
+
+    null_checks = {}
+    if ruler is not None:
+        try:
+            null_checks["shuffled_markers_fail_the_scale_gate"] = bool(ruler_problems(ruler_scale(shuffled_markers(log))))
+        except ValueError:
+            null_checks["shuffled_markers_fail_the_scale_gate"] = True
+        if not all(null_checks.values()):
+            problems.append("null check failed: the scale gate passes with the markers at random frames")
+
+    result = _json_safe({
+        "command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.teleop_quality",
+                    *(argv if argv is not None else sys.argv[1:])],
+        "log": str(args.log), "log_sha256": hashlib.sha256(args.log.read_bytes()).hexdigest(), "frames": len(log["t"]),
+        "gates": {"scale_band": SCALE_BAND, "scale_spread_max": SCALE_SPREAD_MAX, "repeats_min": REPEATS_MIN,
+                  "controller_median_mm_max": CONTROLLER_MEDIAN_MM_MAX, "lag_ms_max": LAG_MS_MAX, "jitter_mm_max": JITTER_MM_MAX},
+        "replay": {"target_max_mm": target_gap * 1e3, "ee_median_mm": float(np.median(ee_gap)),
+                   "ee_p95_mm": float(np.percentile(ee_gap, 95)), "ee_max_mm": float(np.max(ee_gap))},
+        "controller_error": controller, "lag_ms": lag, "jitter": jitter, "ruler": ruler,
+        "null_checks": null_checks, "problems": problems, "passed": not problems})
+    table = _table(result)
+    folder = new_run_folder(Path(args.runs_dir), "teleop-quality")
+    (folder / "table.txt").write_text(table + "\n")
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(table)
+    print(f"{'PASS' if not problems else 'FAIL'}: {folder}")
+    return 0 if not problems else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

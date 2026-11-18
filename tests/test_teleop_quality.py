@@ -158,3 +158,61 @@ def test_a_repeat_whose_target_hit_the_workspace_limit_is_left_out_and_counted_a
 def test_an_arm_that_moves_the_wrong_way_shows_as_a_negative_metres_per_image(ruler_log):
     flipped = {**ruler_log, "ee": ruler_log["ee"] * np.array([1.0, -1.0, 1.0])}
     assert np.mean(ruler_scale(flipped)["left_right"]["m_per_image"]) < -0.5
+
+
+# ---- seam 4: the command -----------------------------------------------------------------------------------------
+import json  # noqa: E402
+
+from rll.teleop_quality import main  # noqa: E402
+
+
+def _save(tmp_path, log, name="edited.npz"):
+    np.savez(tmp_path / name, **log)
+    return tmp_path / name
+
+
+def _run(tmp_path, path):
+    code = main([str(path), "--runs-dir", str(tmp_path / "runs")])
+    folders = sorted((tmp_path / "runs").iterdir())
+    return code, folders, json.loads((folders[-1] / "result.json").read_text())
+
+
+def test_a_good_ruler_session_passes_and_the_command_writes_a_new_folder_with_numbers_gates_and_null_checks(
+        ruler_log, tmp_path, capsys):
+    code, (folder,), result = _run(tmp_path, _save(tmp_path, ruler_log))
+    assert code == 0 and folder.name.endswith("-teleop-quality") and result["passed"] is True and result["problems"] == []
+    assert (folder / "table.txt").read_text() in capsys.readouterr().out
+    assert result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]
+    assert set(result["gates"]) >= {"scale_band", "scale_spread_max", "repeats_min", "controller_median_mm_max", "lag_ms_max",
+                                    "jitter_mm_max"}
+    assert set(result) >= {"controller_error", "jitter", "lag_ms", "ruler", "replay", "log_sha256"}
+    assert result["null_checks"] == {"shuffled_markers_fail_the_scale_gate": True}
+
+
+def test_a_still_hand_with_markers_pressed_fails_the_scale_gate_and_shows_no_jitter(make_session_log, tmp_path):
+    keys = {1.0 + 0.5 * i: ("1" if i % 2 == 0 else "2") for i in range(10)} | {7.0: "3", 10.0: "4"}
+    path = make_session_log(_still, secs=11.0, keys=keys, name="still.npz")
+    code, _, result = _run(tmp_path, path)
+    assert code == 1 and result["passed"] is False
+    assert result["jitter"]["rms_mm"] < 0.1                                   # a still hand leaves the arm still ...
+    assert max(np.mean(result["ruler"][a]["scale"]) for a in ("left_right",)) < 0.05      # ... and that is not a ruler move
+
+
+def test_a_log_without_markers_fails_loudly_but_still_reports_what_it_can(make_session_log, tmp_path):
+    path = make_session_log(_sweep, secs=5.0, name="nomarkers.npz")
+    code, _, result = _run(tmp_path, path)
+    assert code == 1 and result["passed"] is False and any("marker" in p for p in result["problems"])
+    assert result["controller_error"]["frames"] > 100
+
+
+def test_a_replay_that_does_not_reproduce_the_logged_targets_fails(ruler_log, tmp_path):
+    bad = {**ruler_log, "target": ruler_log["target"] + 0.001}
+    code, _, result = _run(tmp_path, _save(tmp_path, bad))
+    assert code == 1 and any("replay" in p for p in result["problems"])
+
+
+def test_two_runs_make_two_folders(ruler_log, tmp_path):
+    path = _save(tmp_path, ruler_log)
+    main([str(path), "--runs-dir", str(tmp_path / "runs")])
+    main([str(path), "--runs-dir", str(tmp_path / "runs")])
+    assert len(list((tmp_path / "runs").iterdir())) == 2
