@@ -374,7 +374,7 @@ The third session is the table above.
 - **Every number has a gate before it has a value,** and a marker problem makes the command fail instead of printing a scale.
 - **Null checks.** In the tests: a still hand with the markers pressed fails the scale gate and shows jitter under 0.1 mm;
   shuffled markers fail the scale gate; a log without markers still reports its controller error but fails; tampered targets
-  fail the replay (21 tests, `tests/test_teleop_quality.py`). On the real sessions the shuffled-markers null check could not
+  fail the replay (24 tests, `tests/test_teleop_quality.py`). On the real sessions the shuffled-markers null check could not
   run on `ruler-3`, because no valid marker order was found.
 - **Not done:** the ruler scale (needs the ruler fixed to the desk and one press per end), a repeat of the jitter stretch,
   any change to the teleop code (`vendor/teleop-il` is frozen), lift runs, held-out seeds.
