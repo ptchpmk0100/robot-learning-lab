@@ -59,6 +59,7 @@ class ReachEnv(Env):
         return self._target.copy()
 
     def _obs(self) -> dict:
+        mujoco.mj_kinematics(self.model, self.data)          # the current gripper position, not one physics substep old
         return {**super()._obs(), "ee": self.ee_position(), "target": self._target.copy()}
 
     def reset(self, seed: int) -> dict:

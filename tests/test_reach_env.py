@@ -124,3 +124,13 @@ def test_snapshot_and_restore_replay_identically(env):
 def test_doing_nothing_never_succeeds(env):
     result = evaluate(HoldPolicy(), seeds=DEV_V2[:20], env=env)
     assert result.successes == 0
+
+
+def test_the_observed_ee_is_the_current_one_not_one_substep_old(env):
+    obs = env.reset(REACH_TRAIN_SEEDS[5])
+    q = _solve(obs["target"])
+    obs = env.step(q)
+    fresh = mujoco.MjData(env.model)
+    fresh.qpos[:], fresh.qvel[:] = env.data.qpos, env.data.qvel
+    mujoco.mj_forward(env.model, fresh)
+    assert np.allclose(obs["ee"], fresh.site_xpos[env._ee_site], atol=1e-12)
