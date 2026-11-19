@@ -29,7 +29,8 @@ Each result and the command that prints it are in the section linked.
 | F1 | Teleop quality numbers | controller error 1.50 mm and lag pass; jitter 1.62 mm fails; ruler scale not measured | [Teleop quality](#teleop-quality-numbers-f1) |
 | G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
 | H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
-| I1 to P1 | ROS 2, safety, language, physics, benchmarks, browser, sensor fusion | not started | |
+| I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
+| J1 to P1 | safety, language, physics, benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -576,3 +577,74 @@ choice was made.
   added in the review after the checkpoint above had run (with exactly three policies), so it did not change that run.
 - **Not done:** the gripper, the cube, cameras, residual RL on the cloned policy (H2), GPU-parallel simulation (H3), a
   teacher-student pair (H4), and the stress conditions.
+
+## ROS 2 policy node and simulator bridge (I1)
+
+The first deployment level: the trained state policy runs as a ROS 2 node, and the simulator runs as a second node that plays
+the hardware. Each control step the bridge publishes the arm's six joint positions and the cube pose (`rll_interfaces/SimState`),
+waits for the joint command with the same episode and step number (`JointCommand`), applies it and steps the physics exactly
+as the foundation's C++ rollout does. Reliable, keep-all messages; a command that is late (default 10 s), carries other
+numbers or arrives twice stops the run with an error, and so does a policy node that never appears on the graph. Nothing is
+retried or skipped. The workspace is `ros2/` (packages `rll_interfaces` and `rll_ros2`, ROS 2 Jazzy, both nodes in C++), and
+one launch file starts the graph.
+
+The roadmap check for this level is: 100 of 100 outcomes equal to the plain C++ rollout.
+
+```
+env -u PYTHONPATH uv run python -m rll.ros2_parity [--n 100] [--policy DIR]      # builds ros2/ with colcon, then the check
+env -u PYTHONPATH uv run python -m rll.ros2_parity --fault stale-command         # on purpose wrong: must exit 1
+source /opt/ros/jazzy/setup.bash && source ros2/install/setup.bash               # the graph by itself, with files a check run left:
+R=runs/<stamp>-ros2-parity/policy/vendor
+ros2 launch rll_ros2 lockstep.launch.py scene:=$R/scene.mjb episodes:=$R/episodes.txt results:=<new file> \
+  controller_model:=$R/controller.mjb params:=$R/params.txt policy:=vendor/teleop-il/models/state_policy_v2/copies_seed0/policy.onnx
+env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py       # 16 tests, 12 fast and 4 slow
+```
+
+`rll.ros2_parity` runs the foundation's `policy_v2_rollout` and the ROS graph on the same scene, episodes, controller model and
+parameter files, for the trained policy and for the two null policies (do-nothing, random), and compares seed by seed: the
+success flag identical, the final cube height within 1e-6 m, the same number of steps. Success is the simulator's own state, as
+everywhere in this repo. It exits 0 only if every seed is equal for all three policies, the ROS do-nothing policy lifts 0 and the
+ROS random policy at most 2 (the frozen limits). A missing, extra or duplicated seed, a failed launch or a timeout fails it. It
+writes a new folder under `runs/` (inputs, both results files, launch logs, `result.json`).
+
+**Result** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity`, exit 0, `runs/20261119T170252Z-ros2-parity`, 66 s;
+policy `models/state_policy_v2/copies_seed0`; development seeds 20000-20099):
+
+| policy | vendor C++ lifts | ROS lifts | seeds equal | largest cube height gap |
+|---|---|---|---|---|
+| state policy, copies, seed 0 | 100 of 100 | 100 of 100 | 100 of 100 | 0 m |
+| do-nothing | 0 of 100 | 0 of 100 | 100 of 100 | 0 m |
+| random (seed 0) | 0 of 100 | 0 of 100 | 100 of 100 | 0 m |
+
+The gap is exactly 0, not just under the tolerance: the controller and policy code is the foundation's, copied unchanged, and
+both programs use the same MuJoCo and ONNX Runtime builds, so the ROS messages carry the numbers through without loss. The
+held-out seeds were not used (this is a parity check, not a score), and no real-time or latency claim is made.
+
+**The check can fail** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity --fault stale-command`, exit 1,
+`runs/20261119T170428Z-ros2-parity`): with the policy node answering each step with the previous step's command, all 100 episodes
+still end in a lift (100 of 100 in both programs), yet 0 of 100 seeds are equal: cube heights differ by up to 5.0 cm and the
+step counts differ on every seed, by -18 to +19 control steps. A comparison of success flags alone would have passed; the height and step comparison is
+what makes it a check. A dropped command (the tests, `--fault drop-command`) fails by the bridge's timeout, not by hanging.
+The graph also runs without the check's driver (verified: the `ros2 launch` command above on the files of
+`runs/20261119T170252Z-ros2-parity`, exit 0; its results file is identical to the one the check read, `cmp` exit 0).
+
+Tests (verified: `env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py`, exit 0, 16 passed in 44 s): the
+comparison rejects a flipped success, a height gap of 2e-6 m (5e-7 m passes), a different step count, and a missing, extra,
+duplicate, empty or NaN result; the seed block is the foundation's development block and overlaps no held-out or training
+block; the ROS policy core contains the foundation's code byte for byte and, built here, matches the foundation's executable (ONNX
+within 1e-6, controller within 1e-9); the 10-seed run passes and both faults fail. Changing one term of the controller in
+the copied header made two of them fail, which is how the tests were shown able to fail.
+
+### Why these choices
+- **Two nodes, one step at a time.** The split (simulator as hardware, policy as controller) is the shape the next levels need:
+  I2 replaces the bridge with a `ros2_control` hardware interface and the policy node becomes its controller.
+- **The foundation's code is copied, not rewritten.** Its controller and network sit in an anonymous namespace of a program
+  that cannot be linked, and the submodule is never edited. `ros2/tools/make_policy_core.sh` regenerates the header from the
+  pinned commit, and a test fails if the header and the foundation's file drift apart. The consequence: this level tests the
+  transport and the lock step, not an independent reimplementation of the policy.
+- **Strict equality.** A tolerance of 1e-6 m on cube height and equal step counts, because lock step with lossless messages should be
+  exact, and the stale-command run shows what a looser check would miss.
+- **ROS runs on the system Python.** The Python driver calls every ROS command through a bash that sources Jazzy itself and does
+  not see the uv environment, so `env -u PYTHONPATH` stays true for our own commands.
+- **Not done:** `ros2_control` and MoveIt (I2, I3), rosbag2 recording (I4), a container and CI (I5), latency and quantisation (I6),
+  the camera policy, any real-time rate.
