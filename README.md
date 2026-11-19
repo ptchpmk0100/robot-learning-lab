@@ -610,7 +610,7 @@ seeds (the output prints the count). A missing, extra or duplicated seed, a resu
 a truncated results file, a bridge status other than `ok` or a timeout fails it. It
 writes a new folder under `runs/` (inputs, both results files, launch logs, `result.json`).
 
-**Result** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity`, exit 0, `runs/20261119T170252Z-ros2-parity`, 66 s;
+**Result** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity`, exit 0, `runs/20261119T181249Z-ros2-parity`, 91 s;
 policy `models/state_policy_v2/copies_seed0`; development seeds 20000-20099):
 
 | policy | vendor C++ lifts | ROS lifts | seeds equal | largest cube height gap |
@@ -624,13 +624,13 @@ both programs use the same MuJoCo and ONNX Runtime builds, so the ROS messages c
 held-out seeds were not used (this is a parity check, not a score), and no real-time or latency claim is made.
 
 **The check can fail** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity --fault stale-command`, exit 1,
-`runs/20261119T170428Z-ros2-parity`): with the policy node answering each step with the previous step's command, all 100 episodes
+`runs/20261119T181420Z-ros2-parity`): with the policy node answering each step with the previous step's command, all 100 episodes
 still end in a lift (100 of 100 in both programs), yet 0 of 100 seeds are equal: cube heights differ by up to 5.0 cm and the
 step counts differ on every seed, by -18 to +19 control steps. A comparison of success flags alone would have passed; the height and step comparison is
 what makes it a check. A dropped command (the tests, `--fault drop-command`) fails by the bridge's timeout, not by hanging, and the failure names the
 reason (`no command for episode 0 step 5 within 2 s`).
 The graph also runs without the check's driver (verified: the `ros2 launch` command above on the files of
-`runs/20261119T170252Z-ros2-parity`, exit 0; its results file is identical to the one the check read, `cmp` exit 0).
+`runs/20261119T181249Z-ros2-parity`, exit 0; its results file is identical to the one the check read, `cmp` exit 0).
 
 Tests (verified: `env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py`, exit 0, 23 passed in 74 s): the
 comparison rejects a flipped success, a height gap of 2e-6 m (5e-7 m passes), a different step count, and a missing, extra,
