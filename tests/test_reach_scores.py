@@ -33,3 +33,12 @@ def test_an_expert_under_the_gate_fails_the_command(tmp_path):
     code, (folder,) = _run(tmp_path, expert_factory=lambda: HoldPolicy())
     result = json.loads((folder / "result.json").read_text())
     assert code == 1 and result["passed"] is False and result["expert"]["successes"] == 0
+
+
+def test_a_policy_folder_is_scored_as_a_measurement_and_a_low_score_does_not_fail_the_command(tmp_path):
+    code = main(["--runs-dir", str(tmp_path), "--policy", "weak-one"], seeds=FEW, policy_factory=lambda path: HoldPolicy())
+    (folder,) = sorted(tmp_path.iterdir())
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 0 and result["passed"] is True
+    assert result["policies"][0]["path"] == "weak-one" and result["policies"][0]["successes"] == 0
+    assert result["policies"][0]["failed_seeds"] == list(FEW)
