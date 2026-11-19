@@ -10,8 +10,8 @@ verified step at a time: stress testing, data generation, policy designs, deploy
 git clone --recurse-submodules <this repo>
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
-env -u PYTHONPATH uv run pytest                  # everything, about 17 minutes
-env -u PYTHONPATH uv run pytest -m 'not slow'    # without the 6 slowest tests, about 13 minutes
+env -u PYTHONPATH uv run pytest                  # everything (350 tests)
+env -u PYTHONPATH uv run pytest -m 'not slow'    # without the 13 slowest tests, about 9 to 10 minutes
 ```
 
 ## Progress
@@ -585,26 +585,29 @@ the hardware. Each control step the bridge publishes the arm's six joint positio
 waits for the joint command with the same episode and step number (`JointCommand`), applies it and steps the physics exactly
 as the foundation's C++ rollout does. Reliable, keep-all messages; a command that is late (default 10 s), carries other
 numbers or arrives twice stops the run with an error, and so does a policy node that never appears on the graph. Nothing is
-retried or skipped. The workspace is `ros2/` (packages `rll_interfaces` and `rll_ros2`, ROS 2 Jazzy, both nodes in C++), and
+retried or skipped. `ros2 launch` itself exits 0 even when the bridge dies (measured: bridge exit 1, launch exit 0), so the bridge
+writes `<results>.status` (`ok` or `error: <reason>`) and the check requires `ok`. The workspace is `ros2/` (packages `rll_interfaces` and `rll_ros2`, ROS 2 Jazzy, both nodes in C++), and
 one launch file starts the graph.
 
 The roadmap check for this level is: 100 of 100 outcomes equal to the plain C++ rollout.
 
 ```
-env -u PYTHONPATH uv run python -m rll.ros2_parity [--n 100] [--policy DIR]      # builds ros2/ with colcon, then the check
+env -u PYTHONPATH uv run python -m rll.ros2_parity [--n 100] [--policy DIR]      # builds ros2/ with colcon (every run, incremental), then the check
 env -u PYTHONPATH uv run python -m rll.ros2_parity --fault stale-command         # on purpose wrong: must exit 1
 source /opt/ros/jazzy/setup.bash && source ros2/install/setup.bash               # the graph by itself, with files a check run left:
 R=runs/<stamp>-ros2-parity/policy/vendor
 ros2 launch rll_ros2 lockstep.launch.py scene:=$R/scene.mjb episodes:=$R/episodes.txt results:=<new file> \
   controller_model:=$R/controller.mjb params:=$R/params.txt policy:=vendor/teleop-il/models/state_policy_v2/copies_seed0/policy.onnx
-env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py       # 16 tests, 12 fast and 4 slow
+env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py       # 23 tests, 16 fast and 7 slow
 ```
 
 `rll.ros2_parity` runs the foundation's `policy_v2_rollout` and the ROS graph on the same scene, episodes, controller model and
 parameter files, for the trained policy and for the two null policies (do-nothing, random), and compares seed by seed: the
 success flag identical, the final cube height within 1e-6 m, the same number of steps. Success is the simulator's own state, as
 everywhere in this repo. It exits 0 only if every seed is equal for all three policies, the ROS do-nothing policy lifts 0 and the
-ROS random policy at most 2 (the frozen limits). A missing, extra or duplicated seed, a failed launch or a timeout fails it. It
+ROS random policy at most 2 (the frozen limits), at the default `--n 100`; with a smaller `--n` the same rules hold for that many
+seeds (the output prints the count). A missing, extra or duplicated seed, a results file that is not exactly the requested seeds in order,
+a truncated results file, a bridge status other than `ok` or a timeout fails it. It
 writes a new folder under `runs/` (inputs, both results files, launch logs, `result.json`).
 
 **Result** (verified: `env -u PYTHONPATH uv run python -m rll.ros2_parity`, exit 0, `runs/20261119T170252Z-ros2-parity`, 66 s;
@@ -624,16 +627,19 @@ held-out seeds were not used (this is a parity check, not a score), and no real-
 `runs/20261119T170428Z-ros2-parity`): with the policy node answering each step with the previous step's command, all 100 episodes
 still end in a lift (100 of 100 in both programs), yet 0 of 100 seeds are equal: cube heights differ by up to 5.0 cm and the
 step counts differ on every seed, by -18 to +19 control steps. A comparison of success flags alone would have passed; the height and step comparison is
-what makes it a check. A dropped command (the tests, `--fault drop-command`) fails by the bridge's timeout, not by hanging.
+what makes it a check. A dropped command (the tests, `--fault drop-command`) fails by the bridge's timeout, not by hanging, and the failure names the
+reason (`no command for episode 0 step 5 within 2 s`).
 The graph also runs without the check's driver (verified: the `ros2 launch` command above on the files of
 `runs/20261119T170252Z-ros2-parity`, exit 0; its results file is identical to the one the check read, `cmp` exit 0).
 
-Tests (verified: `env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py`, exit 0, 16 passed in 44 s): the
+Tests (verified: `env -u PYTHONPATH uv run pytest tests/test_ros2_core.py tests/test_ros2_parity.py`, exit 0, 23 passed in 74 s): the
 comparison rejects a flipped success, a height gap of 2e-6 m (5e-7 m passes), a different step count, and a missing, extra,
 duplicate, empty or NaN result; the seed block is the foundation's development block and overlaps no held-out or training
 block; the ROS policy core contains the foundation's code byte for byte and, built here, matches the foundation's executable (ONNX
-within 1e-6, controller within 1e-9); the 10-seed run passes and both faults fail. Changing one term of the controller in
-the copied header made two of them fail, which is how the tests were shown able to fail.
+within 1e-6, controller within 1e-9); the random policy's actuator ranges are the same in the scene and in the controller model; a
+truncated results file and a seed set that is not the requested one are reported, not crashed on; the 10-seed run passes; and five
+faults fail the check: a stale command (caught only by height and step counts), a dropped command (timeout), a command for the
+wrong step, a second answer to one state, and a policy node that never appears (the bridge alone gives up after its discovery timeout).
 
 ### Why these choices
 - **Two nodes, one step at a time.** The split (simulator as hardware, policy as controller) is the shape the next levels need:

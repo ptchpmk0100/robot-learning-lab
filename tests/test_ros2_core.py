@@ -61,3 +61,10 @@ def test_a_ros_install_is_never_skipped_silently():
     """Guard against a vacuous skip: if the Jazzy setup file exists, ros_available must say so."""
     if ws.ROS_SETUP.exists():
         assert ws.ros_available(), f"{ws.ROS_SETUP} exists but ros2/colcon were not found after sourcing it"
+
+
+def test_the_policy_node_reads_the_actuator_ranges_from_the_controller_model_and_they_equal_the_scenes():
+    """The random policy draws within the actuator ranges; the vendor rollout reads them from the scene, the policy node
+    only has the controller model. They must be the same numbers, or the random null check would silently diverge."""
+    from teleop_il.env import build_model
+    assert np.array_equal(build_model(with_cube=True).actuator_ctrlrange, build_model(with_cube=False).actuator_ctrlrange)
