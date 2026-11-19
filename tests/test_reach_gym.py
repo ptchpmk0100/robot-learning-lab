@@ -1,6 +1,7 @@
 """H1 seam 4: the gym-style wrapper. Observation 12 values, action 5 deltas, reward for training only; success is the
 env's, read from simulator state."""
 import numpy as np
+import pytest
 from teleop_il.evaluation import evaluate
 from teleop_il.ik import ArmController
 
@@ -73,12 +74,29 @@ def test_a_do_nothing_episode_is_truncated_at_the_horizon_and_never_terminated()
     assert info["success"] is False
 
 
-def test_the_reward_never_decides_success():
-    gym = ReachGym(success_bonus=1000.0, dist_scale=0.0)
+@pytest.mark.parametrize("weights", [{"success_bonus": 1000.0, "dist_scale": 0.0}, {"success_bonus": 1e9, "dist_scale": 1e9},
+                                     {"success_bonus": -1e9, "dist_scale": -1e9, "action_penalty": -1e9}])
+def test_the_reward_weights_never_decide_success_or_termination(weights):
+    gym = ReachGym(**weights)
     gym.reset(SEED)
     for _ in range(HORIZON):
         _, _, terminated, _, info = gym.step(np.zeros(5))
         assert not terminated and info["success"] is False
+
+
+def test_the_same_actions_end_the_episode_at_the_same_step_whatever_the_weights():
+    arm = ArmController()
+    ends = []
+    for weights in ({}, {"success_bonus": 1e6, "dist_scale": 0.0}, {"success_bonus": -50.0, "dist_scale": 500.0}):
+        gym = ReachGym(**weights)
+        gym.reset(SEED)
+        arm.reset()
+        for k in range(HORIZON):
+            _, _, terminated, truncated, _ = gym.step(_delta_expert(gym, arm))
+            if terminated or truncated:
+                break
+        ends.append((k, terminated))
+    assert ends[0][1] and len(set(ends)) == 1
 
 
 def test_the_delta_policy_sends_the_same_joint_targets_as_the_gym():

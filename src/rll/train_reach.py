@@ -62,8 +62,10 @@ def main(argv=None) -> int:
             print(f"update {row['update']} steps {row['steps']} train success "
                   f"{'-' if rate is None else f'{rate:.2f}'} {time.time() - started:.0f} s", file=sys.stderr, flush=True)
 
-    net = train(lambda: ReachGym(**reward), REACH_TRAIN_SEEDS, args.steps, cfg, seed=args.seed, log=log)
-    log_file.close()
+    try:
+        net = train(lambda: ReachGym(**reward), REACH_TRAIN_SEEDS, args.steps, cfg, seed=args.seed, log=log)
+    finally:
+        log_file.close()
     seconds = time.time() - started
     torch.save(net.state_dict(), folder / "policy.pt")
     run = {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.train_reach",
