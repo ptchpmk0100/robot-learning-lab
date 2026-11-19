@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import signal
 import subprocess
 from pathlib import Path
 
@@ -37,12 +38,25 @@ def _ros_env() -> dict[str, str]:
 
 def ros_shell(command: str, cwd: Path | None = None, check: bool = True, timeout: float | None = None,
               extra_setup: Path | None = None) -> subprocess.CompletedProcess:
-    """Run `command` in bash after sourcing Jazzy (and the workspace's install, if `extra_setup` names its setup.bash)."""
+    """Run `command` in bash after sourcing Jazzy (and the workspace's install, if `extra_setup` names its setup.bash).
+
+    The command runs in its own process group; on `timeout` the whole group is killed (a launch file leaves nodes behind
+    otherwise) and subprocess.TimeoutExpired is raised."""
     source = f"source {shlex.quote(str(ROS_SETUP))}"
     if extra_setup is not None:
         source += f" && source {shlex.quote(str(extra_setup))}"
-    return subprocess.run(["bash", "-c", f"{source} && {command}"], cwd=cwd, env=_ros_env(), check=check,
-                          capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.Popen(["bash", "-c", f"{source} && {command}"], cwd=cwd, env=_ros_env(), text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, err = proc.communicate()
+        raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
+    done = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+    if check:
+        done.check_returncode()
+    return done
 
 
 def ros_available() -> bool:
