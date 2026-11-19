@@ -140,5 +140,5 @@ def train(make_env: Callable[[], object], episode_seeds: Sequence[int], total_st
         if log is not None:
             log({"update": update + 1, "steps": (update + 1) * T * N, "episodes": finished,
                  "train_success": successes / finished if finished else None, "mean_reward": float(b_rew.mean()),
-                 "log_std": float(net.log_std.mean())})
+                 "log_std": float(net.log_std.detach().mean())})
     return net
