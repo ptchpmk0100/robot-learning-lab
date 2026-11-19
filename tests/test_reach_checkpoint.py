@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from teleop_il.evaluation import HoldPolicy
 
-from rll.reach_checkpoint import MIN_PER_100, main
+from rll.reach_checkpoint import MIN_PER_100, MIN_POLICIES, main
 from rll.reach_expert import ReachExpert
 from rll.seeds import HELD_OUT_V2
 
@@ -24,7 +24,7 @@ def _run(tmp_path, dev, policies=("a", "b"), factory=lambda path: ReachExpert(),
     args = ["--runs-dir", str(tmp_path / "runs"), "--dev-result", str(dev)]
     for p in policies:
         args += ["--policy", p]
-    return main(args, seeds=seeds, policy_factory=factory)
+    return main(args, seeds=seeds, policy_factory=factory, min_policies=1)
 
 
 def test_the_bar_is_the_roadmaps_90_of_100_and_the_default_seeds_are_the_held_out_v2_block():
@@ -79,3 +79,12 @@ def test_a_policy_the_development_result_never_scored_is_refused(tmp_path, dev_r
     with pytest.raises(SystemExit):
         _run(tmp_path, dev_result, policies=("a", "never-scored"))
     assert not (tmp_path / "runs").exists() or list((tmp_path / "runs").iterdir()) == []
+
+
+def test_the_checkpoint_needs_the_three_training_seeds_and_refuses_fewer(tmp_path, dev_result):
+    assert MIN_POLICIES == 3
+    args = ["--runs-dir", str(tmp_path / "runs"), "--dev-result", str(dev_result), "--policy", "a", "--policy", "b"]
+    with pytest.raises(SystemExit):
+        main(args, seeds=FEW, policy_factory=lambda path: ReachExpert())
+    assert not (tmp_path / "runs").exists() or list((tmp_path / "runs").iterdir()) == []      # nothing was scored or written
+    assert main(args + ["--policy", "c"], seeds=FEW, policy_factory=lambda path: ReachExpert()) == 0

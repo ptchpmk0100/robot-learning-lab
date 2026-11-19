@@ -21,6 +21,7 @@ from rll.reach_policy import load_reach_policy
 from rll.run_folder import new_run_folder
 from rll.seeds import HELD_OUT_V2
 
+MIN_POLICIES = 3                 # the three training seeds of H1: a checkpoint of fewer is refused
 MIN_PER_100 = 90                 # the roadmap's check for H1: policy at least 90 of 100 held-out
 
 
@@ -36,12 +37,14 @@ def _scored_before(runs_dir: Path) -> set[str]:
     return done
 
 
-def main(argv=None, *, seeds=HELD_OUT_V2, policy_factory=load_reach_policy) -> int:
+def main(argv=None, *, seeds=HELD_OUT_V2, policy_factory=load_reach_policy, min_policies=MIN_POLICIES) -> int:
     parser = argparse.ArgumentParser(prog="rll.reach_checkpoint", description=__doc__)
     parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     parser.add_argument("--dev-result", required=True, help="the passed reach_scores result.json that chose the policies")
     parser.add_argument("--policy", action="append", required=True, help="a train_reach folder (repeatable)")
     args = parser.parse_args(argv)
+    if len(set(args.policy)) < min_policies:
+        parser.error(f"the checkpoint scores all {min_policies} training seeds, got {len(set(args.policy))} different policies")
     if not set(seeds) <= set(HELD_OUT_V2):
         parser.error("only the held-out v2 block 30000-30099 is scored here")
     dev = Path(args.dev_result)
