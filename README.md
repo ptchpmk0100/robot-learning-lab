@@ -507,8 +507,8 @@ flattered by a longer episode.
 The roadmap check for this level is: success at least 90 of 100.
 
 ```
-env -u PYTHONPATH uv run python -m rll.reach_scores                       # IK expert gate and null checks on development v2 (40 s)
-env -u PYTHONPATH uv run python -m rll.train_reach --seed N               # N = 0, 1, 2; 1,000,000 steps, about 1,285 s each, three in parallel
+env -u PYTHONPATH uv run python -m rll.reach_scores                       # IK expert gate and null checks on development v2 (40 to 43 s)
+env -u PYTHONPATH uv run python -m rll.train_reach --seed N               # N = 0, 1, 2; 1,000,000 steps, 1,281 to 1,291 s each, three in parallel
 env -u PYTHONPATH uv run python -m rll.reach_scores --policy <folder> [--policy ...]       # the same, plus each policy
 env -u PYTHONPATH uv run python -m rll.reach_checkpoint --dev-result <reach_scores result.json> --policy <folder> ...   # held-out v2, once
 env -u PYTHONPATH uv run python scripts/reach_steps.py <folder> ...       # how fast, and how close at the moment of success
@@ -516,12 +516,12 @@ env -u PYTHONPATH uv run python scripts/reach_steps.py <folder> ...       # how 
 
 Each command writes a new folder under `runs/`. `reach_scores` and `reach_checkpoint` exit 0 only if their gates hold;
 `train_reach` exits 0 when it has trained (a policy is judged by the scoring commands). The network is an actor and a critic of
-two 64-unit tanh layers (10,379 parameters, verified: `parameters` in `run.json`); the policy reads 12 values (6 joint
+two 64-unit tanh layers (10,379 parameters); the policy reads 12 values (6 joint
 positions, the gripper position times 5, the vector from gripper to target times 10) and outputs 5 changes of at most 0.1 rad
 per control step for the arm joints, clipped to the joint limits; the gripper stays at its home value. The reward is minus 10
 times the distance in metres, minus 0.01 times the mean squared action, plus 1 on the success step. It trains the policy and
-nothing else: success and termination come from the environment's state, and a test shows that no reward weight can make an
-episode succeed.
+nothing else: success and termination come from the environment's state, and tests show that extreme reward weights (a bonus
+of 1000, weights of 10^9, weights of minus 10^9) neither end an episode nor make one succeed, and change the step an episode ends at by nothing.
 
 **Result** (verified: the commands above, exit 0 each, 100 development v2 seeds 40000-40099, null checks pass):
 
@@ -533,7 +533,10 @@ episode succeed.
 | PPO, training seed 2 (`runs/20261119T102012Z-reach-policy`) | 100 (0.96-1.00) | same |
 
 The development budget was 3 cycles; cycle 1, with the default settings (learning rate 3e-4, 1,000,000 steps, 8 environments,
-episode seeds 6000-6999), already cleared the bar, so nothing was changed and cycles 2 and 3 were not used.
+episode seeds 6000-6999), already cleared the bar, so nothing was changed and cycles 2 and 3 were not used (verified: `ls -d
+runs/*-reach-policy` lists exactly these three folders, and `python3 -c "import json; r=json.load(open('<folder>/run.json'));
+print(r['parameters'], round(r['seconds']), r['steps'], r['config']['lr'])"` prints `10379`, a time of 1,281 to 1,291 s, `1000000`
+and `0.0003` for each, exit 0).
 
 **How fast** (verified: `env -u PYTHONPATH uv run python scripts/reach_steps.py runs/20261119T102007Z-reach-policy
 runs/20261119T102009Z-reach-policy runs/20261119T102012Z-reach-policy`, exit 0): the policies complete the hold at control step
@@ -552,7 +555,8 @@ null checks pass). The configuration was chosen on development v2 in cycle 1 and
 | PPO, training seed 1 | 100 (0.96-1.00) | met |
 | PPO, training seed 2 | 100 (0.96-1.00) | met |
 
-Held-out v2 had never been scored for this task before this run. Development and held-out are the same three trained
+Held-out v2 had never been scored for this task before this run (verified: `ls -d runs/*-reach-checkpoint` lists only the folder
+cited above). Development and held-out are the same three trained
 policies, so they are not independent confirmations of one another: held-out is the one that was kept unseen while the
 choice was made.
 
@@ -568,6 +572,7 @@ choice was made.
   one 5 ms substep; the observation recomputes them first, and a test compares it with a fresh forward pass.
 - **The horizon is part of the success rule,** so the 300-step foundation scorer and the 100-step training episodes agree.
 - **Held-out is guarded by the command.** `reach_checkpoint` refuses seeds outside the block, a development result that did
-  not pass, and a policy folder an earlier checkpoint already scored.
+  not pass, a policy folder an earlier checkpoint already scored, and fewer than the three training seeds. The last guard was
+  added in the review after the checkpoint above had run (with exactly three policies), so it did not change that run.
 - **Not done:** the gripper, the cube, cameras, residual RL on the cloned policy (H2), GPU-parallel simulation (H3), a
   teacher-student pair (H4), and the stress conditions.
