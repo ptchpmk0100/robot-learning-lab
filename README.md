@@ -28,7 +28,8 @@ Each result and the command that prints it are in the section linked.
 | E1 | Cube position from the camera | six of eight rows lift 96-100 of 100; the gate fails on two ACT seeds | [Camera estimator](#cube-position-from-the-camera-e1) |
 | F1 | Teleop quality numbers | controller error 1.50 mm and lag pass; jitter 1.62 mm fails; ruler scale not measured | [Teleop quality](#teleop-quality-numbers-f1) |
 | G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
-| H1 to P1 | reinforcement learning, ROS 2, safety, language, physics, benchmarks, browser, sensor fusion | not started | |
+| H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
+| I1 to P1 | ROS 2, safety, language, physics, benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -492,3 +493,86 @@ not independent confirmations of one another: held-out is the one that was kept 
   not pass, and a policy folder an earlier checkpoint already scored.
 - **Not done:** stress conditions on place, reading the target from the camera, ACT or ONNX or C++ for place, human demos,
   and the next levels (stack, insertion).
+
+## Reinforcement learning: reach a point (H1)
+
+The first reinforcement-learning level: a PPO written in plain torch learns, on the CPU, to move the gripper to a point in
+space. `rll.reach.ReachEnv` is the frozen simulator plus a red sphere that collides with nothing, with the cube parked out of
+the arm's reach. The target is drawn from the seed, inside the spawn rectangle (x 0.17-0.30 m, y +-0.15 m) at 5 to 15 cm height
+and at least 8 cm from the home gripper position, so doing nothing cannot succeed. **Reached** means, read from MuJoCo state:
+the gripper frame stays within 2 cm of the target for 10 control steps in a row (0.5 s), and that hold is complete inside the
+first 100 control steps (5 s). The horizon is part of the rule, so the foundation's scorer, which runs 300 steps, cannot be
+flattered by a longer episode.
+
+The roadmap check for this level is: success at least 90 of 100.
+
+```
+env -u PYTHONPATH uv run python -m rll.reach_scores                       # IK expert gate and null checks on development v2 (40 to 43 s)
+env -u PYTHONPATH uv run python -m rll.train_reach --seed N               # N = 0, 1, 2; 1,000,000 steps, 1,281 to 1,291 s each, three in parallel
+env -u PYTHONPATH uv run python -m rll.reach_scores --policy <folder> [--policy ...]       # the same, plus each policy
+env -u PYTHONPATH uv run python -m rll.reach_checkpoint --dev-result <reach_scores result.json> --policy <folder> ...   # held-out v2, once
+env -u PYTHONPATH uv run python scripts/reach_steps.py <folder> ...       # how fast, and how close at the moment of success
+```
+
+Each command writes a new folder under `runs/`. `reach_scores` and `reach_checkpoint` exit 0 only if their gates hold;
+`train_reach` exits 0 when it has trained (a policy is judged by the scoring commands). The network is an actor and a critic of
+two 64-unit tanh layers (10,379 parameters); the policy reads 12 values (6 joint
+positions, the gripper position times 5, the vector from gripper to target times 10) and outputs 5 changes of at most 0.1 rad
+per control step for the arm joints, clipped to the joint limits; the gripper stays at its home value. The reward is minus 10
+times the distance in metres, minus 0.01 times the mean squared action, plus 1 on the success step. It trains the policy and
+nothing else: success and termination come from the environment's state, and tests show that extreme reward weights (a bonus
+of 1000, weights of 10^9, weights of minus 10^9) neither end an episode nor make one succeed, and change the step an episode ends at by nothing.
+
+**Result** (verified: the commands above, exit 0 each, 100 development v2 seeds 40000-40099, null checks pass):
+
+| | reaches of 100 (95% CI) | folder |
+|---|---|---|
+| IK expert | 100 (0.96-1.00) | `runs/20261119T101125Z-reach-scores` (exit 0) |
+| PPO, training seed 0 (`runs/20261119T102007Z-reach-policy`) | 100 (0.96-1.00) | `runs/20261119T104248Z-reach-scores` (exit 0) |
+| PPO, training seed 1 (`runs/20261119T102009Z-reach-policy`) | 100 (0.96-1.00) | same |
+| PPO, training seed 2 (`runs/20261119T102012Z-reach-policy`) | 100 (0.96-1.00) | same |
+
+The development budget was 3 cycles; cycle 1, with the default settings (learning rate 3e-4, 1,000,000 steps, 8 environments,
+episode seeds 6000-6999), already cleared the bar, so nothing was changed and cycles 2 and 3 were not used (verified: `ls -d
+runs/*-reach-policy` lists exactly these three folders, and `python3 -c "import json; r=json.load(open('<folder>/run.json'));
+print(r['parameters'], round(r['seconds']), r['steps'], r['config']['lr'])"` prints `10379`, a time of 1,281 to 1,291 s, `1000000`
+and `0.0003` for each, exit 0).
+
+**How fast** (verified: `env -u PYTHONPATH uv run python scripts/reach_steps.py runs/20261119T102007Z-reach-policy
+runs/20261119T102009Z-reach-policy runs/20261119T102012Z-reach-policy`, exit 0): the policies complete the hold at control step
+11 to 17 (median 13) of the 100, and the gripper is at most 2.0 mm from the target at that moment; the IK expert needs 12 to 16.
+The task is therefore easy: the horizon is about six times what it needs. This level shows that the PPO, the wrapper and the
+scoring work end to end; it says nothing yet about whether RL can beat imitation on a hard task (that is H2 and later).
+
+**H1 checkpoint: held-out v2 (30000-30099), scored once** (verified: `env -u PYTHONPATH uv run python -m rll.reach_checkpoint
+--dev-result runs/20261119T104248Z-reach-scores/result.json --policy runs/20261119T102007Z-reach-policy --policy
+runs/20261119T102009Z-reach-policy --policy runs/20261119T102012Z-reach-policy`, exit 0, `runs/20261119T120125Z-reach-checkpoint`;
+null checks pass). The configuration was chosen on development v2 in cycle 1 and nothing was changed afterwards.
+
+| | reaches of 100 (95% CI) | bar of 90 |
+|---|---|---|
+| PPO, training seed 0 | 100 (0.96-1.00) | met |
+| PPO, training seed 1 | 100 (0.96-1.00) | met |
+| PPO, training seed 2 | 100 (0.96-1.00) | met |
+
+Held-out v2 had never been scored for this task before this run (verified: `ls -d runs/*-reach-checkpoint` lists only the folder
+cited above). Development and held-out are the same three trained
+policies, so they are not independent confirmations of one another: held-out is the one that was kept unseen while the
+choice was made.
+
+### Why these choices
+- **PPO written here, not a library.** No RL package is installed and none was added. The pieces that are easy to get wrong
+  are checked on their own: advantage estimation against worked numbers (a truncated episode is bootstrapped, a terminated one
+  is not, nothing carries across an episode boundary), the clipped loss, and a one-step toy problem that the trainer learns
+  and that fails when the learning rate is set to 0, so the test can fail.
+- **Delta actions.** The foundation takes absolute joint targets, which are awkward to explore with noise; the wrapper turns
+  small changes into targets and leaves the foundation untouched. A delta-action IK expert reaches inside the horizon in a
+  test, so 0.1 rad per step is fast enough.
+- **The observed gripper position is the current one.** After a physics step the foundation's site positions lag the joints by
+  one 5 ms substep; the observation recomputes them first, and a test compares it with a fresh forward pass.
+- **The horizon is part of the success rule,** so the 300-step foundation scorer and the 100-step training episodes agree.
+- **Held-out is guarded by the command.** `reach_checkpoint` refuses seeds outside the block, a development result that did
+  not pass, a policy folder an earlier checkpoint already scored, and fewer than the three training seeds. The last guard was
+  added in the review after the checkpoint above had run (with exactly three policies), so it did not change that run.
+- **Not done:** the gripper, the cube, cameras, residual RL on the cloned policy (H2), GPU-parallel simulation (H3), a
+  teacher-student pair (H4), and the stress conditions.
