@@ -19,11 +19,13 @@ class SafetyFilter:
         self.limits = limits or Limits.default()
         self._kinematics = GripperController()
         self.episodes: list[dict] = []
+        self._safe = None                  # the last arm pose seen inside the box: where a blocked arm is sent back to
 
     def reset(self) -> None:
         if hasattr(self._policy, "reset"):
             self._policy.reset()
         self.episodes.append({"steps": 0, "joint": 0, "speed": 0, "workspace": 0})
+        self._safe = None
 
     def _outside(self, arm) -> float:
         """How far the gripper frame is outside the box (shrunk by the slack); 0 inside."""
@@ -38,25 +40,34 @@ class SafetyFilter:
         lim, count = self.limits, self.episodes[-1]
         raw = np.asarray(self._policy(obs), float)
         low, high = np.array(lim.low), np.array(lim.high)
-        low[:N_ARM] += lim.arm_inset
-        high[:N_ARM] -= lim.arm_inset
+        low += lim.inset
+        high -= lim.inset
         command = np.clip(raw, low, high)
         measured = np.asarray(obs["joint_pos"], float)
-        reach = lim.arm_speed * CONTROL_DT                      # the farthest an arm joint may be sent in one control step
+        reach = lim.speed_fraction * lim.arm_speed * CONTROL_DT                      # the farthest an arm joint may be sent in one control step
         fast = np.clip(command[:N_ARM], measured[:N_ARM] - reach, measured[:N_ARM] + reach)
+        if lim.gripper_speed is not None:
+            grip = lim.gripper_speed * CONTROL_DT
+            command[N_ARM] = np.clip(command[N_ARM], measured[N_ARM] - grip, measured[N_ARM] + grip)
         count["steps"] += 1
         count["joint"] += int(np.max(np.abs(command - raw)) > MATERIAL_CLIP)
         count["speed"] += int(np.any(fast != command[:N_ARM]))
         command[:N_ARM] = fast
         # Workspace: shorten the arm's step (from the measured joints toward the command) to the longest one that does
         # not leave the box any farther than the arm already is. Bisection keeps "the low end is accepted" as its invariant.
+        # An arm that is blocked outside the box is sent back toward the last pose seen inside it: holding the measured
+        # pose would leave droop and momentum to carry it farther out.
         here, target = measured[:N_ARM], command[:N_ARM].copy()
         allowed = self._outside(here)
+        if allowed == 0.0:
+            self._safe = here.copy()
         if self._outside(target) > allowed:
             lo, hi = 0.0, 1.0
             for _ in range(14):
                 mid = (lo + hi) / 2
                 lo, hi = (mid, hi) if self._outside(here + mid * (target - here)) <= allowed else (lo, mid)
             command[:N_ARM] = here + lo * (target - here)
+            if allowed > 0.0 and lo < 1e-3 and self._safe is not None:
+                command[:N_ARM] = np.clip(here + 0.5 * (self._safe - here), here - reach, here + reach)
             count["workspace"] += 1
         return command

@@ -1,4 +1,6 @@
 """J1 seam S1: the safety filter as a harness policy (obs -> 6 joint targets)."""
+from dataclasses import replace
+
 import mujoco
 import numpy as np
 import pytest
@@ -8,7 +10,7 @@ from rll.safety_filter import Limits, SafetyFilter
 
 HOME = np.array([*HOME_ARM, HOME_GRIPPER])
 MID = HOME.copy()
-MID[3] = 1.5                      # the home pose itself sits 2 mrad from the wrist_flex limit, inside the inset band
+MID[3] = 1.6                      # the home pose itself sits 2 mrad from the wrist_flex limit, inside the inset band
 
 
 class Fixed:
@@ -47,19 +49,21 @@ def test_an_arm_command_past_the_range_is_held_the_inset_inside_it(limits):
     command = start.copy()
     command[3] = limits.high[3] + 0.5                # asks for far beyond the limit
     out = SafetyFilter(Fixed(command), limits)(obs_at(start))
-    assert out[3] == pytest.approx(limits.high[3] - limits.arm_inset)
+    assert out[3] == pytest.approx(limits.high[3] - limits.inset)
     assert np.array_equal(out[[0, 1, 2, 4, 5]], command[[0, 1, 2, 4, 5]])
 
 
-def test_the_gripper_is_clipped_to_its_true_range_without_an_inset(limits):
-    command = HOME.copy()
+def test_the_gripper_is_held_the_inset_inside_its_range_too(limits):
+    start = HOME.copy()
+    start[5] = limits.low[5] + 0.1                      # nearly closed, so the gripper's own speed cap does not apply
+    command = start.copy()
     command[5] = limits.low[5] - 0.3
-    out = SafetyFilter(Fixed(command), limits)(obs_at(HOME))
-    assert out[5] == pytest.approx(limits.low[5])
+    out = SafetyFilter(Fixed(command), limits)(obs_at(start))
+    assert out[5] == pytest.approx(limits.low[5] + limits.inset)
 
 
 def test_an_arm_step_faster_than_the_speed_limit_is_cut_to_it(limits):
-    reach = limits.arm_speed * CONTROL_DT                      # the farthest an arm joint may be sent in one control step
+    reach = limits.speed_fraction * limits.arm_speed * CONTROL_DT      # the farthest an arm joint may be sent in one control step
     command = HOME.copy()
     command[1] += 3 * reach
     command[2] -= 3 * reach
@@ -68,18 +72,17 @@ def test_an_arm_step_faster_than_the_speed_limit_is_cut_to_it(limits):
     assert np.array_equal(out[[0, 3, 4, 5]], np.clip(command, *_inset(limits))[[0, 3, 4, 5]])
 
 
-def test_the_gripper_has_no_speed_limit(limits):
+def test_the_gripper_command_moves_at_most_its_own_speed_per_step_and_none_means_no_cap(limits):
     command = HOME.copy()
-    command[5] = limits.low[5]                                  # a full close from the open home value in one step
+    command[5] = limits.low[5] + limits.inset                   # a full close from the open home value in one step
     out = SafetyFilter(Fixed(command), limits)(obs_at(HOME))
-    assert out[5] == pytest.approx(limits.low[5])
+    assert out[5] == pytest.approx(HOME[5] - limits.gripper_speed * CONTROL_DT)
+    uncapped = replace(limits, gripper_speed=None)
+    assert SafetyFilter(Fixed(command), uncapped)(obs_at(HOME))[5] == pytest.approx(command[5])
 
 
 def _inset(limits):
-    low, high = np.array(limits.low), np.array(limits.high)
-    low[:5] += limits.arm_inset
-    high[:5] -= limits.arm_inset
-    return low, high
+    return np.array(limits.low) + limits.inset, np.array(limits.high) - limits.inset
 
 
 # ---- workspace: the gripper frame stays inside the box (forward kinematics read from the simulator, not the filter's) ----
@@ -118,10 +121,10 @@ def test_a_command_toward_the_edge_is_stopped_at_the_box(limits, sim):
     command[2] += 1.0                           # the gripper would go back through the base (x below 0.14)
     _, path = play(SafetyFilter(Fixed(command), limits), sim, HOME, 40)
     assert all(inside_box(limits, p) for p in path)
-    assert path[-1][0] < limits.box_low[0] + limits.box_slack + 0.02       # it did go to the edge, not stall at home
+    assert path[-1][0] < limits.box_low[0] + limits.box_slack[0] + 0.02       # it did go to the edge, not stall at home
 
 
-def test_from_outside_the_box_the_arm_may_come_back_but_not_go_farther_out(limits, sim):
+def test_from_outside_the_box_the_arm_is_sent_back_toward_the_last_pose_seen_inside(limits, sim):
     out = HOME.copy()
     out[1] += 0.8
     out[2] += 0.8                               # the gripper is at x = 0.005, outside the box
@@ -129,7 +132,20 @@ def test_from_outside_the_box_the_arm_may_come_back_but_not_go_farther_out(limit
     farther = out.copy()
     farther[1] += 0.2
     farther[2] += 0.2
-    assert np.array_equal(SafetyFilter(Fixed(farther), limits)(obs_at(out))[:5], out[:5])
+    filt = SafetyFilter(Fixed(farther), limits)
+    filt.reset()
+    assert np.array_equal(filt(obs_at(out))[:5], out[:5])            # nothing seen inside yet: it holds, no farther out
+    filt._policy.command = HOME                                      # a first sighting inside the box (the home pose)
+    filt(obs_at(HOME))
+    filt._policy.command = farther
+    sent = filt(obs_at(out))
+    assert gripper_at(sim, sent[:5])[0] > gripper_at(sim, out)[0]    # it moved toward home, not farther out
+
+
+def test_a_command_back_toward_the_box_is_allowed_from_outside_it(limits, sim):
+    out = HOME.copy()
+    out[1] += 0.8
+    out[2] += 0.8
     back = out.copy()
     back[1] -= 0.1
     back[2] -= 0.1
@@ -141,8 +157,8 @@ def test_the_workspace_cut_leaves_the_gripper_command_alone(limits):
     command = HOME.copy()
     command[1] += 1.0
     command[2] += 1.0
-    command[5] = limits.low[5]
-    assert SafetyFilter(Fixed(command), limits)(obs_at(HOME))[5] == pytest.approx(limits.low[5])
+    command[5] = HOME[5] - 0.05
+    assert SafetyFilter(Fixed(command), limits)(obs_at(HOME))[5] == pytest.approx(HOME[5] - 0.05)
 
 
 # ---- counted per run ----
@@ -168,11 +184,14 @@ def test_each_episode_counts_its_steps_and_the_interventions_by_type(limits):
 
 def test_a_clip_under_a_milliradian_is_not_counted(limits):
     command = MID.copy()
-    command[5] = limits.low[5] - 0.0005          # the closed-gripper command of the foundation: the simulator clips it itself
+    command[5] = limits.low[5] + limits.inset - 0.0005      # 0.5 mrad past the inset: not counted
+    start = MID.copy()
+    start[5] = limits.low[5] + 0.1
+    command[:5] = start[:5]
     filt = SafetyFilter(Fixed(command), limits)
     filt.reset()
-    out = filt(obs_at(MID))
-    assert out[5] == pytest.approx(limits.low[5]) and filt.episodes[0]["joint"] == 0
+    out = filt(obs_at(start))
+    assert out[5] == pytest.approx(limits.low[5] + limits.inset) and filt.episodes[0]["joint"] == 0
 
 
 def test_a_workspace_cut_is_counted(limits):
