@@ -8,3 +8,5 @@ build/
 !docs/media/*.mp4
 # Plans, PRDs, tickets and drafts stay local until Khoi says otherwise
 docs/research/
+ros2/install/
+ros2/log/

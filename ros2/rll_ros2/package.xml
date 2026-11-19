@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rll_ros2</name>
+  <version>0.0.1</version>
+  <description>Policy node and simulator bridge in lock step (robot-learning-lab, I1).</description>
+  <maintainer email="none@example.com">robot-learning-lab</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rll_interfaces</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
