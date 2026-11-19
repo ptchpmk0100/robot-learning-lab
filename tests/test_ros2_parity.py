@@ -63,6 +63,33 @@ def test_nan_height_is_a_problem():
     assert rp.compare_results(rows(), rows(cube_z=float("nan"))).problems
 
 
+# ---- results files, seeds and the bridge's status (review findings) -----------------------------------------------------
+def test_a_truncated_results_line_is_an_error_not_a_crash(tmp_path):
+    f = tmp_path / "results.txt"
+    f.write_text("20000 1 0.1 0.1 77\n20001 1 0.14")
+    with pytest.raises(rp.ResultsError, match="line 2"):
+        rp.read_results(f)
+
+
+def test_result_seeds_must_be_exactly_the_requested_seeds():
+    wanted = [20000, 20001, 20002]
+    assert rp.seed_problems(rows(3), wanted, "vendor") == []
+    short = rp.seed_problems(rows(3)[:2], wanted, "vendor")
+    assert short and "20002" in short[0] and "vendor" in short[0]
+    assert rp.seed_problems(rows(3), wanted[:2], "ROS")[0].count("20002")
+    assert rp.seed_problems(rows(3)[::-1], wanted, "ROS") != [], "order is part of the run: seeds must come in the requested order"
+
+
+def test_the_bridge_status_must_say_ok(tmp_path):
+    results = tmp_path / "results.txt"
+    assert any("no status" in p for p in rp.status_problems(results))
+    (tmp_path / "results.txt.status").write_text("error: no command for episode 0 step 5 within 2 s\n")
+    problems = rp.status_problems(results)
+    assert problems and "no command for episode 0 step 5" in problems[0]
+    (tmp_path / "results.txt.status").write_text("ok\n")
+    assert rp.status_problems(results) == []
+
+
 # ---- S5: seeds ---------------------------------------------------------------------------------------------------------
 def test_parity_seeds_are_the_development_block_and_touch_no_scored_or_training_block():
     assert tuple(rp.PARITY_SEEDS) == tuple(DEV_SEEDS)
@@ -89,17 +116,53 @@ def test_ros_lock_step_equals_the_vendor_rollout_on_ten_seeds(tmp_path, capsys):
     assert "do-nothing 0/10" in out
 
 
+def _fault_run(tmp_path, capsys, fault, n=3):
+    code = rp.main(["--n", str(n), "--runs-dir", str(tmp_path), "--fault", fault, "--step-timeout", "2"])
+    return code, capsys.readouterr().out
+
+
 @pytest.mark.slow
 @needs_ros
-def test_a_stale_command_fails_the_check_loudly(tmp_path, capsys):
-    code = rp.main(["--n", "10", "--runs-dir", str(tmp_path), "--fault", "stale-command"])
-    out = capsys.readouterr().out
+def test_a_stale_command_fails_the_check_by_the_height_and_step_comparison(tmp_path, capsys):
+    code, out = _fault_run(tmp_path, capsys, "stale-command", n=10)
     assert code != 0 and "ROS 2 parity: FAIL" in out
+    assert "cube height differs" in out and "steps differ" in out
+    assert "policy: vendor lifts 10/10, ROS lifts 10/10" in out, "every episode still lifts: only the strict comparison can catch this"
 
 
 @pytest.mark.slow
 @needs_ros
 def test_a_dropped_command_fails_the_check_loudly_not_by_hanging(tmp_path, capsys):
-    code = rp.main(["--n", "3", "--runs-dir", str(tmp_path), "--fault", "drop-command", "--step-timeout", "2"])
-    out = capsys.readouterr().out
+    code, out = _fault_run(tmp_path, capsys, "drop-command")
     assert code != 0 and "ROS 2 parity: FAIL" in out and "missing" in out
+    assert "did not finish cleanly" in out and "no command for episode 0 step 5" in out
+
+
+@pytest.mark.slow
+@needs_ros
+def test_a_command_for_the_wrong_step_stops_the_bridge(tmp_path, capsys):
+    code, out = _fault_run(tmp_path, capsys, "wrong-step")
+    assert code != 0 and "lock step broken: expected (0, 5), got (0, 6)" in out
+
+
+@pytest.mark.slow
+@needs_ros
+def test_a_second_answer_to_one_state_stops_the_bridge(tmp_path, capsys):
+    code, out = _fault_run(tmp_path, capsys, "duplicate-command")
+    assert code != 0 and ("more than one command" in out or "lock step broken" in out)
+
+
+@pytest.mark.slow
+@needs_ros
+def test_the_bridge_alone_gives_up_when_no_policy_node_appears(tmp_path):
+    from teleop_il.cpp_policy_v2_parity import cpp_policy_v2_rollout
+    vendor = tmp_path / "vendor"
+    cpp_policy_v2_rollout(ws.build_vendor_rollout(), "hold", rp.PARITY_SEEDS[:1], vendor, 20, 0.01)
+    ws.build_workspace()
+    results = tmp_path / "results.txt"
+    done = ws.ros_shell(
+        f"ros2 run rll_ros2 sim_bridge --ros-args -p scene:={vendor / 'scene.mjb'} -p episodes:={vendor / 'episodes.txt'} "
+        f"-p results:={results} -p discovery_timeout_s:=2.0",
+        extra_setup=ws.WORKSPACE / "install" / "setup.bash", check=False, timeout=60)
+    assert done.returncode != 0
+    assert "did not appear on the graph" in (tmp_path / "results.txt.status").read_text()

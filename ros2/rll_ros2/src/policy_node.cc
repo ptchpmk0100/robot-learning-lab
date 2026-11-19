@@ -7,7 +7,8 @@
 //
 // ROS parameters: policy (MODEL.onnx | hold | random:SEED), controller_model (.mjb), params (PARAMS.txt), fault.
 // fault (for testing that the parity check is not vacuous): none | drop-command (episode 0, step 5 gets no answer) |
-// stale-command (every step after the first of an episode gets the previous step's command).
+// stale-command (every step after the first of an episode gets the previous step's command) |
+// wrong-step (episode 0, step 5 is answered with step 6) | duplicate-command (episode 0, step 5 is answered twice).
 #include <array>
 #include <memory>
 #include <random>
@@ -31,7 +32,8 @@ class PolicyNode : public rclcpp::Node {
     fault_ = declare_parameter<std::string>("fault", "none");
     if (policy_name.empty() || controller_path.empty() || params_path.empty())
       throw std::runtime_error("parameters policy, controller_model and params are required");
-    if (fault_ != "none" && fault_ != "drop-command" && fault_ != "stale-command")
+    if (fault_ != "none" && fault_ != "drop-command" && fault_ != "stale-command" && fault_ != "wrong-step" &&
+        fault_ != "duplicate-command")
       throw std::runtime_error("unknown fault '" + fault_ + "'");
 
     controller_model_ = load(controller_path);
@@ -85,7 +87,9 @@ class PolicyNode : public rclcpp::Node {
     c.episode = s.episode;
     c.step = s.step;
     c.ctrl = send;
+    if (fault_ == "wrong-step" && s.episode == 0 && s.step == 5) c.step = s.step + 1;
     pub_->publish(c);
+    if (fault_ == "duplicate-command" && s.episode == 0 && s.step == 5) pub_->publish(c);
   }
 
   std::string fault_;

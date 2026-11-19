@@ -8,6 +8,8 @@
 // same results file and the two can be compared line by line.
 //
 // ROS parameters: scene (.mjb), episodes (EPISODES.txt), results (written), step_timeout_s, discovery_timeout_s.
+// `<results>.status` is written last: `ok`, or `error: <reason>` for any failure above (`ros2 launch` exits 0 even when a
+// node dies, so the status file is how a failed run is told from a finished one).
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -30,7 +32,12 @@ namespace {
 
 rclcpp::QoS lock_step_qos() { return rclcpp::QoS(rclcpp::KeepAll()).reliable(); }
 
-int run(const std::shared_ptr<rclcpp::Node>& node) {
+void write_status(const std::string& path, const std::string& text) {
+  if (path.empty()) return;
+  std::ofstream(path) << text << "\n";
+}
+
+int run(const std::shared_ptr<rclcpp::Node>& node, std::string& status_path) {
   const std::string scene = node->declare_parameter<std::string>("scene", "");
   const std::string episodes_path = node->declare_parameter<std::string>("episodes", "");
   const std::string results_path = node->declare_parameter<std::string>("results", "");
@@ -38,6 +45,7 @@ int run(const std::shared_ptr<rclcpp::Node>& node) {
   const double discovery_timeout = node->declare_parameter<double>("discovery_timeout_s", 30.0);
   if (scene.empty() || episodes_path.empty() || results_path.empty())
     throw std::runtime_error("parameters scene, episodes and results are required");
+  status_path = results_path + ".status";   // `ok` after the last episode, else `error: <reason>` (see main)
 
   mjModel* model = mj_loadModel(scene.c_str(), nullptr);
   if (!model) throw std::runtime_error("cannot load model " + scene);
@@ -127,6 +135,7 @@ int run(const std::shared_ptr<rclcpp::Node>& node) {
   }
   RCLCPP_INFO(node->get_logger(), "sim_bridge: %d episodes finished", c.episodes);
   mj_deleteModel(model);
+  write_status(status_path, "ok");
   return 0;
 }
 
@@ -135,10 +144,12 @@ int run(const std::shared_ptr<rclcpp::Node>& node) {
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   int code = 1;
+  std::string status_path;
   try {
-    code = run(std::make_shared<rclcpp::Node>("sim_bridge"));
+    code = run(std::make_shared<rclcpp::Node>("sim_bridge"), status_path);
   } catch (const std::exception& ex) {
     RCLCPP_ERROR(rclcpp::get_logger("sim_bridge"), "sim_bridge: %s", ex.what());
+    write_status(status_path, std::string("error: ") + ex.what());   // `ros2 launch` itself exits 0 when a node dies
   }
   rclcpp::shutdown();
   return code;

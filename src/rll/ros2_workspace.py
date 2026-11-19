@@ -51,7 +51,10 @@ def ros_shell(command: str, cwd: Path | None = None, check: bool = True, timeout
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
-        out, err = proc.communicate()
+        try:
+            out, err = proc.communicate(timeout=10)       # a process outside the group may still hold the pipes
+        except subprocess.TimeoutExpired:
+            out, err = "", "(output lost: a process outside the killed group kept the pipes open)"
         raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
     done = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     if check:

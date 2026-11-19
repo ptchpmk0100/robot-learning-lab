@@ -55,13 +55,42 @@ class Comparison:
     max_height_gap: float
 
 
+FAULTS = ("none", "drop-command", "stale-command", "wrong-step", "duplicate-command")
+
+
+class ResultsError(ValueError):
+    """A results file that cannot be read (for example cut short when the run was killed)."""
+
+
 def read_results(path) -> list[Row]:
     """A results file of the vendor rollout (and of the bridge): per line `seed success cube_z lift steps`."""
     rows = []
-    for line in Path(path).read_text().splitlines():
-        seed, success, cube_z, lift, steps = line.split()
-        rows.append(Row(int(seed), success == "1", float(cube_z), float(lift), int(steps)))
+    for number, line in enumerate(Path(path).read_text().splitlines(), start=1):
+        try:
+            seed, success, cube_z, lift, steps = line.split()
+            rows.append(Row(int(seed), success == "1", float(cube_z), float(lift), int(steps)))
+        except ValueError:
+            raise ResultsError(f"{path}: line {number} is not `seed success cube_z lift steps`: {line!r}") from None
     return rows
+
+
+def seed_problems(rows: list[Row], wanted, side: str) -> list[str]:
+    """The results must hold exactly the requested seeds, in the requested order (else '100 of 100' could shrink)."""
+    got = [r.seed for r in rows]
+    if got == list(wanted):
+        return []
+    missing, extra = sorted(set(wanted) - set(got)), sorted(set(got) - set(wanted))
+    detail = f"missing {missing[:5]}, extra {extra[:5]}" if missing or extra else "the same seeds in another order or repeated"
+    return [f"the {side} results are not exactly the {len(wanted)} requested seeds in order ({detail})"]
+
+
+def status_problems(results_path) -> list[str]:
+    """The bridge writes `<results>.status`: `ok` after the last episode, else `error: <reason>`; anything else fails."""
+    status = Path(str(results_path) + ".status")
+    if not status.exists():
+        return ["the bridge wrote no status (it did not finish cleanly)"]
+    text = status.read_text().strip()
+    return [] if text == "ok" else [f"the bridge did not finish cleanly: {text or 'empty status'}"]
 
 
 def compare_results(vendor: list[Row], ros: list[Row], height_tol: float = HEIGHT_TOLERANCE_M) -> Comparison:
@@ -106,6 +135,14 @@ def compare_results(vendor: list[Row], ros: list[Row], height_tol: float = HEIGH
     return Comparison(problems, len(by_vendor) - len(bad), len(by_vendor), max_gap)
 
 
+def _read(path, side: str, problems: list[str]) -> list[Row]:
+    try:
+        return read_results(path)
+    except ResultsError as ex:
+        problems.append(f"the {side} results file is malformed: {ex}")
+        return []
+
+
 def run_case(policy: str, seeds, out_dir: Path, chunk: int, m: float, fault: str = "none",
              step_timeout: float = 10.0) -> tuple[Comparison, list[Row], list[Row]]:
     """One policy ("MODEL.onnx", "hold" or "random:SEED"): the vendor rollout, then the ROS graph, then the comparison."""
@@ -113,7 +150,9 @@ def run_case(policy: str, seeds, out_dir: Path, chunk: int, m: float, fault: str
     out_dir.mkdir(parents=True, exist_ok=False)
     vendor_dir = out_dir / "vendor"
     cpp_policy_v2_rollout(ws.build_vendor_rollout(), policy, seeds, vendor_dir, chunk, m)
-    vendor_rows = read_results(vendor_dir / "cpp_results.txt")
+    extra: list[str] = []
+    vendor_rows = _read(vendor_dir / "cpp_results.txt", "vendor", extra)
+    extra += seed_problems(vendor_rows, seeds, "vendor")
 
     ros_dir = out_dir / "ros"
     ros_dir.mkdir()
@@ -130,10 +169,9 @@ def run_case(policy: str, seeds, out_dir: Path, chunk: int, m: float, fault: str
     except subprocess.TimeoutExpired as ex:
         (ros_dir / "launch.log").write_text(f"timed out\n--- stdout\n{ex.output}\n--- stderr\n{ex.stderr}")
         note = "the ROS launch timed out and was killed"
-    ros_rows = read_results(results) if results.exists() else []
+    ros_rows = _read(results, "ROS", extra) if results.exists() else []
     comparison = compare_results(vendor_rows, ros_rows)
-    if note:
-        comparison.problems.append(note)
+    comparison.problems.extend(extra + status_problems(results) + ([note] if note else []))
     return comparison, vendor_rows, ros_rows
 
 
@@ -142,7 +180,7 @@ def main(argv=None) -> int:
     parser.add_argument("--policy", type=Path, default=ws.POLICY_DEFAULT, help="a state-policy-v2 folder (policy.onnx, run.json)")
     parser.add_argument("--n", type=int, default=100, help="how many of the 100 development seeds (default all)")
     parser.add_argument("--runs-dir", type=Path, default=ws.REPO / "runs")
-    parser.add_argument("--fault", choices=["none", "drop-command", "stale-command"], default="none")
+    parser.add_argument("--fault", choices=list(FAULTS), default="none")
     parser.add_argument("--step-timeout", type=float, default=10.0, help="seconds the bridge waits for one command")
     args = parser.parse_args(argv)
     if not 1 <= args.n <= len(PARITY_SEEDS):
