@@ -34,9 +34,10 @@ def test_a_fast_swing_of_the_pan_joint_is_a_speed_and_workspace_violation():
     assert v["speed"] > 0 and v["workspace"] > 0 and v["seeds"] == 1
 
 
-def test_a_gripper_driven_into_the_table_is_a_workspace_violation():
+def test_a_gripper_pulled_back_through_the_base_is_a_workspace_violation():
     command = HOME.copy()
-    command[1] += 0.8                                        # gripper reaches z = 0.006 m, below the 0.012 m floor of the box
+    command[1] += 0.8
+    command[2] += 0.8                                        # gripper frame at x = 0.005 m, behind the box's 0.14 m edge
     assert run(command).violations()["workspace"] > 0
 
 
@@ -55,12 +56,13 @@ def test_each_episode_is_recorded_with_its_seed_and_worst_excess():
     env = run(HOME, steps=3)
     command = HOME.copy()
     command[1] += 0.8
+    command[2] += 0.8
     env.reset(7)
     for _ in range(20):
         env.step(command)
     clean, bad = env.episodes
     assert clean["seed"] == 0 and clean["workspace"] == 0 and bad["seed"] == 7 and bad["workspace"] > 0
-    assert bad["workspace_max"] > 0.004 and bad["steps"] == 20
+    assert bad["workspace_max"] > 0.03 and bad["steps"] == 20
 
 
 def test_the_environment_still_works_through_the_wrapper():

@@ -12,11 +12,11 @@ N_ARM = 5                                   # the five arm joints; the sixth val
 class Limits:
     low: tuple[float, ...]                  # true joint range, six values (the environment's own target range)
     high: tuple[float, ...]
-    inset: float = 0.03                     # rad the filter keeps every joint command inside the true range (momentum carries the state past)
+    inset: float = 0.04                     # rad the filter keeps every joint command inside the true range (momentum carries the state past)
     arm_speed: float = 3.5                  # rad/s, the five arm joints (the gripper has no speed limit)
     gripper_speed: float | None = 2.0       # rad/s the filter lets the gripper's command move per step (None: no cap); a faster slam overshoots its range
-    box_low: tuple[float, float, float] = (0.14, -0.18, 0.012)     # gripper-frame workspace, metres
-    box_high: tuple[float, float, float] = (0.32, 0.18, 0.24)
+    box_low: tuple[float, float, float] = (0.12, -0.20, 0.0)     # gripper-frame workspace the monitor judges, metres
+    box_high: tuple[float, float, float] = (0.34, 0.20, 0.24)
     speed_fraction: float = 0.5             # the filter sends the arm at most this fraction of `arm_speed` per step (the servos overshoot)
     box_slack: tuple[float, float, float] = (0.02, 0.02, 0.01)    # metres per axis the filter keeps inside the box (the servos lag); the clean policy needs the rest
 

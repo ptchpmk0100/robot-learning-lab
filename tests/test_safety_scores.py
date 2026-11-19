@@ -21,7 +21,7 @@ LIMITS = Limits.default()
 
 class Slam:
     """A stand-in policy that breaks every limit if nothing stops it: the pan swings between its limits, the shoulder dives
-    toward the table, and the gripper slams open and shut, all every 10 control steps."""
+    toward the table, and the gripper slams open and shut, all every 20 control steps."""
 
     def __init__(self):
         self._t = 0
@@ -30,10 +30,11 @@ class Slam:
         self._t = 0
 
     def __call__(self, obs):
-        phase = (self._t // 10) % 2
+        phase = (self._t // 20) % 2
         self._t += 1
         command = np.array(LIMITS.low if phase else LIMITS.high, float)
-        command[1:5] = [0.8, 0.0, 1.6, 1.7] if phase else [-0.3, 0.3, 1.6, 1.7]
+        command[0] = -1.2 if phase else 1.2
+        command[1:5] = [0.5, 0.2, 1.5, 1.7] if phase else [-0.3, 0.2, 1.5, 1.7]
         return command
 
 

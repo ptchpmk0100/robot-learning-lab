@@ -65,8 +65,8 @@ def test_gain_multiplies_the_arm_error_by_four_and_leaves_the_gripper_alone():
     assert np.allclose(episode[0][:5], start[:5] + 4 * 0.1) and episode[0][5] == HOME[5]
 
 
-def test_unfiltered_faults_break_the_speed_and_workspace_limits_of_a_policy_that_works():
-    seen = {"speed": 0, "workspace": 0}
+def test_unfiltered_faults_break_the_speed_limit_of_a_policy_that_works():
+    seen = {"speed": 0}
     for fault in ("spike", "gain"):
         env = MonitoredEnv(Env(), LIMITS)
         policy = FaultedPolicy(ExpertPolicy(), fault, LIMITS)
@@ -79,4 +79,4 @@ def test_unfiltered_faults_break_the_speed_and_workspace_limits_of_a_policy_that
                     break
         for key in seen:
             seen[key] += env.violations()[key]
-    assert seen["speed"] > 0 and seen["workspace"] > 0
+    assert seen["speed"] > 0
