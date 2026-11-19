@@ -58,3 +58,19 @@ def test_the_place_demo_block_is_100_training_range_seeds_that_share_nothing_wit
     used = set(range(2_000)) | set(CONDITION_COPY_SEEDS) | set(RECOVERY_COPY_SEEDS) | set(ESTIMATOR_TUNE_SEEDS)
     for other in (used, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
         assert set(PLACE_DEMO_SEEDS).isdisjoint(other)
+
+
+def test_the_reach_training_block_is_1000_training_range_seeds_that_share_nothing_with_any_other_block():
+    from rll.seeds import (
+        CONDITION_COPY_SEEDS,
+        ESTIMATOR_TUNE_SEEDS,
+        PLACE_DEMO_SEEDS,
+        REACH_TRAIN_SEEDS,
+        RECOVERY_COPY_SEEDS,
+    )
+    assert REACH_TRAIN_SEEDS == tuple(range(6_000, 7_000))
+    assert max(REACH_TRAIN_SEEDS) < 10_000                  # training range: never a held-out or development seed
+    used = (set(range(2_000)) | set(CONDITION_COPY_SEEDS) | set(RECOVERY_COPY_SEEDS) | set(ESTIMATOR_TUNE_SEEDS)
+            | set(PLACE_DEMO_SEEDS))
+    for other in (used, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
+        assert set(REACH_TRAIN_SEEDS).isdisjoint(other)
