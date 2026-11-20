@@ -1,0 +1,67 @@
+"""The tasks that have episodes (K1): lift and place, each with three paraphrases of its instruction and a test that reads
+an episode's ARRAYS to say whether the episode performs the task. The test is independent of any label: a sentence is
+only trusted for an episode whose arrays perform its task.
+
+  lift   the cube's bottom is above the foundation's lift threshold in the last row (the demo ends held up)
+  place  in the last row the cube rests on the table (bottom under the place rule's limit) within the place tolerance of
+         the target stored in the start state; a lift that ends back on the table elsewhere is not a place
+
+Reach (H1) has no episodes, so it has no entry here."""
+from __future__ import annotations
+
+import zlib
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from teleop_il.env import CUBE_HALF, LIFT_THRESHOLD
+
+from rll.place import MAX_BOTTOM, TOLERANCE
+
+_SENTENCE_STREAM = 0x4B31       # "K1": the choice of paraphrase has its own stream; it is not a seed block
+
+
+@dataclass(frozen=True)
+class Task:
+    name: str
+    sentences: tuple[str, ...]
+    performs: Callable
+
+
+def _last_bottom(episode) -> float:
+    return float(episode.cube_pose[-1][2]) - CUBE_HALF
+
+
+def _performs_lift(episode) -> bool:
+    return _last_bottom(episode) > LIFT_THRESHOLD
+
+
+def _performs_place(episode) -> bool:
+    target = episode.initial_state.get("target")
+    if target is None:
+        return False
+    xy_error = np.linalg.norm(np.asarray(episode.cube_pose[-1][:2], float) - np.asarray(target, float)[:2])
+    return bool(_last_bottom(episode) <= MAX_BOTTOM and xy_error <= TOLERANCE)
+
+
+TASKS: dict[str, Task] = {
+    "lift": Task("lift", ("Pick up the green cube and lift it.",
+                          "Lift the green cube off the table.",
+                          "Grasp the green cube and hold it up."), _performs_lift),
+    "place": Task("place", ("Put the green cube on the blue marker.",
+                            "Move the green cube onto the blue marker.",
+                            "Pick up the green cube and set it down on the blue marker."), _performs_place),
+}
+
+
+def performs(task: str, episode) -> bool:
+    """True if the episode's arrays perform `task` (KeyError for a name that is not in the registry)."""
+    return bool(TASKS[task].performs(episode))
+
+
+def sentence_for(task: str, seed: int, index: int) -> str:
+    """The paraphrase for the episode with this cube `seed` at position `index` of its dataset: fixed by the three
+    values, so labelling the same data twice gives the same sentences."""
+    sentences = TASKS[task].sentences
+    rng = np.random.default_rng(np.random.SeedSequence([int(seed), int(index), zlib.crc32(task.encode()), _SENTENCE_STREAM]))
+    return sentences[int(rng.integers(len(sentences)))]
