@@ -30,7 +30,8 @@ Each result and the command that prints it are in the section linked.
 | G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
 | H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
 | I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
-| J1 to P1 | safety, language, physics, benchmarks, browser, sensor fusion | not started | |
+| J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on six rows | [Safety filter](#safety-filter-j1) |
+| K1 to P1 | language, physics, benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -654,3 +655,82 @@ wrong step, a second answer to one state, and a policy node that never appears (
   not see the uv environment, so `env -u PYTHONPATH` stays true for our own commands.
 - **Not done:** `ros2_control` and MoveIt (I2, I3), rosbag2 recording (I4), a container and CI (I5), latency and quantisation (I6),
   the camera policy, any real-time rate.
+
+## Safety filter (J1)
+
+A filter wraps any harness policy (observation in, six joint targets out) and enforces three limits: every joint stays off its
+range, the five arm joints do not move faster than 3.5 rad/s, and the gripper frame stays inside a box over the table. Each run
+counts, per episode, the steps on which each limit changed the command. A separate monitor, which shares nothing with the filter
+but the numbers, reads the simulator's state after every control step (joint positions, the real gripper-frame position, the
+real joint speed) and counts the steps on which a limit was broken; the joint ranges come from the model's own joint ranges.
+Code: `src/rll/limits.py`, `safety_filter.py`, `limit_monitor.py`, `command_faults.py`, `safety_scores.py`.
+
+```
+env -u PYTHONPATH uv run python -m rll.safety_scores --conditions-from runs/20261116T162305Z-stress-scores/result.json --policy <folder> [--policy ...]
+env -u PYTHONPATH uv run python scripts/safety_lost_seeds.py --result runs/<stamp>-safety-scores --stress-result runs/20261116T162305Z-stress-scores/result.json
+```
+
+The first scores each policy on the eight stress conditions at their final ranges and on three faults added to the standard task,
+once as it is and once behind the filter, on development v2 seeds 40000-40099. The faults act on the policy's command before the
+filter: Gaussian noise of 0.05 rad on all six targets (`noise`), three consecutive random targets in the joint range from a drawn step
+(`spike`), and the arm's error from the measured joints multiplied by 4 (`gain`). It also runs the do-nothing and random policies
+through the filter on every stress condition. It exits 0 only if (1) the filtered runs break no limit, (2) the null checks pass
+(do-nothing 0 of 100, random at most 2), (3) no filtered score is below its unfiltered one, and (4) every limit was broken somewhere
+by the unfiltered run, so none is untested. The second command replays the seeds a policy lost behind the filter.
+
+**Result** (verified: `rll.safety_scores`, 100 seeds per row, exit 1 for both, `runs/20261120T010142Z-safety-scores` for B2 seed 0
+`runs/20261116T182532Z-b2-policy` and `runs/20261120T011439Z-safety-scores` for ACT seed 0
+`runs/20261117T133138Z-design-gate/20261117T141256Z-act-policy`; the exact command is in each `result.json`). Checks (1), (2) and
+(4) pass for both policies; check (3) fails for both.
+
+| row | B2 lifts plain, filtered | ACT lifts plain, filtered |
+|---|---|---|
+| standard | 100, 100 | 100, 99 |
+| turned | 100, 100 | 99, 98 |
+| size | 100, 100 | 100, 99 |
+| heavy_slippery | 100, 100 | 100, 100 |
+| start_pose | 100, 100 | 100, 98 |
+| push | 100, 99 | 99, 96 |
+| noise | 87, 86 | 0, 0 |
+| delay | 100, 100 | 100, 96 |
+| fault noise | 2, 2 | 0, 0 |
+| fault spike | 99, 97 | 91, 89 |
+| fault gain | 0, 9 | 0, 0 |
+
+Limit breaks in the state, counted in control steps of the 100 seeds of a row (joint, speed, workspace; the worst case over all
+rows is in the `worst` fields of `result.json`):
+- **Filtered: 0, 0, 0 on every row, both policies.** The largest state excess past a joint range with the filter on was 0.0194 rad
+  (gain fault), under the 0.02 rad allowed, and the largest joint speed 3.06 rad/s, under 3.5.
+- **Unfiltered**, the stress conditions: B2 passes a joint range by more than the allowed 0.02 rad on 8 steps of `start_pose` (peak
+  0.027 rad) and nowhere else; ACT does so on 3 steps of `push`. B2 breaks the speed limit once (`push`, 3.90 rad/s);
+  ACT breaks it on about one step of each episode (4.46 rad/s: the first command after the reset, claim, not examined). Neither breaks
+  the workspace box.
+- **Unfiltered**, the faults: speed breaks 40 to 2064 steps and workspace breaks 6 to 4824 steps per fault and policy (up to 0.24 m
+  outside the box, 9.2 rad/s), so each limit is exercised.
+
+**What fails, and why (check 3).** Over the eight stress rows B2 loses 3 lifts the filter changed from yes to no and gains 1, which
+is not distinguishable from noise. ACT loses 12 and gains 0 (`scripts/safety_lost_seeds.py` on
+`runs/20261120T011439Z-safety-scores` replays all 12, claim): in eight of them the cube was knocked to the edge of the
+region the filter allows (x 0.32, |y| 0.18, or beyond it) and the gripper frame stops there, which is the filter doing what it
+is for; in four the gripper hovers above or half-lifts the cube with the joint margin clipping on about 290 of 300 steps, so
+the margin on `wrist_flex` still costs reach at the far lateral positions.
+
+### Why these choices
+- **The monitor reads state, not commands.** A first filter that only clipped commands left the state past the limits (a stand-in policy that
+  slammed the arm between random targets: 100 speed steps and 259 workspace steps in 1500, claim: commit `e7b2859`). Servos carry momentum and droop. That is why the monitor
+  exists as a separate module and a test checks it does not import the filter.
+- **Margins come from the state.** Joint margin 0.003 rad plus 0.02 s times the joint's speed toward the limit; arm commands at
+  most half the speed limit per step and the gripper at most 2 rad/s per step; a blocked arm is sent back toward the last pose
+  seen inside the box (holding it let droop carry it farther out). The sources are in the commit messages of `e7b2859`,
+  `1ce5827` and `36b314d` (claim: found with scratch trials on the first 10 of the scoring seeds, so the scored numbers are not
+  independent of the margins; held-out seeds were not touched).
+- **A fixed joint inset failed.** With 0.04 rad (zero violations on B2) ACT lifted 0 of 100: its controller pins `wrist_flex` at
+  its limit for the whole reach, and the filter held it 40 mrad short (verified: `runs/20261119T213325Z-safety-scores`, exit 1).
+- **Joint-range tolerance 0.02 rad (Khoi's decision).** MuJoCo's joint limits are soft: the unfiltered B2 policy passes a joint range by up to 15 mrad
+  in the clean stress rows (`worst` field of its `result.json`). Speed and workspace keep zero tolerance.
+- **The box is the agreed one plus the filter's slack.** The monitor's box is x 0.12-0.34, y +-0.20, z 0-0.24 m (floor at the table
+  plane); the filter keeps the gripper frame in x 0.14-0.32, y +-0.18, z 0.01-0.23. With the smaller box as both the limit and the
+  filter region the clean policy could not reach a large cube at x = 0.30.
+- **Not done:** dynamics-aware filtering (the filter cannot promise a state limit, only keep margins that held on these policies and
+  faults), the failure monitor (J2), the hand stop (J3), a barrier-function filter (J4), the place and reach policies, a gripper-frame
+  speed limit, held-out scoring. A limit tuned on B2 and ACT may not hold for another policy or fault.
