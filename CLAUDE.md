@@ -25,6 +25,9 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   seeds that score it; a trial run says so in its result and cannot pass (`--trial N`, J1).
 - A diagnostic whose numbers go into the README is kept in `scripts/` with its command in its docstring, not left in a scratch
   folder (see the contract on scratch scripts above).
+- A check that reads a file (a sidecar, a manifest, a result) prints FAIL and exits 1 on a malformed file, never a traceback; its
+  tests include a malformed-file case (K1: a null entry crashed `check`). Below the `<!-- label-check -->` line in the README,
+  `scripts/check_readme_runs.py` fails a "verified" without `(command, exit N)`.
 
 ## Working method
 Autopilot, one slice at a time, in this order: A1 stress suite, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2,
