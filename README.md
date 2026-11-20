@@ -10,8 +10,8 @@ verified step at a time: stress testing, data generation, policy designs, deploy
 git clone --recurse-submodules <this repo>
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
-env -u PYTHONPATH uv run pytest                  # everything (350 tests)
-env -u PYTHONPATH uv run pytest -m 'not slow'    # without the 13 slowest tests, about 9 to 10 minutes
+env -u PYTHONPATH uv run pytest                  # everything
+env -u PYTHONPATH uv run pytest -m 'not slow'    # without the slowest tests (marked `slow`), about 10 minutes
 ```
 
 ## Progress
