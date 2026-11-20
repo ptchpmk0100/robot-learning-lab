@@ -668,6 +668,8 @@ Code: `src/rll/limits.py`, `safety_filter.py`, `limit_monitor.py`, `command_faul
 ```
 env -u PYTHONPATH uv run python -m rll.safety_scores --conditions-from runs/20261116T162305Z-stress-scores/result.json --policy <folder> [--policy ...]
 env -u PYTHONPATH uv run python scripts/safety_lost_seeds.py --result runs/<stamp>-safety-scores --stress-result runs/20261116T162305Z-stress-scores/result.json
+env -u PYTHONPATH uv run python -m rll.safety_scores ... --trial 10     # first 10 seeds, to try margins; marked a trial, always exits 1
+env -u PYTHONPATH uv run python scripts/check_readme_runs.py             # every runs/ folder the README cites exists (local only)
 ```
 
 The first scores each policy on the eight stress conditions at their final ranges and on three faults added to the standard task,

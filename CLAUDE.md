@@ -21,6 +21,8 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   Kaggle or Colab (each upload is a fresh ask). No paid compute, no hardware purchase.
 - Lint with `env -u PYTHONPATH uv run ruff check src tests scripts` before a commit (ruff is a dev dependency; it found an
   unused import in F1 that reading had missed). Recent code passes; older files may not, so check what you changed.
+- A margin or threshold chosen from trials is chosen on its own seed block below 10000 (like `ESTIMATOR_TUNE_SEEDS`), never on the
+  seeds that score it; a trial run says so in its result and cannot pass (`--trial N`, J1).
 - A diagnostic whose numbers go into the README is kept in `scripts/` with its command in its docstring, not left in a scratch
   folder (see the contract on scratch scripts above).
 
