@@ -2,7 +2,8 @@
 an episode's ARRAYS to say whether the episode performs the task. The test is independent of any label: a sentence is
 only trusted for an episode whose arrays perform its task.
 
-  lift   the cube's bottom is above the foundation's lift threshold in the last row (the demo ends held up)
+  lift   the cube's bottom is above the foundation's lift threshold in the last row (the demo ends held up), and, if the
+         start state stores a target, not over it (held over its target it is an unfinished place)
   place  in the last row the cube rests on the table (bottom under the place rule's limit) within the place tolerance of
          the target stored in the start state; a lift that ends back on the table elsewhere is not a place
 
@@ -32,16 +33,22 @@ def _last_bottom(episode) -> float:
     return float(episode.cube_pose[-1][2]) - CUBE_HALF
 
 
+def _distance_to_target(episode):
+    """Cube to stored target in x and y in the last row, or None for an episode with no stored target (lift data)."""
+    target = episode.initial_state.get("target")
+    if target is None:
+        return None
+    return float(np.linalg.norm(np.asarray(episode.cube_pose[-1][:2], float) - np.asarray(target, float)[:2]))
+
+
 def _performs_lift(episode) -> bool:
-    return _last_bottom(episode) > LIFT_THRESHOLD
+    distance = _distance_to_target(episode)
+    return bool(_last_bottom(episode) > LIFT_THRESHOLD and (distance is None or distance > TOLERANCE))
 
 
 def _performs_place(episode) -> bool:
-    target = episode.initial_state.get("target")
-    if target is None:
-        return False
-    xy_error = np.linalg.norm(np.asarray(episode.cube_pose[-1][:2], float) - np.asarray(target, float)[:2])
-    return bool(_last_bottom(episode) <= MAX_BOTTOM and xy_error <= TOLERANCE)
+    distance = _distance_to_target(episode)
+    return bool(distance is not None and _last_bottom(episode) <= MAX_BOTTOM and distance <= TOLERANCE)
 
 
 TASKS: dict[str, Task] = {

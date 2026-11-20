@@ -35,15 +35,32 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _shape_problem(data) -> str | None:
+    """The first way the sidecar's shape is wrong (a hand-edited or broken file), so that `_problems` can index it freely."""
+    if not isinstance(data, dict):
+        return "the sidecar is not a JSON object"
+    source, episodes = data.get("source"), data.get("episodes")
+    if not isinstance(source, dict) or not isinstance(source.get("folder"), str):
+        return "source is not an object with a folder path"
+    if not isinstance(episodes, list) or not all(isinstance(e, dict) for e in episodes):
+        return "episodes is not a list of objects"
+    if any(not isinstance(e.get("file"), str) for e in episodes):
+        return "an episode entry has no file name"
+    return None
+
+
 def _problems(data: dict) -> list[str]:
     """Everything that is wrong with the sidecar `data` against its source dataset (empty means it holds)."""
     problems: list[str] = []
+    shape = _shape_problem(data)
+    if shape:
+        return [shape]
     if data.get("format_version") != FORMAT_VERSION:
         return [f"format_version is {data.get('format_version')!r}, expected {FORMAT_VERSION}"]
     task = data.get("task")
-    if task not in TASKS:
+    if not isinstance(task, str) or task not in TASKS:
         return [f"task {task!r} is not in the registry {sorted(TASKS)}"]
-    source = Path(data.get("source", {}).get("folder", ""))
+    source = Path(data["source"]["folder"])
     if not (source / MANIFEST).exists():
         return [f"source dataset {source} has no {MANIFEST}"]
     try:
@@ -98,7 +115,7 @@ def check(sidecar_path: Path) -> int:
     except (OSError, json.JSONDecodeError) as err:
         print(f"FAIL: cannot read {sidecar_path}: {err}")
         return 1
-    return _report(_problems(data), len(data.get("episodes", [])) if isinstance(data, dict) else 0, str(sidecar_path))
+    return _report(_problems(data), len(data["episodes"]) if _shape_problem(data) is None else 0, str(sidecar_path))
 
 
 def label(dataset: Path, task: str, runs_dir: Path, argv: list[str]) -> int:

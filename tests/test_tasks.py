@@ -52,6 +52,13 @@ def test_a_cube_held_above_its_target_is_not_a_place():
     assert not performs("place", episode(1, final_bottom=MAX_BOTTOM + 0.01, final_xy=tuple(TARGET), target=TARGET))
 
 
+def test_a_cube_held_above_the_target_is_not_a_lift_where_a_target_is_stored():
+    """Lift means held up and away from any target: held over the target it is a place that was not finished."""
+    over_target = episode(1, final_bottom=LIFT_THRESHOLD + 0.03, final_xy=tuple(TARGET), target=TARGET)
+    elsewhere = episode(1, final_bottom=LIFT_THRESHOLD + 0.03, final_xy=(0.2, 0.0), target=TARGET)
+    assert not performs("lift", over_target) and performs("lift", elsewhere)
+
+
 def test_an_episode_with_no_stored_target_does_not_perform_place():
     assert not performs("place", episode(1, final_bottom=0.0, final_xy=tuple(TARGET)))
 

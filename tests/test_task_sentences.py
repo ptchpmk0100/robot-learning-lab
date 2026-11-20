@@ -98,25 +98,15 @@ def test_check_passes_on_what_label_wrote(lift_data, place_data, tmp_path, capsy
     assert "PASS" in capsys.readouterr().out
 
 
-def test_check_fails_when_the_label_names_the_other_task(lift_data, tmp_path):
-    """The sidecar is hand-edited to call lift episodes 'place' (sentence and task both swapped to look consistent)."""
-    _, sidecar = label(lift_data, "lift", tmp_path)
+@pytest.mark.parametrize("data_fixture, source_task, other", [("lift_data", "lift", "place"), ("place_data", "place", "lift")])
+def test_check_fails_when_the_label_names_the_other_task(request, tmp_path, data_fixture, source_task, other):
+    """The sidecar is hand-edited to call the episodes the other task (sentence and task both swapped to look consistent)."""
+    _, sidecar = label(request.getfixturevalue(data_fixture), source_task, tmp_path)
 
     def relabel(d):
-        d["task"] = "place"
+        d["task"] = other
         for e in d["episodes"]:
-            e["task"], e["sentence"] = "place", TASKS["place"].sentences[0]
-    edit(sidecar, relabel)
-    assert task_sentences.main(["check", str(sidecar)]) == 1
-
-
-def test_check_fails_on_the_other_direction_too(place_data, tmp_path):
-    _, sidecar = label(place_data, "place", tmp_path)
-
-    def relabel(d):
-        d["task"] = "lift"
-        for e in d["episodes"]:
-            e["task"], e["sentence"] = "lift", TASKS["lift"].sentences[0]
+            e["task"], e["sentence"] = other, TASKS[other].sentences[0]
     edit(sidecar, relabel)
     assert task_sentences.main(["check", str(sidecar)]) == 1
 
@@ -185,3 +175,20 @@ def test_check_fails_on_one_episode_that_does_not_perform_the_task_among_good_on
     mixed = tmp_path / "mixed"
     write_dataset(mixed, [lift_episode(s) for s in range(5)] + [place_episode(5)])
     assert label(mixed, "lift", tmp_path)[0] == 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d.update(episodes=[None]),
+    lambda d: d.update(episodes=None),
+    lambda d: d.update(episodes={"episode_00000.npz": {}}),
+    lambda d: d["episodes"].__setitem__(2, "episode_00002.npz"),
+    lambda d: d.update(source=None),
+    lambda d: d.update(source={"folder": 5}),
+    lambda d: d["episodes"][0].update(sentence=["Lift the green cube off the table."]),
+], ids=["null entry", "null episodes", "dict episodes", "string entry", "null source", "folder not a path", "sentence a list"])
+def test_a_malformed_sidecar_fails_with_a_message_not_a_traceback(lift_data, tmp_path, capsys, change):
+    _, sidecar = label(lift_data, "lift", tmp_path)
+    edit(sidecar, change)
+    capsys.readouterr()
+    assert task_sentences.main(["check", str(sidecar)]) == 1
+    assert "FAIL" in capsys.readouterr().out
