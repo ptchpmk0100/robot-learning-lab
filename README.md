@@ -31,7 +31,7 @@ Each result and the command that prints it are in the section linked.
 | H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
 | I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
 | J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on six rows | [Safety filter](#safety-filter-j1) |
-| K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled; a wrong task fails on all 100 | [Task sentences](#task-sentences-k1) |
+| K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
 | L1 to P1 | physics, benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
@@ -755,28 +755,31 @@ env -u PYTHONPATH uv run python -m rll.task_sentences check runs/<stamp>-task-se
 ```
 
 Two tasks have episodes: `lift` and `place`, three paraphrases each, chosen per episode from (task, cube seed, position in the
-dataset), so labelling twice gives the same sentences. Reach (H1) has no episodes and no entry. No new seed block and no new
-scoring path, so there is no new seed or null check.
+dataset), so labelling twice gives the same sentences; `check` accepts any of a task's registered sentences, it does not
+recompute the choice. Reach (H1) has no episodes and no entry. No new seed block, and no policy is scored here, so there is no
+do-nothing or random run to check: the negative cases are episodes built by hand in `tests/test_tasks.py` (a cube left on the table,
+a lift that stops under the threshold, a lift that comes back down, a cube held over the target).
 
 `check` exits 0 only if the sidecar and the source list the same episodes with the same hashes, the source has not changed since
 labelling, every sentence is one of the registry's sentences for its task, and every episode's arrays perform the task it is
 labelled with. The arrays are read, not the label: `lift` is a cube bottom above the foundation's 5 cm threshold in the last
-row; `place` is a cube resting on the table within 2 cm of the target stored in the start state. A place episode that goes up and
+row and, where the start state stores a target, not over it; `place` is a cube resting on the table within 2 cm of the target stored in the start state. A place episode that goes up and
 comes down is not a lift. `label` writes nothing for data that fails this, then reads back what it wrote with `check`.
 
-**Result** (verified, each `check` exit 0 and each `label` command in its folder's `run.json`):
+**Result.** Labelled with `env -u PYTHONPATH uv run python -m rll.task_sentences label DATASET --task TASK` (each folder's `run.json`
+holds the exact command) and read back with `env -u PYTHONPATH uv run python -m rll.task_sentences check <folder>/tasks.json`:
 
-| dataset | task | episodes | folder |
-|---|---|---|---|
-| `vendor/teleop-il/datasets/human_demos_100` | lift | 100 | `runs/20261120T154256Z-task-sentences` |
-| `vendor/teleop-il/datasets/transformed_copies_798` | lift | 798 | `runs/20261120T154304Z-task-sentences` |
-| `runs/20261118T175645Z-place-demos/dataset` | place | 100 | `runs/20261120T154308Z-task-sentences` |
+| dataset | task | episodes | folder | `check` |
+|---|---|---|---|---|
+| `vendor/teleop-il/datasets/human_demos_100` | lift | 100 | `runs/20261120T154256Z-task-sentences` | verified (`check`, exit 0) |
+| `vendor/teleop-il/datasets/transformed_copies_798` | lift | 798 | `runs/20261120T154304Z-task-sentences` | verified (`check`, exit 0) |
+| `runs/20261118T175645Z-place-demos/dataset` | place | 100 | `runs/20261120T154308Z-task-sentences` | verified (`check`, exit 0) |
 
-On the same data with the wrong task the command fails: `label vendor/teleop-il/datasets/human_demos_100 --task place` prints
-`FAIL: 100 problem(s)` and exits 1, and `label runs/20261118T175645Z-place-demos/dataset --task lift` does the same (verified,
-both exit 1, nothing written). `tests/test_task_sentences.py` also mutates a sidecar (other task, other task's sentence, missing,
-extra or wrong-hash entry, a changed source episode or manifest) and expects exit 1 each time; with the "arrays perform the task"
-test switched off, five of them fail (claim, run by hand while building; not kept as a script).
+With the wrong task the command fails and writes nothing: verified (`label vendor/teleop-il/datasets/human_demos_100 --task place`,
+exit 1, prints `FAIL: 100 problem(s)`); verified (`label runs/20261118T175645Z-place-demos/dataset --task lift`, exit 1, same
+line). `tests/test_task_sentences.py` also hand-edits a sidecar (other task, other task's sentence, missing, extra or wrong-hash
+entry, a changed source episode or manifest, a malformed file) and expects exit 1 each time: verified (`env -u PYTHONPATH uv run
+pytest tests/test_tasks.py tests/test_task_sentences.py -q`, exit 0, 40 passed).
 
 What this does not do: it does not export LeRobot data (N1 will read `tasks.json` for that), and it does not say that a sentence
 is a good instruction for a model, only that it is attached to the right episodes.
