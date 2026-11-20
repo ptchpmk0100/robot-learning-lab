@@ -678,10 +678,12 @@ through the filter on every stress condition. It exits 0 only if (1) the filtere
 (do-nothing 0 of 100, random at most 2), (3) no filtered score is below its unfiltered one, and (4) every limit was broken somewhere
 by the unfiltered run, so none is untested. The second command replays the seeds a policy lost behind the filter.
 
-**Result** (verified: `rll.safety_scores`, 100 seeds per row, exit 1 for both, `runs/20261120T010142Z-safety-scores` for B2 seed 0
-`runs/20261116T182532Z-b2-policy` and `runs/20261120T011439Z-safety-scores` for ACT seed 0
-`runs/20261117T133138Z-design-gate/20261117T141256Z-act-policy`; the exact command is in each `result.json`). Checks (1), (2) and
-(4) pass for both policies; check (3) fails for both.
+**Result** (verified: `env -u PYTHONPATH uv run python -m rll.safety_scores --conditions-from runs/20261116T162305Z-stress-scores/result.json
+--policy runs/20261116T182532Z-b2-policy` (B2 seed 0), exit 1, `runs/20261120T010142Z-safety-scores`; the same with `--policy
+runs/20261117T133138Z-design-gate/20261117T141256Z-act-policy` (ACT seed 0), exit 1, `runs/20261120T011439Z-safety-scores`; 100 seeds
+per row; each folder's `table.txt` prints the lifts and the limit-break counts below, and `scripts/safety_lost_seeds.py --result <folder>
+--stress-result runs/20261116T162305Z-stress-scores/result.json`, exit 0 for both, prints the lost and gained seeds and the worst
+state excess per row). Checks (1), (2) and (4) pass for both policies; check (3) fails for both.
 
 | row | B2 lifts plain, filtered | ACT lifts plain, filtered |
 |---|---|---|
@@ -703,31 +705,32 @@ rows is in the `worst` fields of `result.json`):
   (gain fault), under the 0.02 rad allowed, and the largest joint speed 3.06 rad/s, under 3.5.
 - **Unfiltered**, the stress conditions: B2 passes a joint range by more than the allowed 0.02 rad on 8 steps of `start_pose` (peak
   0.027 rad) and nowhere else; ACT does so on 3 steps of `push`. B2 breaks the speed limit once (`push`, 3.90 rad/s);
-  ACT breaks it on about one step of each episode (4.46 rad/s: the first command after the reset, claim, not examined). Neither breaks
+  ACT breaks it on 101 to 107 steps per row, about one per episode (peak 4.46 rad/s; the cause is not examined). Neither breaks
   the workspace box.
 - **Unfiltered**, the faults: speed breaks 40 to 2064 steps and workspace breaks 6 to 4824 steps per fault and policy (up to 0.24 m
   outside the box, 9.2 rad/s), so each limit is exercised.
 
 **What fails, and why (check 3).** Over the eight stress rows B2 loses 3 lifts the filter changed from yes to no and gains 1, which
 is not distinguishable from noise. ACT loses 12 and gains 0 (`scripts/safety_lost_seeds.py` on
-`runs/20261120T011439Z-safety-scores` replays all 12, claim): in eight of them the cube was knocked to the edge of the
+`runs/20261120T011439Z-safety-scores` replays all 12; the split below is claim (my reading of the printed gripper and cube positions)): in eight of them the cube was knocked to the edge of the
 region the filter allows (x 0.32, |y| 0.18, or beyond it) and the gripper frame stops there, which is the filter doing what it
 is for; in four the gripper hovers above or half-lifts the cube with the joint margin clipping on about 290 of 300 steps, so
 the margin on `wrist_flex` still costs reach at the far lateral positions.
 
 ### Why these choices
 - **The monitor reads state, not commands.** A first filter that only clipped commands left the state past the limits (a stand-in policy that
-  slammed the arm between random targets: 100 speed steps and 259 workspace steps in 1500, claim: commit `e7b2859`). Servos carry momentum and droop. That is why the monitor
+  slammed the arm between random targets broke the speed and workspace limits with state well past the command limits; the
+  numbers are in the message of commit `e7b2859` and are not reproduced here, because the script that produced them was not kept). Servos carry momentum and droop. That is why the monitor
   exists as a separate module and a test checks it does not import the filter.
 - **Margins come from the state.** Joint margin 0.003 rad plus 0.02 s times the joint's speed toward the limit; arm commands at
   most half the speed limit per step and the gripper at most 2 rad/s per step; a blocked arm is sent back toward the last pose
   seen inside the box (holding it let droop carry it farther out). The sources are in the commit messages of `e7b2859`,
-  `1ce5827` and `36b314d` (claim: found with scratch trials on the first 10 of the scoring seeds, so the scored numbers are not
-  independent of the margins; held-out seeds were not touched).
+  `1ce5827` and `36b314d` (found with short trials on the first 10 of the scoring seeds that were not kept as scripts, so no number from
+  them is quoted here and the scored numbers are not independent of the margins; held-out seeds were not touched).
 - **A fixed joint inset failed.** With 0.04 rad (zero violations on B2) ACT lifted 0 of 100: its controller pins `wrist_flex` at
-  its limit for the whole reach, and the filter held it 40 mrad short (verified: `runs/20261119T213325Z-safety-scores`, exit 1).
-- **Joint-range tolerance 0.02 rad (Khoi's decision).** MuJoCo's joint limits are soft: the unfiltered B2 policy passes a joint range by up to 15 mrad
-  in the clean stress rows (`worst` field of its `result.json`). Speed and workspace keep zero tolerance.
+  its limit for the whole reach, and the filter held it 40 mrad short (verified: the `rll.safety_scores` command above for ACT, with the fixed 0.04 rad inset of commit `1ce5827`, exit 1, `runs/20261119T213325Z-safety-scores`).
+- **Joint-range tolerance 0.02 rad (Khoi's decision).** MuJoCo's joint limits are soft: the unfiltered B2 policy passes a joint range by 10 to 15 mrad
+  in every stress row but `start_pose` (27 mrad), verified by `scripts/safety_lost_seeds.py` above. Speed and workspace keep zero tolerance.
 - **The box is the agreed one plus the filter's slack.** The monitor's box is x 0.12-0.34, y +-0.20, z 0-0.24 m (floor at the table
   plane); the filter keeps the gripper frame in x 0.14-0.32, y +-0.18, z 0.01-0.23. With the smaller box as both the limit and the
   filter region the clean policy could not reach a large cube at x = 0.30.
