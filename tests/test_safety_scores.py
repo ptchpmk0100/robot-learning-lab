@@ -132,3 +132,17 @@ def test_the_scoring_seeds_are_development_v2_and_overlap_no_other_block():
     others = [set(range(10_000)), set(foundation.HELD_OUT_SEEDS), set(foundation.DEV_SEEDS)]
     others += [set(v) for k, v in vars(ours).items() if isinstance(v, tuple) and v and k != "DEV_V2"]
     assert len(others) >= 6 and all(set(DEV_V2).isdisjoint(block) for block in others)
+
+
+def test_a_trial_run_uses_the_first_seeds_marks_itself_and_always_exits_1(tmp_path):
+    code = main(["--runs-dir", str(tmp_path), "--policy", "some/policy", "--trial", "2"], seeds=FEW, conditions=(STANDARD,),
+                faults=(), policy_factory=reckless, limits=LIMITS)
+    (folder,) = sorted(tmp_path.iterdir())
+    result = result_of(folder)
+    assert code == 1 and result["trial"] == 2 and result["passed"] is False and result["n"] == 2
+    assert result["seeds"] == [FEW[0], FEW[1]] and all(result["checks"].values())        # every check passed; it still exits 1
+
+
+def test_a_full_run_records_that_it_is_not_a_trial(tmp_path):
+    _, (folder,) = run(tmp_path)
+    assert result_of(folder)["trial"] is None

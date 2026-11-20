@@ -1,6 +1,7 @@
 """`python -m rll.safety_scores --policy DIR`: each policy scored on the stress conditions and three command faults, once
 as it is and once behind the safety filter (J1), with a monitor reading limit violations from simulator state in both runs.
-Prints one table and writes a new folder under runs/. Exit 0 only if (1) the filtered runs break no limit, (2) the null
+Prints one table and writes a new folder under runs/. `--trial N` scores only the first N seeds and always exits 1.
+Exit 0 only if (1) the filtered runs break no limit, (2) the null
 policies pass through the filter, (3) no filtered score is below its unfiltered one, and (4) every limit was broken
 somewhere by the unfiltered run, so none was left untested."""
 from __future__ import annotations
@@ -82,8 +83,14 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, faults=FAULTS, polic
     parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     parser.add_argument("--conditions-from", help="a stress_scores result.json: score its conditions at their final ranges")
     parser.add_argument("--policy", action="append", required=True, help="a policy folder (repeatable)")
+    parser.add_argument("--trial", type=int, metavar="N", help="score only the first N seeds, to try margins; the run is marked "
+                        "as a trial in result.json and always exits 1, so it cannot pass for a scored run")
     args = parser.parse_args(argv)
     started = time.time()
+    if args.trial is not None:
+        if not 1 <= args.trial <= len(seeds):
+            parser.error(f"--trial must be between 1 and {len(seeds)}")
+        seeds = seeds[:args.trial]
     limits = limits or Limits.default()
     if args.conditions_from:
         conditions = conditions_from_result(args.conditions_from)
@@ -102,18 +109,18 @@ def main(argv=None, *, seeds=DEV_V2, conditions=CONDITIONS, faults=FAULTS, polic
               "nulls": not any(null_of.values()),
               "not_lower": not any(r["lower"] for r in rows_all),
               "exercised": not any(p["untested_limits"] for p in policies)}
-    ok = all(checks.values())
+    ok = all(checks.values()) and args.trial is None
     table = _table(policies)
     folder = new_run_folder(Path(args.runs_dir), "safety-scores")
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps(
         {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.safety_scores",
                      *(argv if argv is not None else sys.argv[1:])],
-         "conditions_from": args.conditions_from, "seeds": [seeds[0], seeds[-1]], "n": len(seeds),
+         "conditions_from": args.conditions_from, "trial": args.trial, "seeds": [seeds[0], seeds[-1]], "n": len(seeds),
          "limits": asdict(limits), "seconds": time.time() - started, "null_problems": null_of, "policies": policies,
          "checks": checks, "passed": ok}, indent=2) + "\n")
     print(table)
-    print(f"{'PASS' if ok else 'FAIL'} {checks}: {folder}")
+    print(f"{'PASS' if ok else 'TRIAL' if args.trial is not None else 'FAIL'} {checks}: {folder}")
     return 0 if ok else 1
 
 
