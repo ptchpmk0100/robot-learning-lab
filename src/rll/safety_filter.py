@@ -8,6 +8,8 @@ from teleop_il.env import CONTROL_DT
 from rll.limits import N_ARM, Limits
 
 MATERIAL_CLIP = 1e-3                        # rad: a smaller range clip is not counted (the simulator clips it itself)
+BLOCKED_FRACTION = 1e-3                     # a workspace step cut to less than this fraction of itself counts as blocked
+BISECTION_STEPS = 14                        # halvings of the step: 2**-14 of it, far finer than the box slack
 
 
 class SafetyFilter:
@@ -63,16 +65,16 @@ class SafetyFilter:
         # An arm that is blocked outside the box is sent back toward the last pose seen inside it: holding the measured
         # pose would leave droop and momentum to carry it farther out.
         here, target = measured[:N_ARM], command[:N_ARM].copy()
-        allowed = self._outside(here)
-        if allowed == 0.0:
+        outside_now = self._outside(here)
+        if outside_now == 0.0:
             self._safe = here.copy()
-        if self._outside(target) > allowed:
+        if self._outside(target) > outside_now:
             lo, hi = 0.0, 1.0
-            for _ in range(14):
+            for _ in range(BISECTION_STEPS):
                 mid = (lo + hi) / 2
-                lo, hi = (mid, hi) if self._outside(here + mid * (target - here)) <= allowed else (lo, mid)
+                lo, hi = (mid, hi) if self._outside(here + mid * (target - here)) <= outside_now else (lo, mid)
             command[:N_ARM] = here + lo * (target - here)
-            if allowed > 0.0 and lo < 1e-3 and self._safe is not None:
+            if outside_now > 0.0 and lo < BLOCKED_FRACTION and self._safe is not None:
                 command[:N_ARM] = np.clip(here + 0.5 * (self._safe - here), here - reach, here + reach)
             count["workspace"] += 1
         return command

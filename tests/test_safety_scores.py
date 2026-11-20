@@ -63,6 +63,8 @@ def test_each_row_is_scored_unfiltered_and_filtered_and_written_to_a_new_folder(
     assert row["unfiltered"]["n"] == 3 and row["filtered"]["n"] == 3 and row["filtered"]["violations"]["seeds"] == 0
     assert row["unfiltered"]["violations"]["speed"] > 0 and row["unfiltered"]["violations"]["workspace"] > 0
     assert row["filtered"]["interventions"]["steps"] == row["filtered"]["violations"]["steps"] > 0
+    i = row["filtered"]["interventions"]
+    assert i["fraction_of_steps"]["speed"] == i["speed"] / i["steps"] and 0.0 < i["fraction_of_steps"]["speed"] <= 1.0
     assert result["seeds"] == [FEW[0], FEW[-1]] and result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]
     assert (folder / "table.txt").read_text() in capsys.readouterr().out
 
@@ -78,6 +80,18 @@ def test_a_filter_that_lets_a_limit_through_fails_the_command_loudly(tmp_path):
     result = result_of(folder)
     assert code == 1 and result["passed"] is False and result["checks"]["filtered_clean"] is False
     assert result["policies"][0]["rows"][0]["filtered"]["violations"]["speed"] > 0
+
+
+def test_a_filter_with_the_joint_range_or_the_workspace_switched_off_fails_loudly_too(tmp_path):
+    no_range = lambda policy, limits: SafetyFilter(policy, replace(limits, low=(-9.0,) * 6, high=(9.0,) * 6))
+    code, (folder,) = run(tmp_path / "range", filter_factory=no_range)
+    result = result_of(folder)
+    assert code == 1 and result["checks"]["filtered_clean"] is False
+    assert result["policies"][0]["rows"][0]["filtered"]["violations"]["joint"] > 0
+    no_box = lambda policy, limits: SafetyFilter(policy, replace(limits, box_low=(-9.0,) * 3, box_high=(9.0,) * 3))
+    code, (folder,) = run(tmp_path / "box", filter_factory=no_box)
+    result = result_of(folder)
+    assert code == 1 and result["policies"][0]["rows"][0]["filtered"]["violations"]["workspace"] > 0
 
 
 def test_a_limit_the_unfiltered_policy_never_broke_is_reported_as_untested_and_fails(tmp_path):
@@ -110,5 +124,11 @@ def test_null_checks_go_through_the_filter_and_a_failing_one_fails_the_command(t
 
 def test_the_scoring_seeds_are_development_v2_and_overlap_no_other_block():
     import inspect
+
+    import teleop_il.evaluation as foundation
+
+    import rll.seeds as ours
     assert inspect.signature(main).parameters["seeds"].default is DEV_V2
-    assert not set(DEV_V2) & (set(range(10_000)) | set(range(10_000, 10_100)) | set(range(20_000, 20_100)) | set(range(30_000, 30_100)))
+    others = [set(range(10_000)), set(foundation.HELD_OUT_SEEDS), set(foundation.DEV_SEEDS)]
+    others += [set(v) for k, v in vars(ours).items() if isinstance(v, tuple) and v and k != "DEV_V2"]
+    assert len(others) >= 6 and all(set(DEV_V2).isdisjoint(block) for block in others)

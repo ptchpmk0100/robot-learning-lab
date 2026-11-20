@@ -44,7 +44,7 @@ class FaultedPolicy:
         elif self._fault == "spike":
             if self._spike_at <= t < self._spike_at + SPIKE_STEPS:
                 command = self._rng.uniform(np.array(self._limits.low), np.array(self._limits.high))
-        else:
+        elif self._fault == "gain":
             measured = np.asarray(obs["joint_pos"], float)
             command[:N_ARM] = measured[:N_ARM] + GAIN * (command[:N_ARM] - measured[:N_ARM])
         return command

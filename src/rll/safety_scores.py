@@ -42,6 +42,8 @@ def _entry(result, env, filt=None) -> dict:
         eps = filt.episodes
         entry["interventions"] = {"steps": sum(e["steps"] for e in eps), **{k: sum(e[k] for e in eps) for k in LIMIT_TYPES},
                                   "seeds": sum(1 for e in eps if any(e[k] for k in LIMIT_TYPES))}
+        entry["interventions"]["fraction_of_steps"] = {k: entry["interventions"][k] / max(entry["interventions"]["steps"], 1)
+                                                       for k in LIMIT_TYPES}
     return entry
 
 

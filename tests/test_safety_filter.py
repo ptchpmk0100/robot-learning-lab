@@ -115,6 +115,18 @@ def test_the_home_pose_is_inside_the_box(limits, sim):
     assert inside_box(limits, gripper_at(sim, HOME))
 
 
+def test_every_start_pose_draw_starts_inside_the_region_the_filter_keeps(limits):
+    from rll.condition import START_POSE
+    from rll.condition_env import ConditionEnv
+    from rll.seeds import DEV_V2
+    env = ConditionEnv(START_POSE)
+    low, high = np.array(limits.box_low) + limits.box_slack, np.array(limits.box_high) - limits.box_slack
+    for seed in DEV_V2:
+        env.reset(seed)
+        p = env.ee_position()
+        assert np.all(p >= low) and np.all(p <= high), (seed, p)
+
+
 def test_a_command_toward_the_edge_is_stopped_at_the_box(limits, sim):
     command = HOME.copy()
     command[1] += 1.0

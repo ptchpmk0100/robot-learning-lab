@@ -32,16 +32,16 @@ class MonitoredEnv:
         self.episodes.append({"seed": int(seed), "steps": 0, "joint": 0, "speed": 0, "workspace": 0,
                               "joint_max": 0.0, "speed_max": 0.0, "workspace_max": 0.0})
         self._previous = np.asarray(obs["joint_pos"], float).copy()
-        self._look(obs, speed=False)
+        self._check(obs, speed=False)
         return obs
 
     def step(self, action) -> dict:
         obs = self._env.step(action)
         self.episodes[-1]["steps"] += 1
-        self._look(obs, speed=True)
+        self._check(obs, speed=True)
         return obs
 
-    def _look(self, obs, speed: bool) -> None:
+    def _check(self, obs, speed: bool) -> None:
         ep, lim = self.episodes[-1], self._limits
         q = np.asarray(obs["joint_pos"], float)
         excess = float(np.max(np.maximum(self._range[:, 0] - q, q - self._range[:, 1])))

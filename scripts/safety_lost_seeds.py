@@ -3,8 +3,9 @@
     env -u PYTHONPATH uv run python scripts/safety_lost_seeds.py --result runs/<stamp>-safety-scores --stress-result \
         runs/20261116T162305Z-stress-scores/result.json [--policy-index 0]
 
-Reads the `only_unfiltered` seeds of each row of a `rll.safety_scores` result.json and replays each filtered, printing the
-final gripper-frame and cube positions, the lift and the filter's intervention counts. Fault rows are skipped (they need
+Prints one summary line per row of a `rll.safety_scores` result.json (lifts, seeds lost and gained, worst state excess with and
+without the filter), then replays the `only_unfiltered` seeds of each stress row behind the filter, printing the final
+gripper-frame and cube positions, the lift and the filter's intervention counts. Fault rows are skipped (they need
 the fault wrapper, which the scorer applies). Writes nothing; the numbers it prints are a claim until quoted with this command.
 """
 from __future__ import annotations
@@ -13,10 +14,16 @@ import argparse
 import json
 from pathlib import Path
 
+from teleop_il.evaluation import MAX_STEPS
+
 from rll.condition_env import ConditionEnv
 from rll.limits import Limits
 from rll.policy_scores import conditions_from_result, load_policy
 from rll.safety_filter import SafetyFilter
+
+
+def _worst(entry: dict) -> str:
+    return "/".join(f"{entry['worst'][k]:.4f}" for k in ("joint", "speed", "workspace"))
 
 
 def main() -> None:
@@ -29,6 +36,12 @@ def main() -> None:
     entry = result["policies"][args.policy_index]
     conditions = {c.name: c for c in conditions_from_result(args.stress_result)}
     limits = Limits(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in result["limits"].items()})
+    print(f"{'row':15s} lifts plain -> filtered, lost, gained, worst state excess plain (joint rad, speed rad/s, workspace m) "
+          "and filtered")
+    for row in entry["rows"]:
+        u, f = row["unfiltered"], row["filtered"]
+        print(f"{row['name']:15s} {u['successes']:3d} -> {f['successes']:3d}  lost {len(row['only_unfiltered'])} "
+              f"gained {len(row['only_filtered'])}  plain {_worst(u)}  filtered {_worst(f)}")
     for row in entry["rows"]:
         if row["name"] not in conditions:
             continue
@@ -37,7 +50,7 @@ def main() -> None:
             policy = SafetyFilter(load_policy(entry["path"]), limits)
             obs = env.reset(seed)
             policy.reset()
-            for _ in range(300):
+            for _ in range(MAX_STEPS):
                 obs = env.step(policy(obs))
                 if env.success():
                     break
