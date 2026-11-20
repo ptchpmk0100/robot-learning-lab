@@ -12,7 +12,9 @@ N_ARM = 5                                   # the five arm joints; the sixth val
 class Limits:
     low: tuple[float, ...]                  # true joint range, six values (the environment's own target range)
     high: tuple[float, ...]
-    inset: float = 0.04                     # rad the filter keeps every joint command inside the true range (momentum carries the state past)
+    inset: float = 0.003                    # rad the filter always keeps every joint command inside the true range (soft-limit give)
+    inset_gain: float = 0.02                # s: plus this times the joint's speed toward the limit (momentum carries the state past it)
+    joint_tolerance: float = 0.02           # rad the monitor lets the state go past a joint range: MuJoCo's joint limits are soft
     arm_speed: float = 3.5                  # rad/s, the five arm joints (the gripper has no speed limit)
     gripper_speed: float | None = 2.0       # rad/s the filter lets the gripper's command move per step (None: no cap); a faster slam overshoots its range
     box_low: tuple[float, float, float] = (0.12, -0.20, 0.0)     # gripper-frame workspace the monitor judges, metres

@@ -20,12 +20,14 @@ class SafetyFilter:
         self._kinematics = GripperController()
         self.episodes: list[dict] = []
         self._safe = None                  # the last arm pose seen inside the box: where a blocked arm is sent back to
+        self._previous = None              # the joints measured one step ago, for the speed toward a limit
 
     def reset(self) -> None:
         if hasattr(self._policy, "reset"):
             self._policy.reset()
         self.episodes.append({"steps": 0, "joint": 0, "speed": 0, "workspace": 0})
         self._safe = None
+        self._previous = None
 
     def _outside(self, arm) -> float:
         """How far the gripper frame is outside the box (shrunk by the slack); 0 inside."""
@@ -39,18 +41,21 @@ class SafetyFilter:
             self.reset()
         lim, count = self.limits, self.episodes[-1]
         raw = np.asarray(self._policy(obs), float)
-        low, high = np.array(lim.low), np.array(lim.high)
-        low += lim.inset
-        high -= lim.inset
-        command = np.clip(raw, low, high)
         measured = np.asarray(obs["joint_pos"], float)
+        # The margin from each limit grows with the joint's speed toward it: a joint pinned at its limit may stay there
+        # (the controllers of the policies do that), one moving into it is stopped early, because momentum carries it past.
+        speed = np.zeros(len(measured)) if self._previous is None else (measured - self._previous) / CONTROL_DT
+        self._previous = measured.copy()
+        low = np.array(lim.low) + lim.inset + lim.inset_gain * np.maximum(-speed, 0.0)
+        high = np.array(lim.high) - lim.inset - lim.inset_gain * np.maximum(speed, 0.0)
+        command = np.clip(raw, low, high)
+        count["steps"] += 1
+        count["joint"] += int(np.max(np.abs(command - raw)) > MATERIAL_CLIP)
         reach = lim.speed_fraction * lim.arm_speed * CONTROL_DT                      # the farthest an arm joint may be sent in one control step
         fast = np.clip(command[:N_ARM], measured[:N_ARM] - reach, measured[:N_ARM] + reach)
         if lim.gripper_speed is not None:
             grip = lim.gripper_speed * CONTROL_DT
             command[N_ARM] = np.clip(command[N_ARM], measured[N_ARM] - grip, measured[N_ARM] + grip)
-        count["steps"] += 1
-        count["joint"] += int(np.max(np.abs(command - raw)) > MATERIAL_CLIP)
         count["speed"] += int(np.any(fast != command[:N_ARM]))
         command[:N_ARM] = fast
         # Workspace: shorten the arm's step (from the measured joints toward the command) to the longest one that does

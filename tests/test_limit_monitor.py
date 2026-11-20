@@ -1,6 +1,7 @@
 """J1 seam S2: the monitor reads limit violations from simulator state, with nothing taken from the filter."""
 import subprocess
 import sys
+from dataclasses import replace
 
 import mujoco
 import numpy as np
@@ -42,7 +43,7 @@ def test_a_gripper_pulled_back_through_the_base_is_a_workspace_violation():
 
 
 def test_a_joint_state_past_its_range_is_a_joint_violation():
-    env = MonitoredEnv(Env(), LIMITS)
+    env = MonitoredEnv(Env(), replace(LIMITS, joint_tolerance=0.0))
     env.reset(0)
     joint = env.model.jnt_dofadr[mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, "wrist_flex")]
     env.data.qpos[env._arm_qadr[3]] = LIMITS.high[3]
@@ -50,6 +51,17 @@ def test_a_joint_state_past_its_range_is_a_joint_violation():
     mujoco.mj_forward(env.model, env.data)
     env.step(HOME)
     assert env.violations()["joint"] > 0
+
+
+def test_a_joint_state_past_its_range_by_less_than_the_tolerance_is_not_counted_but_is_recorded():
+    env = MonitoredEnv(Env(), replace(LIMITS, joint_tolerance=0.05))
+    env.reset(0)
+    joint = env.model.jnt_dofadr[mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, "wrist_flex")]
+    env.data.qpos[env._arm_qadr[3]] = LIMITS.high[3]
+    env.data.qvel[joint] = 10.0
+    mujoco.mj_forward(env.model, env.data)
+    env.step(HOME)
+    assert env.violations()["joint"] == 0 and env.episodes[0]["joint_max"] > 0.01
 
 
 def test_each_episode_is_recorded_with_its_seed_and_worst_excess():

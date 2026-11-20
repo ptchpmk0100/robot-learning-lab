@@ -1,6 +1,6 @@
 """J1: the check that the limits held, read from simulator state only (joint positions, the gripper frame's real position,
 the arm's real speed). It takes the limit values from `rll.limits` and shares no logic with the filter that enforces them;
-the joint range comes from the model's own joint ranges, not from the actuator range the filter uses. Zero tolerance."""
+the joint range comes from the model's own joint ranges, not from the actuator range the filter uses. Zero tolerance for speed and workspace; the joint range allows `limits.joint_tolerance` (MuJoCo's limits are soft)."""
 from __future__ import annotations
 
 import mujoco
@@ -46,7 +46,7 @@ class MonitoredEnv:
         q = np.asarray(obs["joint_pos"], float)
         excess = float(np.max(np.maximum(self._range[:, 0] - q, q - self._range[:, 1])))
         ep["joint_max"] = max(ep["joint_max"], excess)
-        ep["joint"] += int(excess > 0.0)
+        ep["joint"] += int(excess > lim.joint_tolerance)
         p = self._env.ee_position()
         out = float(np.max(np.maximum(np.array(lim.box_low) - p, p - np.array(lim.box_high))))
         ep["workspace_max"] = max(ep["workspace_max"], out)

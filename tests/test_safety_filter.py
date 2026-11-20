@@ -204,3 +204,36 @@ def test_a_workspace_cut_is_counted(limits):
     for _ in range(40):
         joints = filt(obs_at(joints))
     assert filt.episodes[0]["workspace"] > 0 and filt.episodes[0]["steps"] == 40
+
+
+# ---- the margin grows with the speed toward a limit; a joint resting at its limit keeps the small one ----
+def test_a_joint_moving_into_its_limit_is_stopped_earlier_than_one_resting_there(limits):
+    pinned = MID.copy()
+    pinned[3] = limits.high[3] - limits.inset                  # resting at the filter's edge: allowed to stay
+    command = pinned.copy()
+    command[3] = limits.high[3]
+    still = SafetyFilter(Fixed(command), limits)
+    still.reset()
+    still(obs_at(pinned))
+    assert still(obs_at(pinned))[3] == pytest.approx(limits.high[3] - limits.inset)
+    moving = SafetyFilter(Fixed(command), limits)
+    moving.reset()
+    before = pinned.copy()
+    before[3] -= 0.1                                           # it was 0.1 rad lower one step ago: 2 rad/s toward the limit
+    moving(obs_at(before))
+    expected = limits.high[3] - limits.inset - limits.inset_gain * 2.0
+    assert moving(obs_at(pinned))[3] == pytest.approx(expected)
+
+
+def test_a_joint_moving_away_from_a_limit_gets_no_extra_margin(limits):
+    start = MID.copy()
+    start[3] = limits.high[3] - 0.1
+    command = start.copy()
+    command[3] = limits.high[3]
+    filt = SafetyFilter(Fixed(command), limits)
+    filt.reset()
+    before = start.copy()
+    before[3] += 0.05                                          # one step ago it was higher: moving down, away from the limit
+    filt(obs_at(before))
+    out = filt(obs_at(start))
+    assert out[3] == pytest.approx(min(limits.high[3] - limits.inset, start[3] + limits.speed_fraction * limits.arm_speed * CONTROL_DT))

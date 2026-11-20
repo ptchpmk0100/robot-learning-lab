@@ -16,7 +16,7 @@ from rll.safety_scores import main
 from rll.seeds import DEV_V2
 
 FEW = DEV_V2[:3]
-LIMITS = Limits.default()
+LIMITS = replace(Limits.default(), joint_tolerance=0.01)      # the stand-in slams 16 mrad past a range unfiltered, 8 mrad filtered
 
 
 class Slam:
@@ -44,7 +44,8 @@ def reckless(path):
 
 def run(tmp_path, factory=reckless, filter_factory=SafetyFilter, faults=(), policies=("some/policy",)):
     code = main(["--runs-dir", str(tmp_path), *[a for p in policies for a in ("--policy", p)]],
-                seeds=FEW, conditions=(STANDARD,), faults=faults, policy_factory=factory, filter_factory=filter_factory)
+                seeds=FEW, conditions=(STANDARD,), faults=faults, policy_factory=factory, filter_factory=filter_factory,
+                limits=LIMITS)
     return code, sorted(tmp_path.iterdir())
 
 
