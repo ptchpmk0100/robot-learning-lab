@@ -1,8 +1,8 @@
 """The expert gate, the halving rule and the null checks of the stress suite."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from teleop_il.evaluation import EvalResult, HoldPolicy, RandomPolicy, evaluate
 
@@ -67,14 +67,15 @@ def strengthen(condition: Condition, reference_solve: Callable[[Condition], Eval
         current, raises = current.raised(PUSH_RAISE_FACTOR), raises + 1
 
 
-def null_problems(env, seeds) -> list[str]:
-    """Do-nothing and random policies on `env` over `seeds`; an empty list means the harness is trustworthy."""
+def null_problems(env, seeds, wrap=lambda policy: policy) -> list[str]:
+    """Do-nothing and random policies on `env` over `seeds`; an empty list means the harness is trustworthy. `wrap` is
+    applied to each null policy, to check a path (a filter, say) that sits between a policy and the environment."""
     n = len(seeds)
     problems = []
-    hold = evaluate(HoldPolicy(), seeds=seeds, env=env)
+    hold = evaluate(wrap(HoldPolicy()), seeds=seeds, env=env)
     if hold.successes > NULL_HOLD_PER_100 * n // 100:
         problems.append(f"do-nothing policy succeeded {hold.successes}/{n}")
-    rand = evaluate(RandomPolicy(*env.action_bounds, seed=0), seeds=seeds, env=env)
+    rand = evaluate(wrap(RandomPolicy(*env.action_bounds, seed=0)), seeds=seeds, env=env)
     if rand.successes > NULL_RANDOM_PER_100 * n // 100:
         problems.append(f"random policy succeeded {rand.successes}/{n}")
     return problems
