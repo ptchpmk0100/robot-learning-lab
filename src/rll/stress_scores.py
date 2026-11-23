@@ -12,14 +12,36 @@ from pathlib import Path
 from teleop_il.evaluation import evaluate
 from teleop_il.expert import ExpertPolicy
 
-from rll.condition import DELAY, HEAVY_SLIPPERY, NOISE, PUSH, SIZE, STANDARD, START_POSE, TURNED, Condition
+from rll.condition import (
+    DELAY,
+    HEAVY_SLIPPERY,
+    NOISE,
+    PHYSICS,
+    PHYSICS_SOFTNESS,
+    PHYSICS_SOLVER,
+    PHYSICS_TIMESTEP,
+    PUSH,
+    SIZE,
+    STANDARD,
+    START_POSE,
+    TURNED,
+    Condition,
+)
 from rll.condition_env import ConditionEnv
 from rll.experts import AwareExpert, ReactiveExpert
-from rll.gate import Calibration, at_most_push_limit, calibrate, null_problems, passes, strengthen
+from rll.gate import (
+    Calibration,
+    at_most_push_limit,
+    calibrate,
+    null_problems,
+    passes,
+    strengthen,
+)
 from rll.run_folder import new_run_folder
 from rll.seeds import DEV_V2
 
-CONDITIONS = (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH, NOISE, DELAY)
+CONDITIONS = (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH, NOISE, DELAY,
+              PHYSICS_TIMESTEP, PHYSICS_SOLVER, PHYSICS_SOFTNESS, PHYSICS)
 
 
 def _range_text(c: Condition) -> str:

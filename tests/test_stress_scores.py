@@ -6,7 +6,6 @@ import subprocess
 import sys
 
 import pytest
-
 from teleop_il.evaluation import HoldPolicy
 from teleop_il.expert import ExpertPolicy
 
@@ -55,7 +54,16 @@ def test_the_module_runs_as_a_command_without_pythonpath():
 
 def test_the_command_covers_every_condition_of_the_slice_in_order():
     assert [c.name for c in CONDITIONS] == ["standard", "turned", "size", "heavy_slippery", "start_pose", "push", "noise",
-                                          "delay"]
+                                          "delay", "physics_timestep", "physics_solver", "physics_softness", "physics"]
+
+
+def test_a_physics_condition_is_gated_with_null_checks_and_records_its_ranges(tmp_path):
+    from rll.condition import PHYSICS_SOFTNESS
+    assert main(["--runs-dir", str(tmp_path)], seeds=FEW, conditions=(STANDARD, PHYSICS_SOFTNESS)) == 0
+    (folder,) = tmp_path.iterdir()
+    entry = json.loads((folder / "result.json").read_text())["conditions"][1]
+    assert entry["name"] == "physics_softness" and entry["final"] == {"softness": [0.5, 3.0]}
+    assert entry["null_problems"] == [] and entry["status"] == "kept"
 
 
 def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_failing_the_run(tmp_path):
@@ -80,7 +88,6 @@ def test_a_condition_the_expert_cannot_solve_is_dropped_and_reported_without_fai
 
 
 # ---- A1-03: push, the reactive expert and the push-strength rule ----
-from teleop_il.evaluation import HoldPolicy
 
 from rll.condition import PUSH
 from rll.experts import ReactiveExpert

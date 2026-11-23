@@ -1,6 +1,7 @@
 """A named stress condition: ranges per axis and a draw that is a pure function of the seed."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
@@ -24,6 +25,9 @@ class Draw:
     push_speed: float = 0.0                       # m/s given to the cube; 0 means no push
     obs_noise: float = 0.0                        # std in metres of the noise on each axis of the observed cube position
     obs_delay: int = 0                            # control steps the observed cube pose lags behind the true one
+    substeps: int = 10                            # physics steps per 50 ms control step (10 = the foundation's 5 ms)
+    solver_iters: int = 10                        # constraint solver iterations (10 = the foundation's)
+    softness: float = 1.0                         # times the contact solref time constant of the cube and gripper geoms
 
 
 @dataclass(frozen=True)
@@ -38,10 +42,14 @@ class Condition:
     push_speed: Range = (0.0, 0.0)               # cube velocity in m/s (default: no push); the direction is always drawn
     obs_noise: Range = (0.0, 0.0)                # Gaussian noise (std, metres) on the observed cube position
     obs_delay: Range = (0, 0)                    # observation delay in control steps (whole steps; halving rounds down)
+    substeps: Range = (10, 10)                   # physics steps per control step; the timestep is 50 ms / substeps
+    solver_iters: Range = (10, 10)               # solver iterations; whole numbers, halving keeps them toward 10
+    softness: Range = (1.0, 1.0)                 # contact softness scale (above 1 is softer)
 
     def draw(self, seed: int) -> Draw:
-        """One value per axis, always in the same order and always consuming the stream, so changing one axis's range
-        never changes what another axis draws for the same seed."""
+        """One value per axis, always in the same order and always consuming the stream, so changing the range of an axis
+        never changes what an axis drawn before it draws for the same seed (the integer axes use a variable amount of the stream, so
+        axes after one can move)."""
         rng = np.random.default_rng(np.random.SeedSequence([int(seed), _DRAW_STREAM]))
         return Draw(
             yaw_deg=float(rng.uniform(*self.yaw_deg)),
@@ -54,6 +62,10 @@ class Condition:
             push_speed=float(rng.uniform(*self.push_speed)),
             obs_noise=float(rng.uniform(*self.obs_noise)),
             obs_delay=int(rng.integers(int(self.obs_delay[0]), int(self.obs_delay[1]) + 1)),
+            # the physics axes are drawn last, so the draws of every earlier axis stay what they were
+            substeps=int(rng.integers(math.ceil(self.substeps[0]), math.floor(self.substeps[1]) + 1)),
+            solver_iters=int(rng.integers(math.ceil(self.solver_iters[0]), math.floor(self.solver_iters[1]) + 1)),
+            softness=float(rng.uniform(*self.softness)),
         )
 
     def halved(self) -> Condition:
@@ -87,7 +99,8 @@ class Condition:
 
     @property
     def changes_the_model(self) -> bool:
-        return any(a in self.changed_axes() for a in ("half_edge", "mass_scale", "friction_scale"))
+        return any(a in self.changed_axes() for a in ("half_edge", "mass_scale", "friction_scale", "substeps",
+                                                      "solver_iters", "softness"))
 
 
 STANDARD = Condition("standard")
@@ -98,3 +111,7 @@ START_POSE = Condition("start_pose", start_offset_rad=(-0.2, 0.2))
 PUSH = Condition("push", push_step=(20, 60), push_speed=(0.2, 0.2))
 NOISE = Condition("noise", obs_noise=(0.01, 0.01))
 DELAY = Condition("delay", obs_delay=(2, 2))
+PHYSICS_TIMESTEP = Condition("physics_timestep", substeps=(5, 20))             # 10 ms down to 2.5 ms
+PHYSICS_SOLVER = Condition("physics_solver", solver_iters=(3, 10))
+PHYSICS_SOFTNESS = Condition("physics_softness", softness=(0.5, 3.0))
+PHYSICS = Condition("physics", substeps=(5, 20), solver_iters=(3, 10), softness=(0.5, 3.0))
