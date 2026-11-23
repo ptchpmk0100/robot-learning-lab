@@ -18,10 +18,12 @@ dev = [
     "ruff>=0.17.5",
 ]
 train = ["torch>=2.5", "onnx>=1.17", "onnxruntime>=1.20", "onnxscript>=0.3"]
+# N1: the LeRobot exporter writes parquet. LeRobot itself is NOT here (it needs numpy<2.3); see tools/lerobot_check.
+export = ["pyarrow>=21", "pandas>=2"]
 
 [tool.uv]
 package = true
-default-groups = ["dev", "train"]
+default-groups = ["dev", "train", "export"]
 
 [tool.uv.sources]
 # teleop-il is pinned by the git submodule (vendor/teleop-il, see .gitmodules); this repo never edits it.
