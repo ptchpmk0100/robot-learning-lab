@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from rll.condition import Condition, STANDARD, TURNED
+from rll.condition import STANDARD, TURNED, Condition
 from rll.seeds import DEV_V2
 
 
@@ -123,3 +123,61 @@ def test_a_delay_is_drawn_as_a_whole_number_of_control_steps():
 def test_halving_moves_noise_and_delay_toward_none():
     assert NOISE.halved().obs_noise == (0.005, 0.005)
     assert DELAY.halved().obs_delay == (1.0, 1.0) and DELAY.halved().halved().draw(40_000).obs_delay == 0
+
+
+# ---- L1: physics axes (substeps, solver iterations, contact softness) ----
+from rll.condition import PHYSICS, PHYSICS_SOFTNESS, PHYSICS_SOLVER, PHYSICS_TIMESTEP
+
+
+def test_the_draws_of_the_existing_conditions_are_what_they_were_before_the_physics_axes_existed():
+    """Literals printed on main (6d5b31e) before L1: the new axes are drawn last, so nothing earlier moves."""
+    assert [TURNED.draw(s).yaw_deg for s in (40_000, 40_007)] == [-9.68753199015427, -6.601143369921097]
+    assert [HEAVY_SLIPPERY.draw(s).mass_scale for s in (40_000, 40_007)] == [1.2260237135384018, 0.9709873091451544]
+    assert [HEAVY_SLIPPERY.draw(s).friction_scale for s in (40_000, 40_007)] == [0.7544428007207711, 0.9749493390890396]
+    assert [SIZE.draw(s).half_edge for s in (40_000, 40_007)] == [0.02178935810459253, 0.023061031114037553]
+    assert START_POSE.draw(40_000).start_offset[0] == 0.15547458749104875
+    assert [PUSH.draw(s).push_step for s in (40_000, 40_007)] == [30, 37]
+    assert [PUSH.draw(s).push_angle for s in (40_000, 40_007)] == [0.5696673996597992, 2.2273761525056814]
+
+
+def test_the_physics_conditions_start_at_the_ranges_khoi_accepted():
+    assert PHYSICS_TIMESTEP.substeps == (5, 20)
+    assert PHYSICS_SOLVER.solver_iters == (3, 10)
+    assert PHYSICS_SOFTNESS.softness == (0.5, 3.0)
+    assert PHYSICS.changed_axes() == {"substeps": (5, 20), "solver_iters": (3, 10), "softness": (0.5, 3.0)}
+    assert [c.name for c in (PHYSICS_TIMESTEP, PHYSICS_SOLVER, PHYSICS_SOFTNESS, PHYSICS)] == [
+        "physics_timestep", "physics_solver", "physics_softness", "physics"]
+
+
+def test_standard_draws_todays_physics_and_every_physics_draw_lies_in_its_range():
+    for seed in DEV_V2:
+        s = STANDARD.draw(seed)
+        assert (s.substeps, s.solver_iters, s.softness) == (10, 10, 1.0)
+        d = PHYSICS.draw(seed)
+        assert isinstance(d.substeps, int) and 5 <= d.substeps <= 20
+        assert isinstance(d.solver_iters, int) and 3 <= d.solver_iters <= 10
+        assert 0.5 <= d.softness <= 3.0
+
+
+def test_the_physics_draws_cover_their_ranges():
+    draws = [PHYSICS.draw(seed) for seed in DEV_V2]
+    assert min(d.substeps for d in draws) <= 6 and max(d.substeps for d in draws) >= 19
+    assert min(d.solver_iters for d in draws) <= 4 and max(d.solver_iters for d in draws) >= 9
+    assert min(d.softness for d in draws) < 0.7 and max(d.softness for d in draws) > 2.8
+
+
+def test_halving_physics_moves_integer_ranges_toward_the_default_and_stays_whole():
+    half = PHYSICS.halved()
+    assert half.substeps == (7.5, 15.0) and half.softness == (0.75, 2.0) and half.solver_iters == (6.5, 10.0)
+    for seed in DEV_V2[:20]:
+        d = half.draw(seed)
+        assert isinstance(d.substeps, int) and 8 <= d.substeps <= 15
+        assert isinstance(d.solver_iters, int) and 7 <= d.solver_iters <= 10
+    assert PHYSICS.halved().halved().halved().substeps == (9.375, 11.25)
+
+
+def test_a_physics_axis_changes_the_model_and_a_physics_draw_does_not_move_another_axis():
+    assert all(c.changes_the_model for c in (PHYSICS_TIMESTEP, PHYSICS_SOLVER, PHYSICS_SOFTNESS, PHYSICS))
+    assert not STANDARD.changes_the_model
+    for seed in DEV_V2[:20]:
+        assert replace(TURNED, substeps=(5, 20)).draw(seed).yaw_deg == TURNED.draw(seed).yaw_deg
