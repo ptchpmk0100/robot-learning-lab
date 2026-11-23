@@ -33,7 +33,8 @@ Each result and the command that prints it are in the section linked.
 | J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on six rows | [Safety filter](#safety-filter-j1) |
 | K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
-| N1 to P1 | benchmarks, browser, sensor fusion | not started | |
+| N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
+| O2 to P1 | browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -831,3 +832,67 @@ One gap, shared with the A1 model axes: `snapshot` and `restore` of the foundati
 so a restore taken in one episode and replayed after a reset to a different draw would run under the wrong physics (no code here
 does that today). It says nothing about learned policies, which are the point of the next step: scoring B2 and ACT under these conditions. A second
 simulator (L2) is not built, held-out v2 is not scored, and gravity, damping and other physics axes are not included.
+
+## LeRobot export (N1)
+
+Level 1 of the ecosystem path: a dataset in this project's format becomes a LeRobot v3.0 dataset in a new folder, and a separate
+command opens that folder with LeRobot's own loader and compares everything it returns with the source. Code:
+`src/rll/lerobot_export.py` (the exporter), `tools/lerobot_check/check_roundtrip.py` (the check).
+
+```
+env -u PYTHONPATH uv run python -m rll.lerobot_export export DATASET TASKS_JSON      # writes runs/<stamp>-lerobot-export
+env -u PYTHONPATH uv run --project tools/lerobot_check python tools/lerobot_check/check_roundtrip.py runs/<stamp>-lerobot-export
+```
+
+`TASKS_JSON` is the K1 sidecar of that dataset. The export writes nothing and exits 1 unless that sidecar passes the K1 `check`
+against this very dataset and every episode's recorded success flag is true. The run folder holds `dataset/` (the LeRobot root:
+`meta/info.json`, `meta/stats.json`, `meta/tasks.parquet`, one episodes file, one data file, 20 fps, no video) and `run.json`.
+
+- **Features.** `observation.state` is the six joints (`qpos[:, :6]`, shoulder_pan to gripper, the order of the actuators),
+  `action` is the recorded joint targets, `observation.environment_state` is the cube pose (x, y, z, quaternion w x y z), all float32.
+  The task sentence of each episode comes from `tasks.json`. Seed, source, success, source file and SHA-256 per episode are in
+  `meta/rll_episodes.json`, which LeRobot ignores.
+- **Not exported.** Joint velocities, the tracking and assist flags and the initial simulator state. An exported episode therefore
+  cannot be replayed in the simulator, and there is no video.
+- **Stats.** LeRobot's loader needs per-episode and aggregate stats, so the exporter computes them. Min, max, mean and population
+  std equal LeRobot's own to float rounding. Quantiles do not: LeRobot estimates them from a histogram, and the exporter writes exact
+  ones instead (`scripts/lerobot_quantile_difference.py` prints the difference: up to 1.4 at q01 on 100 random frames, exit 0,
+  from `env -u PYTHONPATH uv run --project tools/lerobot_check python scripts/lerobot_quantile_difference.py`). The aggregate quantiles follow LeRobot's rule
+  (a minimum or maximum over the episodes' estimates, not a global quantile). Nothing here trains on them; a quantile-normalised
+  policy would see numbers that differ from a dataset LeRobot wrote itself.
+- **Two environments.** LeRobot 0.7.0 needs `numpy<2.3` and this project runs numpy 2.5, so the exporter (pyarrow and pandas, group
+  `export`) never imports LeRobot and the check is its own uv project with its own lock and CPU torch. The check reads the source
+  `.npz` files with numpy only and imports nothing from `rll` or `teleop_il`, so it shares no code with the exporter. Run
+  `env -u PYTHONPATH uv sync --project tools/lerobot_check` once; the slow tests skip with a message without it.
+
+`check_roundtrip.py` exits 0 only if: LeRobot's `LeRobotDataset` opens the folder offline; episode count and order equal the source's;
+every episode has the source's number of frames and the right `frame_index`, `episode_index` and `index`; every state, action and
+environment-state value is within 1e-6 of the source; each timestamp is within one float32 step of the source time; each episode's
+sentence, as the loader returns it, equals its `tasks.json` entry; the sidecar's seed, source and SHA-256 equal the source manifest and
+files, and nothing it points to changed since the export; and the stats hold three ways (a numpy recomputation of every key and
+quantile, LeRobot's `compute_episode_stats` for min, max, mean, std and count, and LeRobot's `aggregate_stats` against `stats.json`).
+A malformed export prints FAIL and exits 1, never a traceback.
+
+**Result.** Each dataset was exported with `env -u PYTHONPATH uv run python -m rll.lerobot_export export DATASET TASKS_JSON`
+(each folder's `run.json` holds the command) using the K1 sidecars of the table above, and read back with the check command above:
+
+| dataset | episodes | frames | folder | largest difference (state, action, environment state) | check |
+|---|---|---|---|---|---|
+| `vendor/teleop-il/datasets/human_demos_100` | 100 | 16075 | `runs/20261123T220035Z-lerobot-export` | 6.0e-08, 6.0e-08, 3.0e-08 | verified (`check_roundtrip.py`, exit 0) |
+| `vendor/teleop-il/datasets/transformed_copies_798` | 798 | 116742 | `runs/20261123T220050Z-lerobot-export` | 1.2e-07, 1.2e-07, 3.0e-08 | verified (`check_roundtrip.py`, exit 0) |
+| `runs/20261118T175645Z-place-demos/dataset` | 100 | 20671 | `runs/20261123T220107Z-lerobot-export` | 6.0e-08, 6.0e-08, 3.0e-08 | verified (`check_roundtrip.py`, exit 0) |
+
+The frame counts equal the sources' manifest totals. The differences are float32 rounding, the cost of storing float32, and sit
+well under the 1e-6 bar.
+
+**Negative cases.** The check fails on a corrupted export, each clause with its own copy, and the exporter refuses a source that
+does not hold: verified (`env -u PYTHONPATH uv run pytest tests/test_lerobot_env.py tests/test_lerobot_export.py tests/test_lerobot_export_command.py tests/test_lerobot_roundtrip.py -q`,
+exit 0, 60 passed; the 28 round-trip tests are marked slow and start LeRobot each time). They cover a dropped, reordered or truncated
+episode, a value changed by 1e-3 and by 2e-6, a changed timestamp, a wrong or edited sentence, a changed seed or hash in the sidecar,
+a source file changed after the export, edited stats, and malformed or missing `info.json`, parquet files and sidecar. Two of the exporter's
+guards were switched off by hand during the build to see their tests fail. No scoring path is added and there is no new seed block, so
+no do-nothing or random check applies.
+
+What this does not do: it does not train anything on the export (LeRobot's own ACT on this data is N2), it does not upload anything
+to the Hub, and it says nothing about whether LeRobot's training code runs on these files, only that its loader reads them back
+exactly. A round trip proves the files equal the source; it does not prove that the choice of features suits a policy.
