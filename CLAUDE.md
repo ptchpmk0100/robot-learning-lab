@@ -25,6 +25,9 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   seeds that score it; a trial run says so in its result and cannot pass (`--trial N`, J1).
 - A diagnostic whose numbers go into the README is kept in `scripts/` with its command in its docstring, not left in a scratch
   folder (see the contract on scratch scripts above).
+- A new randomised axis (a stress or physics condition) gets a test that its range changes something measured: values at the ends
+  of the range and the default do not all give the same result, or the README says which part of the range does nothing (L1: softness
+  below 1 equalled 1.0 at the frozen timestep, found by review, not by the tests; the diagnostic is `scripts/physics_softness_effect.py`).
 - A check that reads a file (a sidecar, a manifest, a result) prints FAIL and exits 1 on a malformed file, never a traceback; its
   tests include a malformed-file case (K1: a null entry crashed `check`). Below the `<!-- label-check -->` line in the README,
   `scripts/check_readme_runs.py` fails a "verified" without `(command, exit N)`.
