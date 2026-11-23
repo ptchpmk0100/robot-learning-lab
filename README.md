@@ -32,7 +32,8 @@ Each result and the command that prints it are in the section linked.
 | I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
 | J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on six rows | [Safety filter](#safety-filter-j1) |
 | K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
-| L1 to P1 | physics, benchmarks, browser, sensor fusion | not started | |
+| L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
+| N1 to P1 | benchmarks, browser, sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -784,3 +785,42 @@ pytest tests/test_tasks.py tests/test_task_sentences.py -q`, exit 0, 40 passed).
 
 What this does not do: it does not export LeRobot data (N1 will read `tasks.json` for that), and it does not say that a sentence
 is a good instruction for a model, only that it is attached to the right episodes.
+
+## Physics conditions (L1)
+
+Three physics settings become stress axes of the same pick-and-lift task, so that a policy (or the expert) can be asked whether
+it still works when the simulator itself is a little different. Each is drawn per episode from the seed, like the A1 axes, and
+applied from the stored frozen values at every reset, so an episode never inherits the last one's settings. Code:
+`src/rll/condition.py` (axes), `src/rll/condition_env.py` (applied at reset), `src/rll/stress_scores.py` (the same gate).
+
+- **Timestep.** `substeps` physics steps per 50 ms control step, 5 to 20 (10 ms down to 2.5 ms; the frozen environment uses 10, which is 5 ms).
+  The control step and the 1 s success hold are unchanged: the hold is still 20 control steps.
+- **Solver.** `solver_iters`, the constraint solver's iterations, 3 to 10 (the frozen environment uses 10).
+- **Contact softness.** `softness`, a scale on the contact `solref` time constant of the cube and gripper geoms, 0.5 to 3 (above 1 is softer).
+  MuJoCo keeps a contact time constant at no less than two timesteps, so a stiff setting under a long timestep is softer than asked.
+- `physics` draws all three together. The starting ranges were written before any run. The new axes are drawn last, so every
+  earlier condition draws what it drew before (a test pins literal draws printed before the change).
+
+```
+env -u PYTHONPATH uv run python -m rll.stress_scores     # the same command as A1, now twelve conditions (about 34 min)
+```
+
+**Result** (verified (`env -u PYTHONPATH uv run python -m rll.stress_scores`, exit 0): `runs/20261123T170501Z-stress-scores`; 100 development
+v2 seeds each, null checks pass in every row, the reactive expert lifts 100/100 on standard). Only the expert is scored, not a trained policy:
+
+| condition | range kept | gate expert | foundation expert (unmodified) |
+|---|---|---|---|
+| physics_timestep | 5 to 20 substeps | 100/100 | 100/100 |
+| physics_solver | 6.5 to 10 iterations (halved once from 3 to 10) | 100/100 | 100/100 |
+| physics_softness | softness ×0.5 to ×3 | 96/100 | 96/100 |
+| physics | 7.5 to 15 substeps, 6.5 to 10 iterations, softness ×0.75 to ×2 (halved once from all three full ranges) | 100/100 | 100/100 |
+
+The eight A1 rows give the same counts as the A1 run: verified (`jq -c '[.conditions[:8][]|.successes]' runs/20261123T170501Z-stress-scores/result.json`,
+exit 0) prints `[100,100,100,100,98,100,94,100]`, the same as for `runs/20261116T162305Z-stress-scores`.
+
+**What this shows and does not show.** The scripted expert is not bothered by the full timestep or softness range. The solver
+range 3 to 10 missed the 90 of 100 gate and was halved by the rule, which is the gate working (the run does not record the
+first score, so no number is claimed for it, nor which end of the range caused it); the three axes together at full range were
+also halved once.
+It says nothing about learned policies, which are the point of the next step: scoring B2 and ACT under these conditions. A second
+simulator (L2) is not built, held-out v2 is not scored, and gravity, damping and other physics axes are not included.
