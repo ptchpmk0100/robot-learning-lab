@@ -10,10 +10,11 @@ The check opens the export with LeRobot's own loader (offline) and compares what
   (b) the episode count and order equal the source's (sidecar, loader and source manifest agree);
   (c) every episode has the source's number of frames, and `frame_index`, `episode_index`, `index` are the expected counters;
   (d) `observation.state` (qpos[:, :6]), `action` (joint_targets) and `observation.environment_state` (cube_pose) equal the
-      source within 1e-6 per value (they are stored as float32);
+      source within 1e-6 per value (they are stored as float32; the bound is absolute, so a value above about 16, where a
+      float32 step is 1.9e-6, would fail on rounding alone: the joints here stay under 2 and the cube pose under 1);
   (e) each timestamp equals the source time within one float32 step;
   (f) each episode's task sentence, as the loader returns it, equals its entry in `tasks.json`;
-  (g) the sidecar's seed, source, success, file and SHA-256 equal the source manifest and the source file itself, and the
+  (g) the sidecar's seed, source, success, task, file and SHA-256 equal the source manifest and the source file itself, and the
       source, its manifest and `tasks.json` have not changed since the export;
   stats: each episode's stored stats equal a numpy recomputation from the source (quantiles too), min, max, mean, std and
       count equal LeRobot's own `compute_episode_stats` on the loaded arrays, and `stats.json` equals LeRobot's
@@ -92,7 +93,7 @@ def load_source(side: dict, problems: list[str]) -> tuple[list[dict], list[dict]
     return entries, arrays
 
 
-def check_sidecar(side: dict, entries: list[dict], arrays: list[dict], sentences: dict, problems: list[str]) -> None:
+def check_sidecar(side: dict, entries: list[dict], arrays: list[dict], task: str, sentences: dict, problems: list[str]) -> None:
     if len(side["episodes"]) != len(entries):
         problems.append(f"the sidecar lists {len(side['episodes'])} episodes, the source has {len(entries)}")
     for i, (entry, src, arr) in enumerate(zip(side["episodes"], entries, arrays, strict=False)):
@@ -107,21 +108,24 @@ def check_sidecar(side: dict, entries: list[dict], arrays: list[dict], sentences
             for name, truth in (("source manifest", src.get(key)), ("source file", arr[key])):
                 if entry[key] != truth:
                     problems.append(f"episode {i}: {key} {entry[key]!r} in the sidecar, {truth!r} in the {name}")
+        if entry["task"] != task:
+            problems.append(f"episode {i}: task {entry['task']!r} in the sidecar, {task!r} in tasks.json")
         if entry["sentence"] != sentences.get(src["file"]):
             problems.append(f"episode {i}: sentence {entry['sentence']!r} in the sidecar, {sentences.get(src['file'])!r} in tasks.json")
         if not arr["success"]:
             problems.append(f"episode {i}: the source episode did not succeed")
 
 
-def load_sentences(side: dict, problems: list[str]) -> dict:
+def load_labels(side: dict, problems: list[str]) -> tuple[str, dict]:
+    """(the task name, file -> sentence) of the K1 tasks.json the export was made from."""
     path = Path(side["source"]["tasks_json"])
     data = read_json(path, "tasks.json")
-    if not isinstance(data, dict) or not isinstance(data.get("episodes"), list) or not all(
+    if not isinstance(data, dict) or not isinstance(data.get("task"), str) or not isinstance(data.get("episodes"), list) or not all(
             isinstance(e, dict) and "file" in e and "sentence" in e for e in data["episodes"]):
         raise Fail(f"{path} is not a tasks.json")
     if sha256(path) != side["source"]["tasks_json_sha256"]:
         problems.append("tasks.json changed since the export (SHA-256 differs)")
-    return {e["file"]: e["sentence"] for e in data["episodes"]}
+    return data["task"], {e["file"]: e["sentence"] for e in data["episodes"]}
 
 
 def expected_stats(a: dict) -> dict:
@@ -166,8 +170,8 @@ def run(folder: Path) -> int:
     problems: list[str] = []
     side = load_sidecar(root)
     entries, arrays = load_source(side, problems)
-    sentences = load_sentences(side, problems)
-    check_sidecar(side, entries, arrays, sentences, problems)
+    task, sentences = load_labels(side, problems)
+    check_sidecar(side, entries, arrays, task, sentences, problems)
 
     from lerobot.datasets import LeRobotDataset  # (a)
     from lerobot.datasets.compute_stats import aggregate_stats, compute_episode_stats
@@ -182,8 +186,11 @@ def run(folder: Path) -> int:
     n_src = len(entries)                                                                # (b)
     if ds.meta.total_episodes != n_src or len(episodes) != n_src:
         problems.append(f"the export has {len(episodes)} episodes (info.json says {ds.meta.total_episodes}), the source has {n_src}")
-    if ds.num_frames != sum(len(a["time"]) for a in arrays) or len(table["index"]) != ds.num_frames:
-        problems.append(f"the export has {len(table['index'])} frames, the source has {sum(len(a['time']) for a in arrays)}")
+    n_frames = sum(len(a["time"]) for a in arrays)
+    if len(table["index"]) != n_frames:
+        problems.append(f"the data file has {len(table['index'])} frames, the source has {n_frames}")
+    if ds.num_frames != len(table["index"]):
+        problems.append(f"info.json says {ds.num_frames} frames, the data file has {len(table['index'])}")
     if ds.fps != 20:
         problems.append(f"fps is {ds.fps}, expected 20")
 
@@ -219,8 +226,12 @@ def run(folder: Path) -> int:
                 problems.append(f"episode {i}: {name} is not the expected counter")
         want_sentence = sentences.get(src["file"])                                      # (f)
         got = {tasks.index[int(t)] for t in np.asarray(table["task_index"][sl])}
-        if got != {want_sentence} or list(ep["tasks"]) != [want_sentence] or ds[lo]["task"] != want_sentence:
-            problems.append(f"episode {i}: sentence is {sorted(got)} in the export, {want_sentence!r} in tasks.json")
+        if got != {want_sentence}:
+            problems.append(f"episode {i}: the tasks table gives {sorted(got)} for its frames, tasks.json says {want_sentence!r}")
+        if list(ep["tasks"]) != [want_sentence]:
+            problems.append(f"episode {i}: the episodes table says {list(ep['tasks'])}, tasks.json says {want_sentence!r}")
+        if ds[lo]["task"] != want_sentence:
+            problems.append(f"episode {i}: the loader returns {ds[lo]['task']!r} for its first frame, tasks.json says {want_sentence!r}")
         if want_sentence in tasks.index:                                                # stats
             columns = {"observation.state": arr["state"].astype(np.float32), "action": arr["action"].astype(np.float32),
                        "observation.environment_state": arr["environment state"].astype(np.float32),

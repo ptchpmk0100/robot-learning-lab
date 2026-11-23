@@ -197,7 +197,7 @@ def test_roundtrip_swapped_frame_blocks(export):
     eps = np.array(data.column("episode_index"))
     order = np.concatenate([np.where(eps == 1)[0], np.where(eps == 0)[0], np.where(eps > 1)[0]])
     pq.write_table(data.take(pa.array(order)), export / "dataset" / DATA)
-    assert_fails(run_check(export), r"observation\.state|action|index")
+    assert_fails(run_check(export), r"episode 0: observation\.state")
 
 
 # ---- clause (c): frames per episode --------------------------------------------------------------------------------------
@@ -265,6 +265,28 @@ def test_roundtrip_source_changed_after_export(tmp_path):
     assert_fails(run_check(folder), r"episode_00001\.npz")
 
 
+def test_roundtrip_sidecar_task_changed(export):
+    edit_json(export / "dataset/meta/rll_episodes.json", lambda d: d["episodes"][3].update(task="place"))
+    assert_fails(run_check(export), r"episode 3: task")
+
+
+def test_roundtrip_sidecar_source_field_changed(export):
+    edit_json(export / "dataset/meta/rll_episodes.json", lambda d: d["episodes"][1].update(source="human"))
+    assert_fails(run_check(export), r"episode 1: source")
+
+
+def test_roundtrip_source_manifest_changed_after_export(tmp_path):
+    data, _, folder = build(tmp_path)
+    edit_json(data / "manifest.json", lambda d: d.update(note="edited after the export"))
+    assert_fails(run_check(folder), r"source manifest changed")
+
+
+def test_roundtrip_tasks_json_changed_after_export(tmp_path):
+    _, tasks, folder = build(tmp_path)
+    edit_json(tasks, lambda d: d.update(note="edited after the export"))
+    assert_fails(run_check(folder), r"tasks\.json changed")
+
+
 # ---- stats ---------------------------------------------------------------------------------------------------------------
 
 def test_roundtrip_aggregate_stats_edited(export):
@@ -278,6 +300,19 @@ def test_roundtrip_episode_stats_edited(export):
     rows[0]["stats/observation.state/std"][1] += 0.01
     pq.write_table(pa.Table.from_pylist(rows), path)
     assert_fails(run_check(export), r"stats.*observation\.state.*episode 0|episode 0.*stats")
+
+
+def test_roundtrip_info_total_frames_edited(export):
+    edit_json(export / "dataset/meta/info.json", lambda d: d.update(total_frames=d["total_frames"] + 5))
+    assert_fails(run_check(export), r"info\.json says \d+ frames")
+
+
+def test_roundtrip_episodes_table_tasks_edited(export):
+    path = export / "dataset" / EPISODES
+    rows = pq.read_table(path).to_pylist()
+    rows[0]["tasks"] = ["Wave at the camera."]
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    assert_fails(run_check(export), r"episode 0: .*episodes table")
 
 
 # ---- malformed exports: FAIL and exit 1, never a traceback ---------------------------------------------------------------
