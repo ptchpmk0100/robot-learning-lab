@@ -37,4 +37,4 @@ explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: the slowest tests (13 of 350, seven of them build and launch the ROS 2 graph); skip with -m 'not slow'"]
+markers = ["slow: the slowest tests (the ROS 2 graph, design gates, the LeRobot round trip that starts a second environment per run); skip with -m 'not slow'"]
