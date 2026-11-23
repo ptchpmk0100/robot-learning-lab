@@ -47,8 +47,9 @@ class Condition:
     softness: Range = (1.0, 1.0)                 # contact softness scale (above 1 is softer)
 
     def draw(self, seed: int) -> Draw:
-        """One value per axis, always in the same order and always consuming the stream, so changing one axis's range
-        never changes what another axis draws for the same seed."""
+        """One value per axis, always in the same order and always consuming the stream, so changing the range of an axis
+        never changes what an axis drawn before it draws for the same seed (the integer axes use a variable amount of the stream, so
+        axes after one can move)."""
         rng = np.random.default_rng(np.random.SeedSequence([int(seed), _DRAW_STREAM]))
         return Draw(
             yaw_deg=float(rng.uniform(*self.yaw_deg)),

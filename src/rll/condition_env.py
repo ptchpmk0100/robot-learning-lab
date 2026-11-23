@@ -26,7 +26,7 @@ class ConditionEnv(Env):
         self._grip_friction = m.geom_friction[self._grip_geoms, 0].copy()
         self._soft_geoms = np.append(self._grip_geoms, self._cube_geom)   # the geoms whose contact softness is scaled
         self._solref = m.geom_solref[self._soft_geoms, 0].copy()
-        self._timestep, self._frozen_substeps = float(m.opt.timestep), self._substeps
+        self._frozen_timestep, self._frozen_substeps = float(m.opt.timestep), self._substeps
         self._draw = condition.draw(0)
         self._control_steps = 0                                      # control steps taken since reset (times the push)
         self._noise_rng = np.random.default_rng(0)
@@ -96,7 +96,7 @@ class ConditionEnv(Env):
         # physics: always from the stored originals, so no episode inherits the previous one's settings. The control
         # step stays 50 ms (the success hold counts control steps), so a new timestep means a new substep count.
         self._substeps = draw.substeps
-        m.opt.timestep = self._timestep if draw.substeps == self._frozen_substeps else CONTROL_DT / draw.substeps
+        m.opt.timestep = self._frozen_timestep if draw.substeps == self._frozen_substeps else CONTROL_DT / draw.substeps
         m.opt.iterations = draw.solver_iters
         m.geom_solref[self._soft_geoms, 0] = self._solref * draw.softness
         mujoco.mj_setConst(m, self.data)

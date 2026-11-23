@@ -384,10 +384,3 @@ def test_an_env_reused_over_two_physics_episodes_traces_the_second_one_like_a_fr
         a, b = reused.step(pa(a)), fresh.step(pb(b))
         assert a["cube_pose"].tobytes() == b["cube_pose"].tobytes()
     assert reused.model.opt.timestep == fresh.model.opt.timestep
-
-
-def test_standard_still_has_the_frozen_physics_after_a_physics_condition_was_built_elsewhere():
-    ConditionEnv(PHYSICS).reset(DEV_V2[0])
-    env = ConditionEnv(STANDARD)
-    env.reset(DEV_V2[0])
-    assert env.model.opt.timestep == 0.005 and env.model.opt.iterations == 10

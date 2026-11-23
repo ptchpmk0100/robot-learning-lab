@@ -797,12 +797,17 @@ applied from the stored frozen values at every reset, so an episode never inheri
   The control step and the 1 s success hold are unchanged: the hold is still 20 control steps.
 - **Solver.** `solver_iters`, the constraint solver's iterations, 3 to 10 (the frozen environment uses 10).
 - **Contact softness.** `softness`, a scale on the contact `solref` time constant of the cube and gripper geoms, 0.5 to 3 (above 1 is softer).
-  MuJoCo keeps a contact time constant at no less than two timesteps, so a stiff setting under a long timestep is softer than asked.
-- `physics` draws all three together. The starting ranges were written before any run. The new axes are drawn last, so every
+  MuJoCo raises a contact time constant to at least two timesteps, which at the frozen 5 ms is 0.01, the value the gripper geoms
+  start at. So below 1 the axis does nothing at the frozen timestep and only stiffens the grasp when the timestep is shorter:
+  verified (`env -u PYTHONPATH uv run python scripts/physics_softness_effect.py`, exit 0) prints a deepest gripper-cube penetration of
+  3.33 mm at softness 0.5 and 3.31 mm at 1.0 with 10 substeps, 1.39 mm and 3.33 mm with 20, and 5.02 and 6.09 mm at softness 2 and 3
+  with 10. In `physics_softness` alone the effective range is therefore about 1 to 3; in `physics` the stiff half bites only on
+  episodes that also draw a short timestep. A longer timestep makes even softness 1 softer than the frozen setting.
+- `physics` draws all three together. The starting ranges were written before any run (claim: the plan, kept locally, not in the repo). The new axes are drawn last, so every
   earlier condition draws what it drew before (a test pins literal draws printed before the change).
 
 ```
-env -u PYTHONPATH uv run python -m rll.stress_scores     # the same command as A1, now twelve conditions (about 34 min)
+env -u PYTHONPATH uv run python -m rll.stress_scores     # the same command as A1, now twelve conditions (34 min 22 s of wall time in the real run)
 ```
 
 **Result** (verified (`env -u PYTHONPATH uv run python -m rll.stress_scores`, exit 0): `runs/20261123T170501Z-stress-scores`; 100 development
@@ -822,5 +827,7 @@ exit 0) prints `[100,100,100,100,98,100,94,100]`, the same as for `runs/20261116
 range 3 to 10 missed the 90 of 100 gate and was halved by the rule, which is the gate working (the run does not record the
 first score, so no number is claimed for it, nor which end of the range caused it); the three axes together at full range were
 also halved once.
-It says nothing about learned policies, which are the point of the next step: scoring B2 and ACT under these conditions. A second
+One gap, shared with the A1 model axes: `snapshot` and `restore` of the foundation do not store the timestep, solver or softness,
+so a restore taken in one episode and replayed after a reset to a different draw would run under the wrong physics (no code here
+does that today). It says nothing about learned policies, which are the point of the next step: scoring B2 and ACT under these conditions. A second
 simulator (L2) is not built, held-out v2 is not scored, and gravity, damping and other physics axes are not included.

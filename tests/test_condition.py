@@ -130,7 +130,9 @@ from rll.condition import PHYSICS, PHYSICS_SOFTNESS, PHYSICS_SOLVER, PHYSICS_TIM
 
 
 def test_the_draws_of_the_existing_conditions_are_what_they_were_before_the_physics_axes_existed():
-    """Literals printed on main (6d5b31e) before L1: the new axes are drawn last, so nothing earlier moves."""
+    """Literals printed on main (6d5b31e) before L1 by `env -u PYTHONPATH uv run python -c "from rll.condition import *;
+    print(TURNED.draw(40000).yaw_deg)"` and the same call for each field below: the new axes are drawn last, so nothing earlier
+    moves."""
     assert [TURNED.draw(s).yaw_deg for s in (40_000, 40_007)] == [-9.68753199015427, -6.601143369921097]
     assert [HEAVY_SLIPPERY.draw(s).mass_scale for s in (40_000, 40_007)] == [1.2260237135384018, 0.9709873091451544]
     assert [HEAVY_SLIPPERY.draw(s).friction_scale for s in (40_000, 40_007)] == [0.7544428007207711, 0.9749493390890396]
