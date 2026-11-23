@@ -65,7 +65,7 @@ def test_standard_cube_pose_traces_equal_the_frozen_envs_bit_for_bit():
 import mujoco
 from teleop_il.env import HOME_ARM, HOME_GRIPPER
 
-from rll.condition import HEAVY_SLIPPERY, SIZE, START_POSE, Condition
+from rll.condition import SIZE, START_POSE, Condition
 
 DENSITY = 1000.0                                      # kg/m3: the frozen cube is 0.064 kg at 4 cm (0.064 / 0.04**3)
 
@@ -228,7 +228,7 @@ def test_a_push_never_changes_whether_success_is_read_from_state():
 
 
 # ---- A1-04: observation noise and delay ----
-from rll.condition import DELAY, NOISE
+from rll.condition import NOISE
 
 N_STEPS = 20
 
@@ -317,3 +317,77 @@ def test_restoring_a_snapshot_replays_the_same_noisy_delayed_observations():
     first = [env.step(arm)["cube_pose"].tobytes() for _ in range(5)]
     env.restore(snap)
     assert [env.step(arm)["cube_pose"].tobytes() for _ in range(5)] == first
+
+
+# ---- L1: physics axes applied per episode ----
+from dataclasses import replace
+
+from rll.condition import PHYSICS, PHYSICS_SOFTNESS, PHYSICS_SOLVER, PHYSICS_TIMESTEP
+
+
+def _seed_with_substeps(condition, wanted: int) -> int:
+    return next(s for s in DEV_V2 if condition.draw(s).substeps == wanted)
+
+
+@pytest.mark.parametrize("substeps", [5, 10, 20])
+def test_whatever_timestep_is_drawn_one_control_step_is_50_ms_of_simulated_time(substeps):
+    env = ConditionEnv(PHYSICS_TIMESTEP)
+    obs = env.reset(_seed_with_substeps(PHYSICS_TIMESTEP, substeps))
+    t0 = obs["time"]
+    obs = env.step(obs["joint_pos"])                         # hold the joints where they are
+    assert obs["time"] - t0 == pytest.approx(0.05, abs=1e-9)
+    assert env.model.opt.timestep == pytest.approx(0.05 / substeps, abs=1e-12)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("substeps", [5, 20])
+def test_the_expert_still_needs_a_full_second_of_simulated_time_to_succeed_at_any_timestep(substeps):
+    env = ConditionEnv(PHYSICS_TIMESTEP)
+    obs, policy = env.reset(_seed_with_substeps(PHYSICS_TIMESTEP, substeps)), ExpertPolicy()
+    for _ in range(300):
+        obs = env.step(policy(obs))
+        if env.success():
+            break
+    assert env.success() and obs["time"] > 1.0
+
+
+def test_the_solver_iterations_of_the_model_are_the_drawn_ones():
+    env = ConditionEnv(PHYSICS_SOLVER)
+    for seed in DEV_V2[:10]:
+        env.reset(seed)
+        assert env.model.opt.iterations == PHYSICS_SOLVER.draw(seed).solver_iters
+
+
+def _resting_height(condition, seed) -> float:
+    env = ConditionEnv(condition)
+    obs = env.reset(seed)
+    rest = obs["joint_pos"]
+    for _ in range(10):
+        obs = env.step(rest)
+    return float(obs["cube_pose"][2])
+
+
+def test_a_softer_contact_lets_the_resting_cube_sink_deeper_than_a_stiffer_one():
+    soft, stiff = replace(PHYSICS_SOFTNESS, softness=(3.0, 3.0)), replace(PHYSICS_SOFTNESS, softness=(0.5, 0.5))
+    assert _resting_height(soft, DEV_V2[0]) < _resting_height(stiff, DEV_V2[0])
+
+
+def test_an_env_reused_over_two_physics_episodes_traces_the_second_one_like_a_fresh_env():
+    seeds = (_seed_with_substeps(PHYSICS, 5), _seed_with_substeps(PHYSICS, 20))
+    reused, fresh = ConditionEnv(PHYSICS), ConditionEnv(PHYSICS)
+    obs, policy = reused.reset(seeds[0]), ExpertPolicy()
+    for _ in range(5):
+        obs = reused.step(policy(obs))
+    a, b = reused.reset(seeds[1]), fresh.reset(seeds[1])
+    pa, pb = ExpertPolicy(), ExpertPolicy()
+    for _ in range(40):
+        a, b = reused.step(pa(a)), fresh.step(pb(b))
+        assert a["cube_pose"].tobytes() == b["cube_pose"].tobytes()
+    assert reused.model.opt.timestep == fresh.model.opt.timestep
+
+
+def test_standard_still_has_the_frozen_physics_after_a_physics_condition_was_built_elsewhere():
+    ConditionEnv(PHYSICS).reset(DEV_V2[0])
+    env = ConditionEnv(STANDARD)
+    env.reset(DEV_V2[0])
+    assert env.model.opt.timestep == 0.005 and env.model.opt.iterations == 10

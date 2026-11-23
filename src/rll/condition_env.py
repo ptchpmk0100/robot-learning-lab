@@ -5,7 +5,7 @@ import math
 
 import mujoco
 import numpy as np
-from teleop_il.env import CUBE_HALF, HOME_ARM, Env
+from teleop_il.env import CONTROL_DT, CUBE_HALF, HOME_ARM, Env
 
 from rll.condition import N_ARM_JOINTS, Condition, Draw
 
@@ -24,6 +24,9 @@ class ConditionEnv(Env):
         # MuJoCo takes contact friction from the higher-priority geom, so the grasp friction lives on the gripper's geoms
         self._grip_geoms = np.flatnonzero(m.geom_priority > m.geom_priority[self._cube_geom])
         self._grip_friction = m.geom_friction[self._grip_geoms, 0].copy()
+        self._soft_geoms = np.append(self._grip_geoms, self._cube_geom)   # the geoms whose contact softness is scaled
+        self._solref = m.geom_solref[self._soft_geoms, 0].copy()
+        self._timestep, self._frozen_substeps = float(m.opt.timestep), self._substeps
         self._draw = condition.draw(0)
         self._control_steps = 0                                      # control steps taken since reset (times the push)
         self._noise_rng = np.random.default_rng(0)
@@ -90,6 +93,12 @@ class ConditionEnv(Env):
         m.body_mass[self._cube_body] = mass
         m.body_inertia[self._cube_body] = mass * (2 * h) ** 2 / 6
         m.geom_friction[self._grip_geoms, 0] = self._grip_friction * draw.friction_scale
+        # physics: always from the stored originals, so no episode inherits the previous one's settings. The control
+        # step stays 50 ms (the success hold counts control steps), so a new timestep means a new substep count.
+        self._substeps = draw.substeps
+        m.opt.timestep = self._timestep if draw.substeps == self._frozen_substeps else CONTROL_DT / draw.substeps
+        m.opt.iterations = draw.solver_iters
+        m.geom_solref[self._soft_geoms, 0] = self._solref * draw.softness
         mujoco.mj_setConst(m, self.data)
 
     def _apply_start_state(self, draw: Draw) -> bool:
