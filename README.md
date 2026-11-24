@@ -35,7 +35,7 @@ Each result and the command that prints it are in the section linked.
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
-| P1 | sensor fusion | not started | |
+| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the ChArUco calibration and the recorded marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 
 ## Stress suite (A1)
 
@@ -965,3 +965,43 @@ have no ONNX export. The comparison is one Chrome on one machine, with onnxrunti
 say another browser, a GPU backend or a phone would give the same lifts. The success flag, step count and heights are read from the simulator
 state in the page; the page's status line is for people and the check never reads it. The 10 browser seeds are development seeds, no
 seed was used to choose a bar, and there is no new seed block.
+
+## Kalman filter and cube tracking (P1)
+
+Part A of the sensor-fusion path, the part that needs no hands: a small linear Kalman filter (`src/rll/kalman.py`, numpy only, meant to be
+shared with the second project) and a simulated test of it (`src/rll/cube_tracking.py`). Part B (printing a ChArUco sheet, calibrating the
+webcam, recording marker clips and running the filter on them) needs you at the desk and is not done.
+
+```
+env -u PYTHONPATH uv run python -m rll.cube_tracking run                      # writes runs/<stamp>-cube-tracking, prints PASS or FAIL, exit 0 or 1
+env -u PYTHONPATH uv run pytest tests/test_kalman.py tests/test_cube_tracking.py -q
+```
+
+**The scenario.** A scripted expert lifts the cube on the 100 development seeds. The camera gives the cube's position with 3 mm noise per
+axis at 20 Hz, except for a 1 s (20 step) occlusion that starts the moment the cube first rises 2 mm. While the jaws are commanded closed the
+filter also gets the arm's own state: the cube hangs about 10 mm below the gripper frame, a second measurement with 5 mm noise. The filter never
+reads the true cube pose; the truth only places the occlusion and scores the estimate (a test garbles the truth inside the window and the
+estimate does not change). The noise levels, the offset, the process noise and the 10 mm budget were written down before the first run and
+not tuned on these seeds. The 3 mm camera noise is an assumption, not E1's measured error. Two controls must fail the budget: a
+camera-only constant-velocity filter and holding the last picture.
+
+**Result.** verified (`env -u PYTHONPATH uv run python -m rll.cube_tracking run`, exit 0), folder `runs/20261124T112251Z-cube-tracking`:
+
+| estimate | median of the worst error in the occlusion | worst of 100 seeds | over the 10 mm budget |
+|---|---|---|---|
+| fused (camera and gripper) | 4.14 mm | 8.02 mm | 0 of 100 |
+| camera only, constant velocity | 157 mm | 326 mm | 100 of 100 |
+| hold the last picture | 61.2 mm | 68.5 mm | 100 of 100 |
+
+The fused filter's mean normalised error (NEES, 3 degrees of freedom, ideal about 3) is 2.40 over the 100 seeds (per seed 1.95 to 2.98): slightly
+cautious, not overconfident. That number is printed, not gated, because the lift is not exactly the filter's constant-velocity model.
+
+**Consistency tools and their negative control.** verified (`env -u PYTHONPATH uv run pytest tests/test_kalman.py tests/test_cube_tracking.py -q`, exit 0).
+On generated linear-Gaussian data a matching filter's mean NEES and innovation statistic fall inside their 95 percent chi-square
+bounds; a filter whose process noise is 100 times too small falls outside them, so the check can fail. A wrong held offset (6 cm instead of 1 cm)
+breaks the budget in the tracking test, and `--budget-m 1e-6` makes the command exit 1. The chi-square bounds use the Wilson-Hilferty
+approximation (no scipy dependency) and a test compares them with scipy within 0.2 percent.
+
+What this does not do. It says nothing about a real camera: no marker has been seen, no calibration done, and the real measurement noise is
+unknown. The scenario has one occlusion shape (the gripper hides the cube during the lift) and one cube. It is not a policy scoring path, so
+the do-nothing and random checks do not apply, and no new seed block was used.
