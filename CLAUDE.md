@@ -16,6 +16,8 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
 - Every stage writes a new folder under `runs/`; no `rm`, no overwrite in place.
 - Every reported number cites the command that prints it; claims are labelled `verified (command, exit N)` or
   `claim (source)`. A claim that rests on a scratch script keeps that script and its command in the repo, or is dropped.
+  A number in a commit message is copied from a command run just before the commit; one found wrong is corrected in a new
+  commit, not by rewriting history (N1: a quantile gap and a slow-test count were typed from memory).
 - Null checks (do-nothing 0/100, random at most 2/100) must pass wherever a new scoring path is added.
 - Python commands run as `env -u PYTHONPATH uv run ...`. Local GPU is a GTX 1650 (4 GB): real training goes to free
   Kaggle or Colab (each upload is a fresh ask). No paid compute, no hardware purchase.
@@ -30,7 +32,10 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   below 1 equalled 1.0 at the frozen timestep, found by review, not by the tests; the diagnostic is `scripts/physics_softness_effect.py`).
 - A check that reads a file (a sidecar, a manifest, a result) prints FAIL and exits 1 on a malformed file, never a traceback; its
   tests include a malformed-file case (K1: a null entry crashed `check`). Below the `<!-- label-check -->` line in the README,
-  `scripts/check_readme_runs.py` fails a "verified" without `(command, exit N)`.
+  `scripts/check_readme_runs.py` fails a "verified" without `(command, exit N)`. Every field such a check reads is compared with
+  an independent source, or the plan says why not (N1: the sidecar's `task` was read and never compared).
+- `tools/lerobot_check` is a separate uv project (LeRobot 0.7.0 needs numpy < 2.3, the main env has 2.5): run it with
+  `env -u PYTHONPATH uv run --project tools/lerobot_check ...` and never import `lerobot` in the main env.
 
 ## Working method
 Autopilot, one slice at a time, in this order: A1 stress suite, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2,
