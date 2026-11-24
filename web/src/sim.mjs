@@ -46,8 +46,8 @@ export class Env {
   }
 
   liftHeight() {
-    // Third row of the rotation matrix of the cube's quaternion (the formula of mju_quat2Mat, which the binding would not
-    // fill through a typed-array argument: its output stayed zero).
+    // Third row of the rotation matrix of the cube's quaternion (the formula of mju_quat2Mat, no normalisation). The
+    // binding's out-parameters need a DoubleBuffer; a plain typed array stayed zero here, which the first run showed.
     const q = this.data.qpos, a = this.cubeQadr;
     const w = q[a + 3], x = q[a + 4], y = q[a + 5], z = q[a + 6];
     const r20 = 2 * (x * z - w * y), r21 = 2 * (y * z + w * x), r22 = 1 - 2 * (x * x + y * y);
@@ -75,13 +75,13 @@ export class Env {
 }
 
 // One episode as the harness runs it: reset, then up to max_steps control steps, stopping at success.
-// `policy(obs, t)` returns six joint targets. The result carries only what was read from simulator state.
-export function runEpisode(env, episode, policy) {
+// `policy.act(obs, t)` (sync or async) returns six joint targets. The result carries only what was read from simulator state.
+export async function runEpisode(env, episode, policy) {
   let obs = env.reset(episode.x, episode.y);
   policy.reset?.();
   let steps = 0;
   for (let t = 0; t < env.c.max_steps; t++) {
-    obs = env.step(policy.act(obs, t));
+    obs = env.step(await policy.act(obs, t));
     steps++;
     if (env.success()) break;
   }
