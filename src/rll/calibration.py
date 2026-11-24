@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +54,40 @@ def board() -> cv2.aruco.CharucoBoard:
 def board_image() -> np.ndarray:
     size = (SQUARES_X * PX_PER_SQUARE + 2 * MARGIN_PX, SQUARES_Y * PX_PER_SQUARE + 2 * MARGIN_PX)
     return board().generateImage(size, marginSize=MARGIN_PX, borderBits=1)
+
+
+PDF_MARGIN_PX = 5                # white margin of the printed picture (2 mm at 40 mm squares); the board itself starts 5 mm or more inside the A4 page
+A4_LANDSCAPE_PT = (841.89, 595.28)
+
+
+def write_board_pdf(path: Path) -> Path:
+    """The board as an A4 landscape PDF whose picture is placed at a stated size, so that printing it at 'Actual size' gives squares of SQUARE_M.
+    (A PNG carries no physical size: a viewer prints it at 72 or 96 pixels per inch, which would give squares of 35 or 26 mm.)"""
+    img = board().generateImage((SQUARES_X * PX_PER_SQUARE + 2 * PDF_MARGIN_PX, SQUARES_Y * PX_PER_SQUARE + 2 * PDF_MARGIN_PX), marginSize=PDF_MARGIN_PX, borderBits=1)
+    h_px, w_px = img.shape
+    pt_per_px = SQUARE_M * 1000 / PX_PER_SQUARE * 72 / 25.4
+    w_pt, h_pt = w_px * pt_per_px, h_px * pt_per_px
+    x_pt, y_pt = (A4_LANDSCAPE_PT[0] - w_pt) / 2, (A4_LANDSCAPE_PT[1] - h_pt) / 2
+    data = zlib.compress(img.tobytes())
+    content = f"q {w_pt:.4f} 0 0 {h_pt:.4f} {x_pt:.4f} {y_pt:.4f} cm /Im0 Do Q".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {A4_LANDSCAPE_PT[0]} {A4_LANDSCAPE_PT[1]}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>".encode(),
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream",
+        f"<< /Type /XObject /Subtype /Image /Width {w_px} /Height {h_px} /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate false "
+        f"/Filter /FlateDecode /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream",
+    ]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    Path(path).write_bytes(bytes(out))
+    return Path(path)
 
 
 def synthetic_camera() -> np.ndarray:
@@ -166,8 +201,10 @@ def main(argv=None) -> int:
     if args.cmd == "board":
         folder = new_run_folder(args.runs, "charuco-board")
         cv2.imwrite(str(folder / "charuco_board.png"), board_image())
-        print(f"wrote {folder / 'charuco_board.png'}: {SQUARES_X} x {SQUARES_Y} squares; print it at 100 percent scale so each "
-              f"square measures {SQUARE_M * 1000:.0f} mm, and check one square with a ruler (the scale check the teleop quality section lacks)")
+        pdf = write_board_pdf(folder / "charuco_board_A4.pdf")
+        print(f"wrote {pdf} (print this one) and {folder / 'charuco_board.png'} (the same picture, no size inside): {SQUARES_X} x {SQUARES_Y} squares.\n"
+              f"Print the PDF on A4 paper, landscape, with the scale set to 'Actual size' or '100%' (not 'Fit to page'). Then check one black square with a ruler: "
+              f"it should measure {SQUARE_M * 1000:.0f} mm (the scale check the teleop quality section lacks)")
         return 0
     try:
         if args.cmd == "synthetic":

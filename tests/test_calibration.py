@@ -3,6 +3,8 @@ webcam images will go through. Seams: `render_views`, `calibrate`, `calibrate_fo
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 
 import cv2
 import numpy as np
@@ -138,3 +140,62 @@ def test_four_channel_images_are_used_not_ignored(tmp_path, views, capsys):
         cv2.imwrite(str(tmp_path / "imgs" / f"v{i:02d}.png"), cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA))
     assert cal.main(["images", str(tmp_path / "imgs"), "--runs", str(tmp_path / "runs")]) == 0
     assert "PASS" in capsys.readouterr().out
+
+
+def _pdf_numbers(path):
+    import re
+    raw = path.read_bytes()
+    media = [float(v) for v in re.search(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", raw).groups()]
+    placed = re.search(rb"q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm /Im0 Do Q", raw)
+    image = re.search(rb"/Width (\d+) /Height (\d+)", raw)
+    return raw, media, [float(v) for v in placed.groups()], [int(v) for v in image.groups()]
+
+
+def test_board_pdf_has_squares_of_exactly_the_stated_size_on_an_a4_page(tmp_path):
+    """The PNG has no physical size, so printing it 'at 100%' does not give 40 mm squares. The PDF states its size in points."""
+    path = cal.write_board_pdf(tmp_path / "board.pdf")
+    raw, media, (w_pt, h_pt, x_pt, y_pt), (px_w, px_h) = _pdf_numbers(path)
+    assert raw.startswith(b"%PDF-1.4") and raw.rstrip().endswith(b"%%EOF")
+    assert media == pytest.approx([841.89, 595.28])                          # A4 landscape in points
+    mm = 25.4 / 72
+    square_px = cal.PX_PER_SQUARE
+    assert w_pt * mm / (px_w / square_px) == pytest.approx(cal.SQUARE_M * 1000, rel=1e-3)      # one square, in millimetres
+    assert h_pt * mm / (px_h / square_px) == pytest.approx(cal.SQUARE_M * 1000, rel=1e-3)
+    assert x_pt > 5 / mm and y_pt > 2 / mm                                   # the board starts at least 5 mm / 2 mm inside the page edge, more with the white margin
+    assert (media[0] - x_pt - w_pt) == pytest.approx(x_pt, abs=0.01)         # centred
+
+
+def test_board_pdf_image_is_the_board(tmp_path):
+    import re
+    import zlib
+    raw = cal.write_board_pdf(tmp_path / "b.pdf").read_bytes()
+    stream = raw[raw.index(b"stream\n", raw.index(b"/Subtype /Image")) + 7:]
+    data = zlib.decompress(stream[:stream.index(b"\nendstream")])
+    w, h = (int(v) for v in re.search(rb"/Width (\d+) /Height (\d+)", raw).groups())
+    assert len(data) == w * h
+    image = np.frombuffer(data, np.uint8).reshape(h, w)
+    _, ids = cal.detect(image)
+    assert len(ids) == (cal.SQUARES_X - 1) * (cal.SQUARES_Y - 1)             # every inner corner is found in the printed picture
+
+
+def test_board_command_writes_the_png_and_the_pdf(tmp_path, capsys):
+    assert cal.main(["board", "--runs", str(tmp_path)]) == 0
+    (folder,) = list(tmp_path.iterdir())
+    assert (folder / "charuco_board.png").exists() and (folder / "charuco_board_A4.pdf").exists()
+    out = capsys.readouterr().out
+    assert "Actual size" in out and "A4" in out
+
+
+@pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="needs pdftoppm (poppler) to render the PDF independently")
+def test_board_pdf_rendered_by_poppler_measures_280_by_200_mm(tmp_path):
+    """An independent check of the printed size: a PDF renderer at 254 dpi (10 pixels per mm) must show the dark board 280 mm by 200 mm,
+    inside the A4 landscape page (2970 by 2100 pixels)."""
+    pdf = cal.write_board_pdf(tmp_path / "b.pdf")
+    subprocess.run(["pdftoppm", "-r", "254", "-gray", "-png", "-singlefile", str(pdf), str(tmp_path / "page")], check=True)
+    page = cv2.imread(str(tmp_path / "page.png"), cv2.IMREAD_GRAYSCALE)
+    assert abs(page.shape[1] - 2970) <= 3 and abs(page.shape[0] - 2100) <= 3
+    ys, xs = np.nonzero(page < 100)
+    width_mm, height_mm = (xs.max() - xs.min() + 1) / 10, (ys.max() - ys.min() + 1) / 10
+    assert width_mm == pytest.approx(cal.SQUARES_X * cal.SQUARE_M * 1000, abs=1.0)
+    assert height_mm == pytest.approx(cal.SQUARES_Y * cal.SQUARE_M * 1000, abs=1.0)
+    assert xs.min() / 10 >= 5 and ys.min() / 10 >= 5 and (page.shape[1] - xs.max()) / 10 >= 5 and (page.shape[0] - ys.max()) / 10 >= 5

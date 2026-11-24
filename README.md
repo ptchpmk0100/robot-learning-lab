@@ -1019,7 +1019,7 @@ synthetic test camera. A real calibration has no ground truth, so the pipeline i
 known (ideal pinhole, no lens distortion, no blur) and the recovered matrix is compared with it.
 
 ```
-env -u PYTHONPATH uv run python -m rll.calibration board                # writes runs/<stamp>-charuco-board/charuco_board.png to print
+env -u PYTHONPATH uv run python -m rll.calibration board                # writes runs/<stamp>-charuco-board/charuco_board_A4.pdf (print this) and a PNG
 env -u PYTHONPATH uv run python -m rll.calibration synthetic            # the pipeline against the known camera
 env -u PYTHONPATH uv run python -m rll.calibration images FOLDER        # calibrate from photographs of the printed board (your step)
 ```
@@ -1031,9 +1031,9 @@ fixed before the first run). The principal point is the weakly determined part o
 The fitted distortion terms are not zero (k2 0.243, k3 -0.367) although the synthetic camera has none: the fit is free to use them. The numbers of an earlier
 revision of this paragraph (0.171 px, 3.58 px) came from the code before `render_views` was refactored and did not reproduce; the review found it, and these are from a fresh run. The tests also show the pipeline can fail: corners moved by about 3 px break the 1 px bar, fewer than 10 usable views are refused, and the
 folder reader prints FAIL and exits 1 for a missing or empty folder, a file that is not an image, pictures without the board, and images of
-different sizes, a 16-bit image (refused as not 8-bit) and a four-channel image (used). The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 15 passed).
+different sizes, a 16-bit image (refused as not 8-bit) and a four-channel image (used). The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 19 passed).
 
-**What needs you.** Print `charuco_board.png` at 100 percent scale on flat paper and check one square with a ruler (it should be 40 mm). Then
+**What needs you.** Print `charuco_board_A4.pdf` on A4 paper, landscape, with the scale set to Actual size (not Fit to page), and check one black square with a ruler (it should be 40 mm). The PDF carries its own size: a PNG does not, and printing the PNG "at 100 percent" would give squares of 35 or 26 mm depending on the program. A PDF renderer (poppler) measures the board in the file as 280 by 200 mm in a test; what your printer does is the ruler check. Then
 `env -u PYTHONPATH uv run python -m rll.webcam photos` opens the webcam with a live window; press SPACE to save a photo (it saves only when the board is seen) and Q to quit.
 Take 10 to 20 photographs from different distances and tilts, board fully in view and in focus. The tool saves them at 640x480 in a new folder, and prints the `images` command to run
 next. The pass bar is a reprojection error under 1 px; with a real camera there is nothing to compare the matrix with, and
@@ -1067,7 +1067,7 @@ and the numbers said nothing. I then added 3 mm of Gaussian position noise per a
 shows. The dropout bar fails because a velocity estimated from noisy positions is extrapolated for half a second; without the added noise the same bar passes
 (a test checks it) with the images' own noise. The bar stands: it was not loosened after the run, and a smaller process noise, which would give a smoother velocity, was
 not tried to rescue it (a process noise 100 times smaller appears only in the negative control below). The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up.
-The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 39 passed, 1 xfailed).
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 43 passed, 1 xfailed).
 
 **What the innovation check can and cannot catch.** A filter whose measurement and process noise are both far too small goes over the NIS bound (a test). A measurement
 noise 100 times too small on its own does not: with the process noise at 1.0 m^2/s^3 the innovation covariance is dominated by the process noise, and the mean NIS stays under its
