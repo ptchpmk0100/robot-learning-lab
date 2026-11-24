@@ -76,13 +76,15 @@ export class Env {
 
 // One episode as the harness runs it: reset, then up to max_steps control steps, stopping at success.
 // `policy.act(obs, t)` (sync or async) returns six joint targets. The result carries only what was read from simulator state.
-export async function runEpisode(env, episode, policy) {
+// `onStep(env)` is for a view: it is called after each control step and must not touch the simulator (a test compares the result with and without it).
+export async function runEpisode(env, episode, policy, onStep = null) {
   let obs = env.reset(episode.x, episode.y);
   policy.reset?.();
   let steps = 0;
   for (let t = 0; t < env.c.max_steps; t++) {
     obs = env.step(await policy.act(obs, t));
     steps++;
+    if (onStep) await onStep(env, steps);
     if (env.success()) break;
   }
   return { seed: episode.seed, success: env.success(), steps, cube_z: env.cubeZ(), lift_height: env.liftHeight(),

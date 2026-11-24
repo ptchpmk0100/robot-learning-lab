@@ -72,3 +72,28 @@ def test_browser_check_catches_changed_weight(fixtures, tmp_path):
     onnx.save(model, str(bad))
     code, out = _compare(fixtures, _drive(fixtures, tmp_path, "--onnx", str(bad)))
     assert code == 1 and "FAIL" in out and "sha256" in out, out
+
+
+def _view(fixtures, *extra):
+    return subprocess.run(["node", "check/run_view.mjs", str(fixtures), *extra], cwd=WEB, capture_output=True, text=True,
+                          timeout=300, check=False)
+
+
+def test_view_check_passes_on_the_unmodified_page(fixtures):
+    """T6: the page's view runs one episode in headless Chrome, its outcome equals Python's, and the canvas draws the scene."""
+    run = _view(fixtures, "--seed", str(bp.BROWSER_SEEDS[0]))
+    assert run.returncode == 0 and "view ok" in run.stdout, run.stdout + run.stderr
+
+
+def test_view_check_fails_when_python_disagrees(fixtures, tmp_path):
+    """Negative control: the same page against fixtures whose Python outcome for the seed has a flipped flag exits 1."""
+    import json
+    import shutil as sh
+    copy = tmp_path / "fixtures"
+    sh.copytree(fixtures, copy)
+    path = copy / "python_policy.json"
+    data = json.loads(path.read_text())
+    data["episodes"][0]["success"] = not data["episodes"][0]["success"]
+    path.write_text(json.dumps(data))
+    run = _view(copy, "--seed", str(bp.BROWSER_SEEDS[0]))
+    assert run.returncode == 1 and "FAIL" in run.stderr and "python success" in run.stderr, run.stdout + run.stderr

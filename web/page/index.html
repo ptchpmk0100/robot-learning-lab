@@ -12,12 +12,17 @@
   h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
   button { font: inherit; padding: .4rem .9rem; }
   pre { white-space: pre-wrap; color: var(--muted); }
+  canvas { display: block; width: 100%; max-width: 40rem; aspect-ratio: 4 / 3; border: 1px solid var(--muted); margin: .75rem 0; }
+  label { margin-right: .5rem; }
 </style>
 </head>
 <body>
 <h1>State policy running in this browser</h1>
 <p>MuJoCo (WebAssembly) and onnxruntime-web run the pinned teleop-il state policy on ten development seeds and the two null policies on a hundred.
 The verdict is not shown here: <code>python -m rll.browser_parity compare</code> reads the results this page returns.</p>
+<p><label for="seed">Seed</label><select id="seed"></select>
+<button id="watch" type="button">Watch the policy</button></p>
+<canvas id="view" width="640" height="480" aria-label="Arm and cube, drawn from the simulator state"></canvas>
 <p><button id="run" type="button">Run the suite</button></p>
 <pre id="status">idle</pre>
 <script type="module" src="/page/main.mjs"></script>
