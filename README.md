@@ -35,7 +35,7 @@ Each result and the command that prints it are in the section linked.
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
-| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.171 px); marker tracking passes two of three bars on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
+| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.187 px); marker tracking passes two of the three bars its command gates on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 
 ## Stress suite (A1)
 
@@ -982,10 +982,14 @@ axis at 20 Hz, except for a 1 s (20 step) occlusion that starts the moment the c
 filter also gets the arm's own state: the cube hangs about 10 mm below the gripper frame, a second measurement with 5 mm noise. The filter never
 reads the true cube pose; the truth only places the occlusion and scores the estimate (a test garbles the truth inside the window and the
 estimate does not change). The noise levels, the offset, the process noise and the 10 mm budget were written down before the first run and
-not tuned on these seeds. The 3 mm camera noise is an assumption, not E1's measured error. Two controls must fail the budget: a
+not tuned on these seeds (claim: each constant appears once in the git history, in the commit that added `rll/cube_tracking.py`). The 10 mm held offset
+came from a probe on seed 20000, one of the scored seeds, so it is checked against seeds that are not scored.
+The probe is verified (`env -u PYTHONPATH uv run python scripts/held_offset_probe.py`, exit 0): a mean of -8.7 mm below the gripper (range -10.9 to -6.7 mm) on training seeds 0 to 9,
+and 2.1 mm and 1.3 mm sideways, which the filter treats as noise (its offset noise is 5 mm). The 3 mm camera noise is an assumption, not E1's measured error. Two controls must fail the budget: a
 camera-only constant-velocity filter and holding the last picture.
 
-**Result.** verified (`env -u PYTHONPATH uv run python -m rll.cube_tracking run`, exit 0), folder `runs/20261124T112251Z-cube-tracking`:
+**Result.** The run is verified (`env -u PYTHONPATH uv run python -m rll.cube_tracking run`, exit 0), folder `runs/20261124T112251Z-cube-tracking`.
+The table is verified (`env -u PYTHONPATH uv run python scripts/cube_tracking_summary.py runs/20261124T112251Z-cube-tracking`, exit 0):
 
 | estimate | median of the worst error in the occlusion | worst of 100 seeds | over the 10 mm budget |
 |---|---|---|---|
@@ -1019,12 +1023,13 @@ env -u PYTHONPATH uv run python -m rll.calibration images FOLDER        # calibr
 ```
 
 **Result against the known camera.** verified (`env -u PYTHONPATH uv run python -m rll.calibration synthetic`, exit 0), folder
-`runs/20261124T112441Z-calibration-synthetic`: 16 views, reprojection error 0.171 px (bar 1 px, the roadmap's). Against the true matrix the
-focal lengths are off by 0.16 and 0.12 percent (bar 2 percent) and the principal point by 3.58 px and 1.37 px (bar 5 px; these four bars were
-fixed before the first run). The principal point is the weakly determined part of a planar calibration, and 3.58 px against a 5 px bar is not
-a wide margin. The tests also show the pipeline can fail: corners moved by about 3 px break the 1 px bar, fewer than 10 usable views are refused, and the
+`runs/20261124T113735Z-calibration-synthetic`: 16 views, reprojection error 0.187 px (bar 1 px, the roadmap's). Against the true matrix the
+focal lengths are off by 0.011 and 0.004 percent (bar 2 percent) and the principal point by 2.35 px and 2.73 px (bar 5 px; these four bars were
+fixed before the first run). The principal point is the weakly determined part of a planar calibration, and 2.73 px against a 5 px bar is about half the margin.
+The fitted distortion terms are not zero (k2 0.243, k3 -0.367) although the synthetic camera has none: the fit is free to use them. The numbers of an earlier
+revision of this paragraph (0.171 px, 3.58 px) came from the code before `render_views` was refactored and did not reproduce; the review found it, and these are from a fresh run. The tests also show the pipeline can fail: corners moved by about 3 px break the 1 px bar, fewer than 10 usable views are refused, and the
 folder reader prints FAIL and exits 1 for a missing or empty folder, a file that is not an image, pictures without the board, and images of
-different sizes. verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 13 passed).
+different sizes, a 16-bit image (refused as not 8-bit) and a four-channel image (used). The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 15 passed).
 
 **What needs you.** Print `charuco_board.png` at 100 percent scale on flat paper and check one square with a ruler (it should be 40 mm). Take 10 to
 20 photographs of it with the webcam from different distances and tilts, board fully in view and in focus, all at one image size, into one
@@ -1053,16 +1058,20 @@ the filtered error RMS below the raw measurements', the 10-frame (0.5 s) dropout
 | dropout coasted within 10 mm | **FAIL: 62.93 mm** |
 | NIS not over its upper bound | pass: mean 0.89 (bounds 2.56 to 3.48, ideal 3); the filter is cautious |
 
-The first synthetic run was vacuous: the rendered images alone give positions good to 0.64 mm and a noise estimate of 0.01 mm, so the filter had nothing to improve
+The first synthetic run was vacuous: the rendered images alone gave positions good to 0.64 mm and a noise estimate of 0.01 mm (claim: `runs/20261124T112704Z-marker-tracking-synthetic/results.json`, from the code before the position noise was added), so the filter had nothing to improve
 and the numbers said nothing. I then added 3 mm of Gaussian position noise per axis (an assumed webcam noise, not a measured one) and that is what the table
 shows. The dropout bar fails because a velocity estimated from noisy positions is extrapolated for half a second; without the added noise the same bar passes
 (a test checks it) with the images' own noise. The bar stands: it was not loosened after the run, and a smaller process noise, which would give a smoother velocity, was
-not tried on these frames. The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up.
-The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 32 passed, 1 xfailed).
+not tried to rescue it (a process noise 100 times smaller appears only in the negative control below). The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up.
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 39 passed, 1 xfailed).
+
+**What the innovation check can and cannot catch.** A filter whose measurement and process noise are both far too small goes over the NIS bound (a test). A measurement
+noise 100 times too small on its own does not: with the process noise at 1.0 m^2/s^3 the innovation covariance is dominated by the process noise, and the mean NIS stays under its
+bound (a test records this, because the plan expected the opposite). So the real-data check says the filter is not overconfident overall; it does not say the measurement noise is right.
 
 The roadmap's check for real recorded data is the innovation consistency, which needs no ground truth: `clip` reads the frames and a `calibration.json` from the `images` command,
 estimates the noise from the first `--static` frames, and prints FAIL (exit 1) when the mean NIS is over its upper bound. It also prints FAIL and exits 1 for a missing or
-empty folder, an unreadable image, a missing, malformed or `null` calibration file, no board in any frame and too few static frames (tests cover each). The
+empty folder, an unreadable image, a missing, malformed or `null` calibration file, a calibration made at another image size than the frames, a camera matrix without positive focal lengths, 16-bit frames, no board in any frame and too few static frames (tests cover each). The
 cube tracking above, which does pass its budget (8.02 mm through a 1 s occlusion), is the part of this path that carries gripper state as a second measurement; the marker filter has no such second source.
 
 **What needs you, in order.** Print the board and check one square with a ruler; photograph it 10 to 20 times and run `images`; then record a clip with the board held still for
