@@ -23,6 +23,7 @@ Each result and the command that prints it are in the section linked.
 |---|---|---|---|
 | A1 | Named stress conditions, expert gate, null checks | merged | [Stress suite](#stress-suite-a1) |
 | A2 | Progress metrics beyond lift or no lift (closest approach, time to lift, slips, joint-limit hits, smoothness) | PASS: metrics agree with the harness's success flag on every episode (4 policies x 100 seeds); expert and state policy 100 of 100, do-nothing 0, random 0 | [Progress metrics](#progress-metrics-a2) |
+| A3 | Sequential comparison of two policies: stop scoring when the evidence decides, at a fixed error rate | PASS: over 10 000 simulated comparisons per case a winner is declared for equal policies in at most 2.8 percent (bound 5), the wrong winner never; policy v2 beats random after 9 of 100 seeds | [Sequential comparison](#sequential-comparison-a3) |
 | B2 | Retraining with condition and recovery copies | PASS: `size` 84.0 to 99.7, `standard` 100.0; the mean fell on noise (96.0 to 91.3) | [Robust state policy](#robust-state-policy-b2) |
 | C1 | Swappable policy designs, ACT-style transformer | gate passed: mlp 100, act 100, 97, 100 of 100 | [Policy designs](#swappable-policy-designs-and-an-act-style-transformer-c1) |
 | D2 | Injected latency, 0 to 300 ms | seven policies scored | [Injected latency](#injected-latency-d2) |
@@ -1114,3 +1115,42 @@ Nothing here says that a limit hit or a slip is bad for a policy by itself, and 
 **What was checked.** The metrics equal hand-worked values on small hand-built traces and an independent recomputation on one recorded expert lift.
 The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_progress_metrics.py -q`, exit 0, 21 passed). They include the real limits and real slips on a recorded expert lift, and a missing policy file (FAIL, not a traceback). The command (its `main`, in tests) also fails (exit 1) if any episode that the harness scores as a success has
 no lift in the metrics, if a do-nothing episode shows a lift, or if the expert gate or the null checks fail; a test replaces the metrics with one that never sees a lift, one that sees a lift in a do-nothing episode, a weak expert and lifting null policies, and each makes it exit 1. The null checks pass: do-nothing lifts 0 of 100 and random 0 of 100 (at most 2 allowed). There is no new seed block. The command reads only the pinned policy files, and a missing one prints FAIL.
+
+## Sequential comparison (A3)
+
+Level 3 of the evaluation path: score two policies on the same seeds and stop as soon as the evidence says which is better, instead of always scoring 100 seeds. Code:
+`src/rll/sequential.py`, tests: `tests/test_sequential.py`.
+
+```
+env -u PYTHONPATH uv run python -m rll.sequential check                          # the error rates on 10 000 simulated comparisons per case (about 10 s)
+env -u PYTHONPATH uv run python -m rll.sequential compare RUN_FOLDER A B         # two policies of a rll.progress_metrics run (A2)
+env -u PYTHONPATH uv run pytest tests/test_sequential.py -q
+```
+
+**The test.** A seed where both policies lift or both fail says nothing. A seed where only A lifts counts for A, where only B lifts for B; if the policies are equal each such seed is a coin
+flip. The test is a betting e-process: with w seeds for A and l for B, the evidence for "A is better" is the mean over three bets (0.25, 0.5, 0.75) of (1+bet)^w (1-bet)^l, and the same with
+w and l swapped for B. "A is better" is declared when the evidence reaches 2/alpha = 40 (alpha 0.05), and likewise for B; each side is then wrong with probability at most 0.025, so a wrong
+declaration has probability at most 0.05, however often you look. If the seeds run out first the answer is "undecided". alpha, the bets and the factor 2 are fixed in the code and were not tuned.
+
+**Result.** verified (`env -u PYTHONPATH uv run python -m rll.sequential check`, exit 0), folder `runs/20261124T142130Z-sequential-check`, 10 000 simulated comparisons of up to 100 pairs per case:
+
+| case | measured | bound |
+|---|---|---|
+| both lift with probability 0.5: a winner declared | 0.0276 | 0.05 |
+| both lift with probability 0.9: a winner declared | 0.0138 | 0.05 |
+| both lift with probability 0.99: a winner declared | 0.0000 | 0.05 |
+| A at 0.9, B at 0.7: the wrong winner declared | 0.0000 | 0.05 |
+| A at 0.95, B at 0.5: the wrong winner declared | 0.0000 | 0.05 |
+
+For power, the same run prints that the right winner is declared in 0.818 of comparisons for 0.9 against 0.7 (mean 51.8 pairs when decided) and in 1.000 for 0.95 against 0.5 (mean 21.2 pairs).
+Power is printed, not gated. On the recorded A2 results, verified (`env -u PYTHONPATH uv run python -m rll.sequential compare runs/20261124T141901Z-progress-metrics policy_v2 random`, exit 0): policy v2 is
+better than random, decided after 9 of 100 pairs. The same command for the expert against policy v2 says undecided after 100 pairs (neither lifted a seed the other missed).
+
+**What was checked.** The loop version (one pair at a time) equals the vectorised formula the check uses; two A wins give an evidence value equal to a hand-worked number; a naive test that
+looks after every pair and stops at a 5 percent z-test exceeds the bound (a test shows it does, which is why the sequential test exists); a test that declares far too early makes the command exit 1.
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_sequential.py -q`, exit 0, 25 passed). `compare` reads a results file and prints FAIL (exit 1) for a missing folder, a file
+that is not JSON or is `null`, no policies, an unknown policy name, different seeds, a non-boolean success, an empty list and a non-object entry (tests cover each).
+
+What this does not say. It compares lift or no lift on paired seeds; it does not compare the progress metrics of A2. The error bound holds when the seeds are independent and the same seeds are
+used for both policies, and a stopped comparison reports a winner, not how large the difference is. The simulated policies lift independently of each other, which is the usual
+case but not the only one; a policy that copies the other would be a different simulation. A result of "undecided" is not evidence of equality.
