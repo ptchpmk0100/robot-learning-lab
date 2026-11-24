@@ -1031,10 +1031,12 @@ revision of this paragraph (0.171 px, 3.58 px) came from the code before `render
 folder reader prints FAIL and exits 1 for a missing or empty folder, a file that is not an image, pictures without the board, and images of
 different sizes, a 16-bit image (refused as not 8-bit) and a four-channel image (used). The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 15 passed).
 
-**What needs you.** Print `charuco_board.png` at 100 percent scale on flat paper and check one square with a ruler (it should be 40 mm). Take 10 to
-20 photographs of it with the webcam from different distances and tilts, board fully in view and in focus, all at one image size, into one
-folder, then run the `images` command. The pass bar is a reprojection error under 1 px; with a real camera there is nothing to compare the matrix with, and
+**What needs you.** Print `charuco_board.png` at 100 percent scale on flat paper and check one square with a ruler (it should be 40 mm). Then
+`env -u PYTHONPATH uv run python -m rll.webcam photos` opens the webcam with a live window; press SPACE to save a photo (it saves only when the board is seen) and Q to quit.
+Take 10 to 20 photographs from different distances and tilts, board fully in view and in focus. The tool saves them at 640x480 in a new folder, and prints the `images` command to run
+next. The pass bar is a reprojection error under 1 px; with a real camera there is nothing to compare the matrix with, and
 the synthetic views say nothing about lens distortion or blur, so a real webcam may need more views or a steadier board.
+The tests of the webcam tool are verified (`env -u PYTHONPATH uv run pytest tests/test_webcam.py -q`, exit 0, 8 passed). They use a fake camera, so the live window and the real webcam are not covered by any test.
 
 ### Marker tracking (P1, part A3)
 
@@ -1074,5 +1076,6 @@ estimates the noise from the first `--static` frames, and prints FAIL (exit 1) w
 empty folder, an unreadable image, a missing, malformed or `null` calibration file, a calibration made at another image size than the frames, a camera matrix without positive focal lengths, 16-bit frames, no board in any frame and too few static frames (tests cover each). The
 cube tracking above, which does pass its budget (8.02 mm through a 1 s occlusion), is the part of this path that carries gripper state as a second measurement; the marker filter has no such second source.
 
-**What needs you, in order.** Print the board and check one square with a ruler; photograph it 10 to 20 times and run `images`; then record a clip with the board held still for
-the first second and moving after, as numbered frames in one folder, and run `clip`. Until then nothing here has seen a real camera.
+**What needs you, in order.** Print the board and check one square with a ruler; take 10 to 20 photographs with `rll.webcam photos` and run `images` on them; then run
+`env -u PYTHONPATH uv run python -m rll.webcam clip` (3 s countdown, 10 s at 20 frames a second) holding the board still for the first 2 seconds and moving it slowly after, and run
+`rll.marker_tracking clip` on the folder it prints, with `--static 40`. Until then nothing here has seen a real camera.
