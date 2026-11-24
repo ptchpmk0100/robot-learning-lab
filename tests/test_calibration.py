@@ -121,3 +121,20 @@ def test_board_command_writes_a_printable_png(tmp_path, capsys):
 def test_synthetic_command_passes(tmp_path, capsys):
     assert cal.main(["synthetic", "--runs", str(tmp_path)]) == 0
     assert "PASS" in capsys.readouterr().out
+
+
+def test_folder_of_16_bit_images_is_refused_not_a_traceback(tmp_path, views, capsys):
+    """Review finding: a 16-bit PNG reached OpenCV's detector and raised cv2.error."""
+    (tmp_path / "imgs").mkdir()
+    for i, (img, _pose) in enumerate(views):
+        cv2.imwrite(str(tmp_path / "imgs" / f"v{i:02d}.png"), img.astype(np.uint16) * 257)
+    assert "8-bit" in _fails(tmp_path, capsys, tmp_path / "imgs")
+
+
+def test_four_channel_images_are_used_not_ignored(tmp_path, views, capsys):
+    """Review finding: a BGRA image was silently read as 'no board'."""
+    (tmp_path / "imgs").mkdir()
+    for i, (img, _pose) in enumerate(views):
+        cv2.imwrite(str(tmp_path / "imgs" / f"v{i:02d}.png"), cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA))
+    assert cal.main(["images", str(tmp_path / "imgs"), "--runs", str(tmp_path / "runs")]) == 0
+    assert "PASS" in capsys.readouterr().out

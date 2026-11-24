@@ -66,7 +66,7 @@ def board_pose(image: np.ndarray, camera: np.ndarray, distortion) -> Pose | None
     return Pose(cv2.Rodrigues(rvec)[0] @ _BOARD_CENTRE + tvec, rvec, tvec)
 
 
-def render_sequence(camera: np.ndarray, frames: int, seed: int, dropout=(), static_frames: int = 20, noise_levels: float = 2.0) -> Sequence:
+def render_sequence(camera: np.ndarray, frames: int, seed: int, dropout=(), static_frames: int = 20, noise_grey_levels: float = 2.0) -> Sequence:
     """A board held still for `static_frames`, then moving on a slow loop (amplitude 4 cm, period about 8 s, depth 0.6 m +- 4 cm), with
     Gaussian image noise; frames in `dropout` show nothing (the board is hidden)."""
     rng = np.random.default_rng(seed)
@@ -81,7 +81,7 @@ def render_sequence(camera: np.ndarray, frames: int, seed: int, dropout=(), stat
             raise RuntimeError(f"frame {i}: the board left the picture")
         if i in dropout:
             image = np.full_like(image, 255)
-        noisy = image.astype(float) + rng.normal(0.0, noise_levels, image.shape)
+        noisy = image.astype(float) + rng.normal(0.0, noise_grey_levels, image.shape)
         images.append(np.clip(noisy, 0, 255).astype(np.uint8))
         truth.append(centre)
     return Sequence(images, np.array(truth))
@@ -119,7 +119,8 @@ def track(measured: list, dt: float, sigma: float, q: float) -> TrackRun:
     return TrackRun(estimate, np.array(nis))
 
 
-def _load_calibration(path: Path) -> tuple[np.ndarray, np.ndarray]:
+def _load_calibration(path: Path) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+    """The camera matrix, distortion and image size (width, height) a `rll.calibration images` run wrote."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError) as e:
@@ -129,27 +130,14 @@ def _load_calibration(path: Path) -> tuple[np.ndarray, np.ndarray]:
     try:
         k = np.array(data["camera_matrix"], float)
         dist = np.array(data.get("distortion", [0, 0, 0, 0, 0]), float).ravel()
+        size = tuple(int(v) for v in data["image_size"])
     except (KeyError, TypeError, ValueError) as e:
-        raise MarkerError(f"{path} lacks a usable camera_matrix or distortion ({e})") from e
-    if k.shape != (3, 3) or not np.all(np.isfinite(k)) or dist.size not in (4, 5, 8, 12, 14) or not np.all(np.isfinite(dist)):
-        raise MarkerError(f"{path}: camera_matrix must be a finite 3x3 and distortion 4, 5, 8, 12 or 14 finite numbers")
-    return k, dist
-
-
-def _read_clip(folder: Path) -> list[np.ndarray]:
-    folder = Path(folder)
-    if not folder.is_dir():
-        raise MarkerError(f"{folder} is not a folder")
-    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in cal.IMAGE_SUFFIXES)
-    if not files:
-        raise MarkerError(f"{folder} holds no image files")
-    images = []
-    for path in files:
-        image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if image is None or image.ndim not in (2, 3):
-            raise MarkerError(f"{path.name} cannot be read as an image")
-        images.append(image)
-    return images
+        raise MarkerError(f"{path} lacks a usable camera_matrix, distortion or image_size ({e})") from e
+    if k.shape != (3, 3) or not np.all(np.isfinite(k)) or dist.size not in (4, 5, 8, 12, 14) or not np.all(np.isfinite(dist)) or len(size) != 2:
+        raise MarkerError(f"{path}: camera_matrix must be a finite 3x3, distortion 4, 5, 8, 12 or 14 finite numbers, image_size two integers")
+    if not (k[0, 0] > 0 and k[1, 1] > 0 and np.allclose(k[2], [0, 0, 1])):
+        raise MarkerError(f"{path}: camera_matrix has no positive focal lengths and a last row of 0 0 1")
+    return k, dist, size
 
 
 DROPOUT = range(60, 70)         # the synthetic board is hidden for 10 frames (0.5 s)
@@ -203,8 +191,11 @@ def main(argv=None) -> int:
     if args.cmd == "synthetic":
         return _synthetic(args.runs)
     try:
-        k, dist = _load_calibration(args.calibration)
-        images = _read_clip(args.folder)
+        k, dist, calibrated_size = _load_calibration(args.calibration)
+        images, size = cal.read_images(args.folder)
+        if size != calibrated_size:
+            raise MarkerError(f"the frames are {size[0]}x{size[1]} but the calibration was made at {calibrated_size[0]}x{calibrated_size[1]}: "
+                              "it belongs to a different camera setting")
         measured = []
         for image in images:
             pose = board_pose(image, k, dist)
@@ -213,7 +204,7 @@ def main(argv=None) -> int:
         run = track(measured, DT, sigma, PROCESS_Q)
         if run.nis.size == 0:
             raise MarkerError("fewer than two frames show the board: no innovation to check")
-    except MarkerError as e:
+    except (MarkerError, cal.CalibrationError) as e:
         print(f"FAIL: {e}")
         return 1
     lo, hi = kalman.chi2_bounds(3, run.nis.size)

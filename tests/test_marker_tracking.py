@@ -84,12 +84,23 @@ def test_innovations_are_not_overconfident(sequence):
     assert run.nis.mean() < upper, (run.nis.mean(), upper)
 
 
-def test_an_overconfident_noise_model_is_caught(sequence):
-    """Negative control: a measurement noise 100 times too small must push the innovation statistic over its bound."""
+def test_an_overconfident_filter_is_caught(sequence):
+    """Negative control: measurement noise 10x too small in sigma (100x in R) AND process noise 100x too small makes the filter trust
+    itself; the innovation statistic must go over its bound."""
     measured = _measure(sequence)
     run = mt.track(measured, mt.DT, mt.estimate_sigma(measured[:20]) / 10, mt.PROCESS_Q / 100)
     _, upper = kalman.chi2_bounds(3, run.nis.size)
     assert run.nis.mean() > upper
+
+
+def test_measurement_noise_alone_too_small_is_not_caught_known_limit(sequence):
+    """A measured limit of the check, recorded: with the process noise at 1.0 m^2/s^3 the innovation covariance is dominated by the process
+    noise, so R alone 100x too small does NOT push the mean NIS over its bound (the plan expected it would). The check catches an
+    overconfident filter, not a wrong R on its own. If this test starts failing the limit has gone."""
+    measured = _measure(sequence)
+    run = mt.track(measured, mt.DT, mt.estimate_sigma(measured[:20]) / 10, mt.PROCESS_Q)
+    _, upper = kalman.chi2_bounds(3, run.nis.size)
+    assert run.nis.mean() < upper
 
 
 def _write_clip(folder, sequence, count=60):
@@ -116,7 +127,8 @@ def test_clip_runner_passes_and_writes_a_new_folder(tmp_path, sequence, capsys):
 
 
 @pytest.mark.parametrize("case", ["missing_folder", "empty_folder", "bad_image", "no_calibration", "calibration_not_json",
-                                  "calibration_null", "calibration_bad_matrix", "no_board_anywhere", "too_few_static"])
+                                  "calibration_null", "calibration_bad_matrix", "no_board_anywhere", "too_few_static",
+                                  "sixteen_bit", "wrong_image_size", "no_image_size", "zero_focal_length"])
 def test_clip_runner_fails_loudly_on_bad_input(tmp_path, sequence, capsys, case):
     clip, calib = tmp_path / "clip", _calibration_file(tmp_path / "calibration.json")
     static = "15"
@@ -143,6 +155,19 @@ def test_clip_runner_fails_loudly_on_bad_input(tmp_path, sequence, capsys, case)
         clip.mkdir()
         for i in range(20):
             cv2.imwrite(str(clip / f"n{i}.png"), np.full((480, 640), 120, np.uint8))
+    elif case == "sixteen_bit":
+        clip.mkdir()
+        for i, image in enumerate(sequence.images[:20]):
+            cv2.imwrite(str(clip / f"f{i:03d}.png"), image.astype(np.uint16) * 257)
+    elif case == "wrong_image_size":
+        _write_clip(clip, sequence, 20)
+        calib.write_text(json.dumps({"camera_matrix": K.tolist(), "distortion": [0] * 5, "image_size": [1280, 720]}))
+    elif case == "no_image_size":
+        _write_clip(clip, sequence, 20)
+        calib.write_text(json.dumps({"camera_matrix": K.tolist(), "distortion": [0] * 5}))
+    elif case == "zero_focal_length":
+        _write_clip(clip, sequence, 20)
+        calib.write_text(json.dumps({"camera_matrix": [[0, 0, 0], [0, 0, 0], [0, 0, 1]], "distortion": [0] * 5, "image_size": [640, 480]}))
     elif case == "too_few_static":
         _write_clip(clip, sequence, 20)
         static = "2"

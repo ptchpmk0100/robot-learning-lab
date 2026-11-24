@@ -90,7 +90,9 @@ def render_views(camera: np.ndarray, count: int, seed: int, size=(640, 480)) -> 
 
 
 def _gray(image: np.ndarray) -> np.ndarray:
-    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    if image.ndim == 2:
+        return image
+    return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY if image.shape[2] == 4 else cv2.COLOR_BGR2GRAY)
 
 
 def detect(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -117,7 +119,8 @@ def calibrate(images: list[np.ndarray], size: tuple[int, int], corner_noise_px: 
     return Calibration(float(rms), k, dist.ravel(), len(obj), size)
 
 
-def calibrate_folder(folder: Path) -> Calibration:
+def read_images(folder: Path) -> tuple[list[np.ndarray], tuple[int, int]]:
+    """Every image file of a folder (8-bit, one image size), in name order, and that size (width, height). Anything else is a CalibrationError."""
     folder = Path(folder)
     if not folder.is_dir():
         raise CalibrationError(f"{folder} is not a folder")
@@ -127,13 +130,20 @@ def calibrate_folder(folder: Path) -> Calibration:
     images, size = [], None
     for path in files:
         image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if image is None or image.ndim not in (2, 3):
+        if image is None or image.ndim not in (2, 3) or (image.ndim == 3 and image.shape[2] not in (3, 4)):
             raise CalibrationError(f"{path.name} cannot be read as an image")
+        if image.dtype != np.uint8:
+            raise CalibrationError(f"{path.name} is not 8-bit ({image.dtype}); save the photographs as ordinary 8-bit PNG or JPEG")
         here = (image.shape[1], image.shape[0])
         if size is not None and here != size:
             raise CalibrationError(f"{path.name} has size {here}, the first image has size {size}: one camera, one image size")
         size = here
         images.append(image)
+    return images, size
+
+
+def calibrate_folder(folder: Path) -> Calibration:
+    images, size = read_images(folder)
     return calibrate(images, size)
 
 
