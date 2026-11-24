@@ -88,3 +88,47 @@ def test_fixture_folder_is_new_each_time(tmp_path):
     a = bp.write_fixtures(tmp_path, seeds=bp.BROWSER_SEEDS[:1], null_seeds=bp.NULL_SEEDS[:1])
     b = bp.write_fixtures(tmp_path, seeds=bp.BROWSER_SEEDS[:1], null_seeds=bp.NULL_SEEDS[:1])
     assert a != b and a.exists() and b.exists()
+
+
+def test_fixture_policy_is_the_pinned_vendor_file(fixtures):
+    import hashlib
+    vendor = bp.POLICY_FOLDER / "policy.onnx"
+    copy = fixtures / "policy" / "policy.onnx"
+    assert hashlib.sha256(copy.read_bytes()).hexdigest() == hashlib.sha256(vendor.read_bytes()).hexdigest()
+    info = _read(fixtures, "run.json")["policy"]
+    assert info["sha256"] == hashlib.sha256(copy.read_bytes()).hexdigest() and info["m"] == 0.01
+    assert info["execute"] == "ensemble"
+
+
+def test_policy_trace_replays_in_python(fixtures):
+    """What the browser is compared with is internally consistent: a fresh controller and the ONNX network reproduce the
+    recorded rows (so the JS tests compare with real Python behaviour, not with a stale file)."""
+    from teleop_il.controller import GripperController
+    from teleop_il.policy_v2 import OnnxPolicyV2, features
+    trace = _read(fixtures, "policy_trace.json")
+    ctrl = GripperController()
+    net = OnnxPolicyV2(fixtures / "policy" / "policy.onnx")
+    rows = trace["episodes"][0]["steps"]
+    assert len(rows) > 20
+    for row in (rows[0], rows[len(rows) // 2], rows[-1]):
+        np.testing.assert_array_equal(ctrl.command(row["joints"], row["target"], row["closed"]), row["command"])
+        np.testing.assert_array_equal(ctrl.gripper_position(row["joints"]), row["ee"])
+        np.testing.assert_array_equal(features(row["joints"], row["cube_pose"], row["ee"]), np.float32(row["features"]))
+        np.testing.assert_array_equal(net.actions(np.float32(row["features"])[None])[0], np.array(row["chunk"], np.float32))
+
+
+def test_policy_outcomes_match_the_trace(fixtures):
+    trace = _read(fixtures, "policy_trace.json")["episodes"]
+    out = _read(fixtures, "python_policy.json")["episodes"]
+    assert [e["seed"] for e in trace] == [e["seed"] for e in out] == list(bp.BROWSER_SEEDS[:3])
+    for t, o in zip(trace, out, strict=True):
+        assert len(t["steps"]) == o["steps"]
+
+
+def test_random_trace_ends_where_the_outcome_ends(fixtures):
+    trace = _read(fixtures, "python_random_trace.json")["episodes"]
+    out = {e["seed"]: e for e in _read(fixtures, "python_random.json")["episodes"]}
+    assert [e["seed"] for e in trace] == list(bp.BROWSER_SEEDS[:3])
+    for e in trace:
+        assert len(e["rows"]) == out[e["seed"]]["steps"]
+        assert e["rows"][-1][6:] == out[e["seed"]]["cube_pose"][:3]

@@ -13,21 +13,26 @@ the null checks. The held-out block is never touched.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import mujoco
 from teleop_il import env as teleop_env
+from teleop_il.controller import GripperController
 from teleop_il.env import CUBE_HALF, HOME_ARM, HOME_GRIPPER, Env, build_model
 from teleop_il.evaluation import DEV_SEEDS, MAX_STEPS, HoldPolicy, RandomPolicy
+from teleop_il.policy_v2 import OnnxPolicyV2, PolicyV2
 
 from rll.run_folder import new_run_folder
 
 BROWSER_SEEDS: tuple[int, ...] = tuple(DEV_SEEDS[:10])     # 20000-20009: the browser-versus-Python comparison
 NULL_SEEDS: tuple[int, ...] = tuple(DEV_SEEDS)             # 20000-20099: the null checks (do-nothing 0, random at most 2)
 REPO = Path(__file__).resolve().parents[2]
+POLICY_FOLDER = REPO / "vendor" / "teleop-il" / "models" / "state_policy_v2" / "copies_seed0"   # the pinned policy (G1, decision 1)
 
 
 def make_hold() -> HoldPolicy:
@@ -53,6 +58,77 @@ def python_outcome(make_policy, seed: int, env: Env | None = None) -> dict:
     return {"seed": int(seed), "success": bool(env.success()), "steps": steps, "cube_z": float(env.cube_position()[2]),
             "lift_height": float(env.lift_height()), "cube_pose": [float(v) for v in env.cube_pose()],
             "joint_pos": [float(v) for v in obs["joint_pos"]]}
+
+
+class _RecordingController(GripperController):
+    """The vendor controller, noting every call: what the browser's controller and features are compared with."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[dict] = []
+
+    def gripper_position(self, joints):
+        ee = super().gripper_position(joints)
+        self.rows.append({"joints": [float(v) for v in joints], "ee": [float(v) for v in ee]})
+        return ee
+
+    def command(self, joints, target, closed):
+        out = super().command(joints, target, closed)
+        self.rows[-1].update(target=[float(v) for v in target], closed=bool(closed), command=[float(v) for v in out])
+        return out
+
+
+def policy_trace(policy_folder: Path, onnx_file: Path, seeds, env: Env | None = None) -> tuple[list[dict], list[dict]]:
+    """Run the pinned policy in Python (ONNX Runtime, temporal ensemble, hysteresis, IK controller) on each seed and keep
+    every step: joints, cube pose, gripper position, the 6 network inputs, the network's 20x4 chunk, the blended target,
+    the closed flag and the 6 joint targets. Returns (trace per episode, outcome per episode)."""
+    env = Env() if env is None else env
+    run = json.loads((policy_folder / "run.json").read_text())
+    net = OnnxPolicyV2(onnx_file)
+    traces, outcomes = [], []
+    for seed in seeds:
+        controller, pending = _RecordingController(), {}
+
+        def actions(x, pending=pending):
+            out = net.actions(x)
+            pending.update(features=[float(v) for v in x[0]], chunk=[[float(v) for v in row] for row in out[0]])
+            return out
+
+        policy = PolicyV2(actions, m=run["m"], execute=run["execute"], controller=controller)
+        obs = env.reset(seed)
+        policy.reset()
+        steps, cubes = 0, []
+        for _ in range(MAX_STEPS):
+            cubes.append([float(v) for v in obs["cube_pose"]])
+            obs = env.step(policy(obs))
+            controller.rows[-1].update(features=pending["features"], chunk=pending["chunk"], cube_pose=cubes[-1])
+            steps += 1
+            if env.success():
+                break
+        traces.append({"seed": int(seed), "steps": controller.rows})
+        outcomes.append({"seed": int(seed), "success": bool(env.success()), "steps": steps, "cube_z": float(env.cube_position()[2]),
+                         "lift_height": float(env.lift_height()), "cube_pose": [float(v) for v in env.cube_pose()],
+                         "joint_pos": [float(v) for v in obs["joint_pos"]]})
+    return traces, outcomes
+
+
+def random_trace(seeds, env: Env | None = None) -> list[dict]:
+    """Per control step, the six joint positions and the cube position under the random policy: lets the physics test show
+    how far the WASM and native runs drift apart step by step (float noise amplified by contact)."""
+    env = Env() if env is None else env
+    out = []
+    for seed in seeds:
+        policy = make_random()
+        obs = env.reset(seed)
+        policy.reset()
+        rows = []
+        for _ in range(MAX_STEPS):
+            obs = env.step(policy(obs))
+            rows.append([float(v) for v in obs["joint_pos"]] + [float(v) for v in obs["cube_pose"][:3]])
+            if env.success():
+                break
+        out.append({"seed": int(seed), "rows": rows})
+    return out
 
 
 def _git_head() -> str:
@@ -88,7 +164,19 @@ def write_fixtures(runs_dir: Path, seeds=BROWSER_SEEDS, null_seeds=NULL_SEEDS) -
                                                                          for _ in range(MAX_STEPS)]}))
     for name, make in (("python_hold.json", make_hold), ("python_random.json", make_random)):
         (folder / name).write_text(json.dumps({"episodes": [python_outcome(make, s, env) for s in null_seeds]}))
+    (folder / "python_random_trace.json").write_text(json.dumps({"episodes": random_trace(seeds[:3], env)}))
+    (folder / "policy").mkdir()
+    onnx = folder / "policy" / "policy.onnx"
+    shutil.copy2(POLICY_FOLDER / "policy.onnx", onnx)
+    shutil.copy2(POLICY_FOLDER / "run.json", folder / "policy" / "run.json")
+    run = json.loads((POLICY_FOLDER / "run.json").read_text())
+    traces, outcomes = policy_trace(POLICY_FOLDER, onnx, seeds, env)
+    (folder / "policy_trace.json").write_text(json.dumps({"episodes": traces}))
+    (folder / "python_policy.json").write_text(json.dumps({"episodes": outcomes}))
     (folder / "run.json").write_text(json.dumps({"command": "python -m rll.browser_parity fixtures", "git_head": _git_head(),
+                                                 "policy": {"folder": str(POLICY_FOLDER.relative_to(REPO)),
+                                                            "sha256": hashlib.sha256(onnx.read_bytes()).hexdigest(),
+                                                            "m": run["m"], "execute": run["execute"]},
                                                  "mujoco": mujoco.__version__, "seeds": list(seeds),
                                                  "null_seeds": list(null_seeds)}))
     return folder
