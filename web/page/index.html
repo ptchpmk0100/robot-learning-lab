@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy in the browser</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg: #fafafa; --fg: #1a1a1a; --muted: #666; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #16181b; --fg: #e8e8e8; --muted: #9aa0a6; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  button { font: inherit; padding: .4rem .9rem; }
+  pre { white-space: pre-wrap; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>State policy running in this browser</h1>
+<p>MuJoCo (WebAssembly) and onnxruntime-web run the pinned teleop-il state policy on ten development seeds and the two null policies on a hundred.
+The verdict is not shown here: <code>python -m rll.browser_parity compare</code> reads the results this page returns.</p>
+<p><button id="run" type="button">Run the suite</button></p>
+<pre id="status">idle</pre>
+<script type="module" src="/page/main.mjs"></script>
+</body>
+</html>
