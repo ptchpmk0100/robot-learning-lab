@@ -98,12 +98,21 @@ def compare_report(fixtures: Path, result: Path) -> tuple[list[str], list[str]]:
         starts[key] = {}
         for i, r in enumerate(rows):
             r = _dict(r, f"episodes.json {name}[{i}]")
-            starts[key][r.get("seed")] = (_number(r.get("x"), f"{name}[{i}].x"), _number(r.get("y"), f"{name}[{i}].y"))
+            seed = r.get("seed")
+            if isinstance(seed, bool) or not isinstance(seed, int):
+                raise CheckError(f"episodes.json {name}[{i}].seed is not an integer: {seed!r}")
+            starts[key][seed] = (_number(r.get("x"), f"{name}[{i}].x"), _number(r.get("y"), f"{name}[{i}].y"))
     expected = {key: {r["seed"]: r for r in _rows(_load(fixtures / f"python_{key}.json"), "episodes", f"python_{key}.json", False)}
                 for key in ("policy", "hold", "random")}
+    for key in ("policy", "hold", "random"):
+        lacking = sorted(set(expected[key]) - set(starts[key]))
+        if lacking:
+            raise CheckError(f"python_{key}.json has seeds {lacking[:5]} that episodes.json has no start position for")
     got_file = _dict(_load(result / "results.json"), "results.json")
     runs = _dict(got_file.get("runs"), "results.json runs")
     problems: list[str] = []
+    if got_file.get("fault") is not None:
+        problems.append(f"the results were produced with an injected test fault ({got_file.get('fault')!r}), not a real run")
     if got_file.get("policy_sha256") != want_sha:
         problems.append(f"the page loaded a policy with sha256 {got_file.get('policy_sha256')!r}, the fixture's is {want_sha!r}")
     if got_file.get("engine_version") != want_engine:

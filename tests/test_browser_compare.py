@@ -209,3 +209,35 @@ def test_compare_command_line_exit_codes(tmp_path, fixture_folder, results):
     _write(out, "results.json", results)
     bad = subprocess.run(run, check=False, capture_output=True, text=True)
     assert bad.returncode == 1 and "FAIL" in bad.stdout and "Traceback" not in bad.stderr
+
+
+def test_compare_episode_seed_not_an_integer(tmp_path, fixture_folder, results, capsys):
+    """Review finding: a list as a seed in episodes.json was used as a dict key and crashed with TypeError."""
+    eps = json.loads((fixture_folder / "episodes.json").read_text())
+    eps["episodes"][0]["seed"] = [1]
+    _write(fixture_folder, "episodes.json", eps)
+    out = tmp_path / "result"
+    out.mkdir()
+    _write(out, "results.json", results)
+    code = bc.main([str(fixture_folder), str(out)])
+    text = capsys.readouterr().out
+    assert code == 1 and "FAIL" in text and "seed" in text and "Traceback" not in text
+
+
+def test_compare_python_seed_without_a_start_position(tmp_path, fixture_folder, results, capsys):
+    """Review finding: a seed in python_policy.json that episodes.json lacks raised KeyError."""
+    eps = json.loads((fixture_folder / "episodes.json").read_text())
+    eps["episodes"] = eps["episodes"][1:]
+    _write(fixture_folder, "episodes.json", eps)
+    out = tmp_path / "result"
+    out.mkdir()
+    _write(out, "results.json", results)
+    code = bc.main([str(fixture_folder), str(out)])
+    text = capsys.readouterr().out
+    assert code == 1 and "FAIL" in text and "20000" in text and "Traceback" not in text
+
+
+def test_compare_refuses_results_made_with_an_injected_fault(tmp_path, fixture_folder, results):
+    """Review finding: `fault` was never read, so clean-looking data from a fault run could pass."""
+    results["fault"] = "stale-command"
+    assert any("fault" in p for p in _check(tmp_path, fixture_folder, results))
