@@ -25,3 +25,13 @@ export function startServer(fixtures, port = 0) {
   });
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port })));
 }
+
+// `node check/serve.mjs FIXTURES [PORT]`: serve the page for a person to open (the drivers call startServer themselves).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [fixtures, port] = process.argv.slice(2);
+  if (!fixtures || !fs.existsSync(path.join(fixtures, 'episodes.json'))) {
+    console.error('usage: node check/serve.mjs FIXTURES [PORT]   (FIXTURES: a runs/<stamp>-browser-fixtures folder)'); process.exit(1);
+  }
+  const { port: bound } = await startServer(fixtures, Number(port ?? 8080));
+  console.log(`serving http://127.0.0.1:${bound}/page/index.html (Ctrl-C to stop)`);
+}

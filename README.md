@@ -34,7 +34,8 @@ Each result and the command that prints it are in the section linked.
 | K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
-| O2 to P1 | browser, sensor fusion | not started | |
+| O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
+| P1 | sensor fusion | not started | |
 
 ## Stress suite (A1)
 
@@ -896,3 +897,72 @@ no do-nothing or random check applies.
 What this does not do: it does not train anything on the export (LeRobot's own ACT on this data is N2), it does not upload anything
 to the Hub, and it says nothing about whether LeRobot's training code runs on these files, only that its loader reads them back
 exactly. A round trip proves the files equal the source; it does not prove that the choice of features suits a policy.
+
+## Policy in the browser (O2)
+
+Level 1 of the browser path: the pinned state policy (`vendor/teleop-il/models/state_policy_v2/copies_seed0`, ONNX contract v2) runs in
+a web page, with MuJoCo compiled to WebAssembly (`@mujoco/mujoco` 4.0.1, the same engine version as the Python side) and
+onnxruntime-web 1.31.1, and a separate Python program compares what the page returns with Python's own rollout of the same policy.
+Code: `web/` (the page, `src/` the simulator, controller, policy and view, `check/` the drivers, `test/`), `src/rll/browser_parity.py`
+(fixtures), `src/rll/browser_compare.py` (the check). Setup once: `cd web && npm ci` (Node and a Chrome at `/usr/bin/google-chrome`,
+or `CHROME=`). The slow tests skip with a message without them.
+
+```
+env -u PYTHONPATH uv run python -m rll.browser_parity fixtures            # writes runs/<stamp>-browser-fixtures (models, start positions, pinned policy, Python's rollouts)
+(cd web && npm test)                                                       # the JavaScript core against the recorded Python data, in Node
+(cd web && node check/run_browser.mjs FIXTURES)                            # headless Chrome runs the suite; writes runs/<stamp>-browser-parity/results.json
+env -u PYTHONPATH uv run python -m rll.browser_parity compare FIXTURES RESULT   # the check: PASS or FAIL, exit 0 or 1
+(cd web && node check/run_view.mjs FIXTURES --seed 20000)                  # the view: one watched episode, its outcome against Python, a non-empty canvas
+(cd web && node check/serve.mjs FIXTURES)                                  # serves the page for a person: prints the URL to open in Chrome
+```
+
+**What the check compares.** The page does not reproduce numpy's random numbers: Python writes the start position of each episode
+(17 significant digits) and the scene as a compiled binary model (`MjSpec.to_xml()` keeps only 6 digits and a body inertia came out 2.5e-6
+off, so the XML route was dropped; a test compares every array with `build_model`'s). Everything else is ported: the six features, the
+action-chunk ensemble (20 steps, m 0.01) with its open and close thresholds, the damped-least-squares controller, and the lift-hold
+success rule. The bars were fixed before the first run, from the C++ parity of I1: the success flag and the step count equal on every
+seed, final cube and lift height within 5 mm, ONNX output within 1e-4 of Python's on recorded observations, the controller within 1e-6
+on recorded joint states. `compare` also checks that the page's own echoes (start position, policy file SHA-256, engine version) equal
+files the page does not control, that the seed sets match with none missing, extra or duplicated, and the null checks (do-nothing 0 of 100
+lifts, random at most 2 of 100; the random actions are a Python-written file, so each seed also compares). A missing, malformed or
+`null` result prints FAIL and exits 1, never a traceback.
+
+**Result.** The browser run is verified (`cd web && node check/run_browser.mjs ../runs/20261124T091944Z-browser-fixtures`, exit 0).
+The check on it is verified (`env -u PYTHONPATH uv run python -m rll.browser_parity compare runs/20261124T091944Z-browser-fixtures runs/20261124T103106Z-browser-parity`, exit 0),
+in headless Chrome 157.0.8103.78 with engine 4.0.1:
+
+| policy | seeds | success flags equal | step counts equal | largest height gap | lifted in the browser |
+|---|---|---|---|---|---|
+| state policy v2 | dev 20000-20009 | 10 of 10 | 10 of 10 | 4.41e-07 m | 10 of 10 |
+| do-nothing | dev 20000-20099 | 100 of 100 | 100 of 100 | 4.16e-17 m | 0 of 100 |
+| random (Python's actions) | dev 20000-20099 | 100 of 100 | 100 of 100 | not gated | 0 of 100 |
+
+Below the gate, in Node: verified (`cd web && npm test`, exit 0, 12 tests). The controller equals Python on 1141 recorded steps (largest gap 2.33e-15
+in the joint targets), the features on every step (gap 0), onnxruntime-web equals ONNX Runtime in Python (largest output gap 1.53e-5 against
+the 1e-4 bar), and the whole ensemble and controller chain equals Python's when fed Python's network outputs (target gap 1.11e-16, the
+open or close flag differs on 0 of 1141 steps).
+
+**Random actions diverge, and that is not a bug.** With the arm thrashing and touching the cube, the WebAssembly and native engines start
+2.8e-17 apart at the first control step and are 3.4e-2 apart (cube pose up to 4.2e-3 m) by step 300 on seed 20000 (printed by
+`cd web && node --test test/physics.test.mjs`). That is rounding amplified by contact, so for random actions the check gates the success flag and step count but
+not the heights; a bar on them would fail on noise. For the policy and the do-nothing policy the heights agree to 4.4e-7 m.
+
+**Negative cases.** Each makes `compare` print FAIL and exit 1: a policy acting on a one-step-old command (the success flag alone does
+not catch it; step counts and heights do, which is why `compare` reads them), one success flag flipped, and a network with its largest weight
+tensor scaled by 1.5 (the policy SHA-256 differs). A controller with a wrong weight fails the controller test, and the view check fails
+when Python's outcome for the seed differs. verified (`env -u PYTHONPATH uv run pytest tests/test_browser_check.py tests/test_browser_compare.py tests/test_browser_parity.py -q`,
+exit 0, 49 passed; the six in `test_browser_check.py` are marked slow and start Chrome). The malformed-file cases (not JSON, `null`, a list, a null
+entry, a missing seed or field, a missing folder) are parametrised in `tests/test_browser_compare.py`.
+
+**Watching it.** `web/page/index.html` has a three.js view (arm as a chain of links between body positions, cube as a box) and a button that
+runs one episode of the policy and draws it after every control step. The view only reads simulator state; a test shows an episode gives
+the same result with and without it. `check/run_view.mjs` runs it headless and fails unless the outcome equals Python's and the canvas holds
+more than a background and a cube (47 colours and 1825 cube-coloured pixels for seed 20000, exit 0). That check is not the gate and says nothing
+about how the scene looks. To open the page by hand, run `node check/serve.mjs FIXTURES` and open the URL it prints (local only, read only).
+
+What this does not do. The page is served locally and not hosted; nothing is uploaded. The policy sees the cube position as state, as
+B2 does, not through a camera (that is E1's estimator, not run here). Only the pinned state policy runs: no ACT, no place, no reach, which
+have no ONNX export. The comparison is one Chrome on one machine, with onnxruntime-web's WebAssembly backend on one thread; it does not
+say another browser, a GPU backend or a phone would give the same lifts. The success flag, step count and heights are read from the simulator
+state in the page; the page's status line is for people and the check never reads it. The 10 browser seeds are development seeds, no
+seed was used to choose a bar, and there is no new seed block.
