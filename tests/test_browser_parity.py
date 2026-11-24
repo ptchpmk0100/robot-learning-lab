@@ -132,3 +132,19 @@ def test_random_trace_ends_where_the_outcome_ends(fixtures):
     for e in trace:
         assert len(e["rows"]) == out[e["seed"]]["steps"]
         assert e["rows"][-1][6:] == out[e["seed"]]["cube_pose"][:3]
+
+
+def test_onnx_equals_pytorch_on_recorded_observations(fixtures):
+    """Plan decision 6: the exported network within 1e-4 of the PyTorch checkpoint it came from, on observations the policy met.
+    (The browser's network is compared with ONNX Runtime in web/test/policy.test.mjs; this closes the chain to PyTorch.)"""
+    torch = pytest.importorskip("torch")
+    from teleop_il.policy_v2 import OnnxPolicyV2, _model_class, torch_actions
+    state = torch.load(bp.POLICY_FOLDER / "policy.pt", map_location="cpu")
+    model = _model_class()(state["x_mean"], state["x_std"], state["y_mean"], state["y_std"], 20, state["net.0.weight"].shape[0])
+    model.load_state_dict(state)
+    model.eval()
+    rows = _read(fixtures, "policy_trace.json")["episodes"][0]["steps"]
+    x = np.array([r["features"] for r in rows], np.float32)
+    assert len(x) > 20
+    gap = float(np.abs(OnnxPolicyV2(fixtures / "policy" / "policy.onnx").actions(x) - torch_actions(model, x)).max())
+    assert gap < 1e-4, gap

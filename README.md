@@ -917,11 +917,10 @@ env -u PYTHONPATH uv run python -m rll.browser_parity compare FIXTURES RESULT   
 ```
 
 **What the check compares.** The page does not reproduce numpy's random numbers: Python writes the start position of each episode
-(17 significant digits) and the scene as a compiled binary model (`MjSpec.to_xml()` keeps only 6 digits and a body inertia came out 2.5e-6
-off, so the XML route was dropped; a test compares every array with `build_model`'s). Everything else is ported: the six features, the
+(17 significant digits) and the scene as a compiled binary model (an XML export of the model failed the array-by-array comparison in `tests/test_browser_parity.py` on its first run, so the XML route was dropped; a test compares every array with `build_model`'s). Everything else is ported: the six features, the
 action-chunk ensemble (20 steps, m 0.01) with its open and close thresholds, the damped-least-squares controller, and the lift-hold
-success rule. The bars were fixed before the first run, from the C++ parity of I1: the success flag and the step count equal on every
-seed, final cube and lift height within 5 mm, ONNX output within 1e-4 of Python's on recorded observations, the controller within 1e-6
+success rule. The bars were fixed before the first run, from the 5 mm height bar of the C++ rollout parity in the I1 section above: the success flag and the step count equal on every
+seed, final cube and lift height within 5 mm, ONNX output within 1e-4 of Python's on recorded observations (onnxruntime-web against ONNX Runtime in `web/test/policy.test.mjs`, and ONNX Runtime against the PyTorch checkpoint in `tests/test_browser_parity.py`), the controller within 1e-6
 on recorded joint states. `compare` also checks that the page's own echoes (start position, policy file SHA-256, engine version) equal
 files the page does not control, that the seed sets match with none missing, extra or duplicated, and the null checks (do-nothing 0 of 100
 lifts, random at most 2 of 100; the random actions are a Python-written file, so each seed also compares). A missing, malformed or
@@ -929,7 +928,7 @@ lifts, random at most 2 of 100; the random actions are a Python-written file, so
 
 **Result.** The browser run is verified (`cd web && node check/run_browser.mjs ../runs/20261124T091944Z-browser-fixtures`, exit 0).
 The check on it is verified (`env -u PYTHONPATH uv run python -m rll.browser_parity compare runs/20261124T091944Z-browser-fixtures runs/20261124T103106Z-browser-parity`, exit 0),
-in headless Chrome 157.0.8103.78 with engine 4.0.1:
+in headless Chrome 157.0.8103.78 (the version string the driver wrote to `results.json`, claim: puppeteer's `browser.version()`) with engine 4.0.1:
 
 | policy | seeds | success flags equal | step counts equal | largest height gap | lifted in the browser |
 |---|---|---|---|---|---|
@@ -949,9 +948,9 @@ not the heights; a bar on them would fail on noise. For the policy and the do-no
 
 **Negative cases.** Each makes `compare` print FAIL and exit 1: a policy acting on a one-step-old command (the success flag alone does
 not catch it; step counts and heights do, which is why `compare` reads them), one success flag flipped, and a network with its largest weight
-tensor scaled by 1.5 (the policy SHA-256 differs). A controller with a wrong weight fails the controller test, and the view check fails
+tensor scaled by 1.5 (the policy SHA-256 differs, and the behaviour clauses fail too). A controller with a wrong weight fails the controller test, and the view check fails
 when Python's outcome for the seed differs. verified (`env -u PYTHONPATH uv run pytest tests/test_browser_check.py tests/test_browser_compare.py tests/test_browser_parity.py -q`,
-exit 0, 49 passed; the six in `test_browser_check.py` are marked slow and start Chrome). The malformed-file cases (not JSON, `null`, a list, a null
+exit 0, 54 passed; the seven in `test_browser_check.py` are marked slow and start Chrome). The malformed-file cases (not JSON, `null`, a list, a null
 entry, a missing seed or field, a missing folder) are parametrised in `tests/test_browser_compare.py`.
 
 **Watching it.** `web/page/index.html` has a three.js view (arm as a chain of links between body positions, cube as a box) and a button that

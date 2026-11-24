@@ -72,6 +72,8 @@ def test_browser_check_catches_changed_weight(fixtures, tmp_path):
     onnx.save(model, str(bad))
     code, out = _compare(fixtures, _drive(fixtures, tmp_path, "--onnx", str(bad)))
     assert code == 1 and "FAIL" in out and "sha256" in out, out
+    # The changed network also behaves differently, and the behaviour clauses see it without the hash (review finding).
+    assert "in the browser" in out or "differs by" in out, out
 
 
 def _view(fixtures, *extra):
@@ -97,3 +99,15 @@ def test_view_check_fails_when_python_disagrees(fixtures, tmp_path):
     path.write_text(json.dumps(data))
     run = _view(copy, "--seed", str(bp.BROWSER_SEEDS[0]))
     assert run.returncode == 1 and "FAIL" in run.stderr and "python success" in run.stderr, run.stdout + run.stderr
+
+
+def test_browser_driver_fails_when_the_page_cannot_load_a_file(fixtures, tmp_path):
+    """Review finding: the driver's exit 1 on a failed request was claimed and never measured. Fixtures without the IK model: 404."""
+    import shutil as sh
+    copy = tmp_path / "fixtures"
+    sh.copytree(fixtures, copy)
+    (copy / "scene" / "ik.mjb").unlink()
+    run = subprocess.run(["node", "check/run_browser.mjs", str(copy), "--runs", str(tmp_path / "out")], cwd=WEB,
+                         capture_output=True, text=True, timeout=300, check=False)
+    assert run.returncode == 1 and "FAIL" in run.stderr, run.stdout + run.stderr
+    assert not (tmp_path / "out").exists() or not list((tmp_path / "out").iterdir())
