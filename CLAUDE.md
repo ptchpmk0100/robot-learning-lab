@@ -31,7 +31,7 @@ New code goes in `src/` (package to be created by the first ticket) and `tests/`
   of the range and the default do not all give the same result, or the README says which part of the range does nothing (L1: softness
   below 1 equalled 1.0 at the frozen timestep, found by review, not by the tests; the diagnostic is `scripts/physics_softness_effect.py`).
 - A check that reads a file (a sidecar, a manifest, a result) prints FAIL and exits 1 on a malformed file, never a traceback; its
-  tests include a malformed-file case (K1: a null entry crashed `check`). Below the `<!-- label-check -->` line in the README,
+  tests include a malformed-file case (K1: a null entry crashed `check`) for the files it compares against as well as the one it checks (O2: a list as a seed and a seed missing from a fixture both crashed `compare`, found by review). Below the `<!-- label-check -->` line in the README,
   `scripts/check_readme_runs.py` fails a "verified" without `(command, exit N)`. Every field such a check reads is compared with
   an independent source, or the plan says why not (N1: the sidecar's `task` was read and never compared).
 - `tools/lerobot_check` is a separate uv project (LeRobot 0.7.0 needs numpy < 2.3, the main env has 2.5): run it with
