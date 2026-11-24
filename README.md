@@ -1156,3 +1156,11 @@ What this does not say. It compares lift or no lift on paired seeds; it does not
 where exactly one of them lifts is, given everything before it, equally likely to favour either. Scoring both policies on fresh, unrelated seeds is the usual way to get that. A stopped comparison reports
 a winner, not how large the difference is, and "undecided" is not evidence of equality. The simulations draw the two policies independently; the plain argument (the evidence cannot grow on average
 under a fair coin flip) does not need that, but only the independent case is measured here.
+
+### The sheets to print once
+
+`env -u PYTHONPATH uv run python -m rll.print_sheets pack` writes a new folder with two A4 landscape PDFs to print at Actual size: `1_charuco_board_A4.pdf` (this section, 40 mm squares) and
+`2_ruler_marks_A4.pdf`: an L of two 100 mm lines with crosses at the ends, taped to the desk for the ruler-scale check of the teleop quality section (the last attempt failed partly because the ruler
+was held in the hand and moved; the sheet does not move). Both sizes are checked from the numbers in the PDF and from what a PDF renderer draws.
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_print_sheets.py tests/test_calibration.py -q`, exit 0, 22 passed). What a printer does is the ruler check: a board square 40 mm, each line 100 mm.
+These two sheets are the only printed items any step of the roadmap needs, as far as the plans written so far say; the desk scan with a phone needs nothing printed.

@@ -60,6 +60,19 @@ PDF_MARGIN_PX = 5                # white margin of the printed picture (2 mm at 
 A4_LANDSCAPE_PT = (841.89, 595.28)
 
 
+def assemble_pdf(objects: list[bytes]) -> bytes:
+    """A PDF 1.4 file from its numbered objects (object 1 must be the catalog), with the cross-reference table."""
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
 def write_board_pdf(path: Path) -> Path:
     """The board as an A4 landscape PDF whose picture is placed at a stated size, so that printing it at 'Actual size' gives squares of SQUARE_M.
     (A PNG carries no physical size: a viewer prints it at 72 or 96 pixels per inch, which would give squares of 35 or 26 mm.)"""
@@ -78,15 +91,8 @@ def write_board_pdf(path: Path) -> Path:
         f"<< /Type /XObject /Subtype /Image /Width {w_px} /Height {h_px} /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate false "
         f"/Filter /FlateDecode /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream",
     ]
-    out, offsets = bytearray(b"%PDF-1.4\n"), []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
-    xref = len(out)
-    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
-    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
-    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    Path(path).write_bytes(bytes(out))
+    out = assemble_pdf(objects)
+    Path(path).write_bytes(out)
     return Path(path)
 
 
