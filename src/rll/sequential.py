@@ -46,6 +46,12 @@ def _log_evidence(wins: np.ndarray, losses: np.ndarray, lambdas) -> np.ndarray:
     return top + np.log(np.exp(terms - top).sum(axis=0)) - math.log(len(lambdas))
 
 
+def _log_evidences(a_wins, b_wins, lambdas) -> tuple[np.ndarray, np.ndarray]:
+    """(log e_A, log e_B) for the counts so far: the one formula the loop and the vectorised version both use."""
+    a_wins, b_wins = np.asarray(a_wins, float), np.asarray(b_wins, float)
+    return _log_evidence(a_wins, b_wins, lambdas), _log_evidence(b_wins, a_wins, lambdas)
+
+
 class SequentialTest:
     def __init__(self, alpha: float = ALPHA, lambdas=LAMBDAS) -> None:
         _check_settings(alpha, lambdas)
@@ -60,11 +66,11 @@ class SequentialTest:
 
     @property
     def evidence_a(self) -> float:
-        return float(np.exp(_log_evidence(np.array(self.a_wins, float), np.array(self.b_wins, float), self.lambdas)))
+        return float(np.exp(_log_evidences(self.a_wins, self.b_wins, self.lambdas)[0]))
 
     @property
     def evidence_b(self) -> float:
-        return float(np.exp(_log_evidence(np.array(self.b_wins, float), np.array(self.a_wins, float), self.lambdas)))
+        return float(np.exp(_log_evidences(self.a_wins, self.b_wins, self.lambdas)[1]))
 
     def update(self, a_success: bool, b_success: bool) -> None:
         self.pairs += 1
@@ -72,8 +78,7 @@ class SequentialTest:
         self.b_wins += bool(b_success) and not a_success
         if self.decision is None:
             bar = math.log(THRESHOLD_FACTOR / self.alpha)
-            la = float(_log_evidence(np.array(self.a_wins, float), np.array(self.b_wins, float), self.lambdas))
-            lb = float(_log_evidence(np.array(self.b_wins, float), np.array(self.a_wins, float), self.lambdas))
+            la, lb = (float(v) for v in _log_evidences(self.a_wins, self.b_wins, self.lambdas))
             if la >= bar or lb >= bar:
                 self.decision, self.decided_at = ("A" if la >= lb else "B"), self.pairs
 
@@ -85,17 +90,15 @@ def decision_times(a, b, alpha: float = ALPHA, lambdas=LAMBDAS) -> tuple[np.ndar
     a, b = np.asarray(a, bool), np.asarray(b, bool)
     wins, losses = np.cumsum(a & ~b, axis=1).astype(float), np.cumsum(b & ~a, axis=1).astype(float)
     bar = math.log(THRESHOLD_FACTOR / alpha)
-    ea, eb = _log_evidence(wins, losses, lambdas) >= bar, _log_evidence(losses, wins, lambdas) >= bar
-    any_ = ea | eb
-    first = np.where(any_.any(axis=1), any_.argmax(axis=1) + 1, 0)
+    log_a, log_b = _log_evidences(wins, losses, lambdas)
+    crossed = (log_a >= bar) | (log_b >= bar)
+    first = np.where(crossed.any(axis=1), crossed.argmax(axis=1) + 1, 0)
     winners = []
     for i, t in enumerate(first):
         if t == 0:
             winners.append(None)
         else:
-            la = _log_evidence(wins[i, t - 1], losses[i, t - 1], lambdas)
-            lb = _log_evidence(losses[i, t - 1], wins[i, t - 1], lambdas)
-            winners.append("A" if la >= lb else "B")
+            winners.append("A" if log_a[i, t - 1] >= log_b[i, t - 1] else "B")
     return first, winners
 
 
@@ -115,7 +118,7 @@ def compare_policies(a_success, b_success, alpha: float = ALPHA) -> dict:
 # --- the check: error rates on simulated comparisons ---------------------------------------------------------------------------
 
 EQUAL_CASES = (0.5, 0.9, 0.99)                      # both policies lift with this probability
-BETTER_CASES = ((0.9, 0.7), (0.95, 0.5))            # A truly better than B
+BETTER_CASES = ((0.9, 0.7), (0.95, 0.5), (0.6, 0.5))   # A truly better than B; the last is near the boundary, so the wrong-winner rate can be non-zero
 PAIRS = 100
 
 
@@ -156,20 +159,26 @@ def _success_by_seed(data, name: str) -> tuple[list[int], list[bool]]:
             raise SequentialError(f"policy {name!r} episode {i} needs an integer seed and a true/false success")
         seeds.append(r["seed"])
         flags.append(r["success"])
+    if len(set(seeds)) != len(seeds):
+        raise SequentialError(f"policy {name!r} lists a seed twice: the comparison is on the same seeds, once each")
     return seeds, flags
 
 
 def compare_run(folder: Path, a: str, b: str, alpha: float = ALPHA) -> dict:
     try:
         data = json.loads((Path(folder) / "results.json").read_text())
-    except (OSError, ValueError) as e:
-        raise SequentialError(f"cannot read {folder}/results.json: {e}") from e
+    except (OSError, ValueError, RecursionError) as e:
+        raise SequentialError(f"cannot read {folder}/results.json: {e!r}") from e
     if not isinstance(data, dict):
         raise SequentialError("results.json is not an object")
+    if a == b:
+        raise SequentialError(f"{a!r} compared with itself: give two different policies")
     seeds_a, flags_a = _success_by_seed(data, a)
     seeds_b, flags_b = _success_by_seed(data, b)
     if seeds_a != seeds_b:
         raise SequentialError(f"{a!r} and {b!r} were not scored on the same seeds in the same order")
+    if data.get("seeds") != seeds_a:
+        raise SequentialError("the file's own list of seeds does not equal the seeds of the episodes (a missing, edited or mixed-up file)")
     return compare_policies(flags_a, flags_b, alpha)
 
 
@@ -200,7 +209,14 @@ def main(argv=None) -> int:
             print(f"undecided after {out['pairs_total']} pairs: {out['a_only']} seeds only {args.a} lifted, {out['b_only']} only {args.b}; "
                   "the evidence does not separate them")
         return 0
-    folder, problems, result = check(args.trials, args.runs)
+    if args.trials < 1:
+        print(f"FAIL: --trials must be at least 1, got {args.trials}")
+        return 1
+    try:
+        folder, problems, result = check(args.trials, args.runs)
+    except OSError as e:
+        print(f"FAIL: cannot write the run folder: {e}")
+        return 1
     for row in result["equal"]:
         print(f"equal policies at {row['a']}: declared different in {row['decided']:.4f} of {args.trials} comparisons (bound {ALPHA})")
     for row in result["better"]:

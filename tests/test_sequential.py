@@ -173,3 +173,62 @@ def test_compare_command_fails_loudly_on_bad_files(tmp_path, capsys, case):
     code = sq.main(["compare", str(folder), "alpha", "beta"])
     out = capsys.readouterr().out
     assert code == 1 and "FAIL" in out and "Traceback" not in out
+
+
+@pytest.mark.parametrize("args", [["--trials", "0"], ["--trials", "-5"]])
+def test_check_refuses_a_bad_trial_count(tmp_path, capsys, args):
+    """Review finding: --trials 0 divided by zero and --trials -5 raised from numpy."""
+    code = sq.main(["check", *args, "--runs", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert code == 1 and "FAIL" in out and "Traceback" not in out
+
+
+def test_check_with_an_unwritable_runs_folder_fails_cleanly(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    code = sq.main(["check", "--trials", "100", "--runs", str(blocker / "runs")])
+    assert code == 1 and "FAIL" in capsys.readouterr().out
+
+
+def test_threshold_one_over_alpha_is_caught_by_the_check(tmp_path, capsys, monkeypatch):
+    """Review finding: only a factor of 0.15 was tested. A factor of 1 (threshold 1/alpha, the usual mistake) declares about 6 percent of equal
+    comparisons different and must fail the bound."""
+    monkeypatch.setattr(sq, "THRESHOLD_FACTOR", 1.0)
+    assert sq.main(["check", "--trials", "10000", "--runs", str(tmp_path)]) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_a_case_near_the_boundary_has_a_wrong_winner_rate_that_can_be_measured():
+    """The wrong-winner clauses measured 0.0000 in both original cases, so they could not fail. A 0.6 against 0.5 case sits near the boundary."""
+    assert (0.6, 0.5) in sq.BETTER_CASES
+
+
+def test_deeply_nested_results_file_is_a_fail_not_a_recursion_error(tmp_path, capsys):
+    (tmp_path / "results.json").write_text("[" * 100_000)
+    assert sq.main(["compare", str(tmp_path), "alpha", "beta"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL" in out and "Traceback" not in out
+
+
+def test_duplicate_seeds_and_self_comparison_are_refused(tmp_path, capsys):
+    rows = _rows([True, False])
+    rows[1]["seed"] = rows[0]["seed"]
+    folder = _results(tmp_path / "dup", rows, _rows([False, True]))
+    assert sq.main(["compare", str(folder), "alpha", "beta"]) == 1
+    assert "twice" in capsys.readouterr().out
+    folder = _results(tmp_path / "same", _rows([True, False]), _rows([False, True]))
+    assert sq.main(["compare", str(folder), "alpha", "alpha"]) == 1
+    assert "itself" in capsys.readouterr().out
+
+
+def test_the_files_seed_list_must_match_the_episodes(tmp_path, capsys):
+    """Review finding: the top-level 'seeds' list was never read. It is the independent record of which seeds the run used."""
+    folder = _results(tmp_path / "r", _rows([True, False]), _rows([False, True]))
+    data = json.loads((folder / "results.json").read_text())
+    data["seeds"] = [100, 999]
+    (folder / "results.json").write_text(json.dumps(data))
+    assert sq.main(["compare", str(folder), "alpha", "beta"]) == 1
+    assert "seeds" in capsys.readouterr().out
+    del data["seeds"]
+    (folder / "results.json").write_text(json.dumps(data))
+    assert sq.main(["compare", str(folder), "alpha", "beta"]) == 1

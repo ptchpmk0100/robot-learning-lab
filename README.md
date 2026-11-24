@@ -1122,7 +1122,7 @@ Level 3 of the evaluation path: score two policies on the same seeds and stop as
 `src/rll/sequential.py`, tests: `tests/test_sequential.py`.
 
 ```
-env -u PYTHONPATH uv run python -m rll.sequential check                          # the error rates on 10 000 simulated comparisons per case (about 10 s)
+env -u PYTHONPATH uv run python -m rll.sequential check                          # the error rates on 10 000 simulated comparisons per case (about 5 s)
 env -u PYTHONPATH uv run python -m rll.sequential compare RUN_FOLDER A B         # two policies of a rll.progress_metrics run (A2)
 env -u PYTHONPATH uv run pytest tests/test_sequential.py -q
 ```
@@ -1132,7 +1132,7 @@ flip. The test is a betting e-process: with w seeds for A and l for B, the evide
 w and l swapped for B. "A is better" is declared when the evidence reaches 2/alpha = 40 (alpha 0.05), and likewise for B; each side is then wrong with probability at most 0.025, so a wrong
 declaration has probability at most 0.05, however often you look. If the seeds run out first the answer is "undecided". alpha, the bets and the factor 2 are fixed in the code and were not tuned.
 
-**Result.** verified (`env -u PYTHONPATH uv run python -m rll.sequential check`, exit 0), folder `runs/20261124T142130Z-sequential-check`, 10 000 simulated comparisons of up to 100 pairs per case:
+**Result.** verified (`env -u PYTHONPATH uv run python -m rll.sequential check`, exit 0), folder `runs/20261124T142513Z-sequential-check`, 10 000 simulated comparisons of up to 100 pairs per case:
 
 | case | measured | bound |
 |---|---|---|
@@ -1141,16 +1141,18 @@ declaration has probability at most 0.05, however often you look. If the seeds r
 | both lift with probability 0.99: a winner declared | 0.0000 | 0.05 |
 | A at 0.9, B at 0.7: the wrong winner declared | 0.0000 | 0.05 |
 | A at 0.95, B at 0.5: the wrong winner declared | 0.0000 | 0.05 |
+| A at 0.6, B at 0.5 (near the boundary): the wrong winner declared | 0.0007 | 0.05 |
 
-For power, the same run prints that the right winner is declared in 0.818 of comparisons for 0.9 against 0.7 (mean 51.8 pairs when decided) and in 1.000 for 0.95 against 0.5 (mean 21.2 pairs).
+For power, the same run prints that the right winner is declared in 0.818 of comparisons for 0.9 against 0.7 (mean 51.8 pairs when decided) and in 1.000 for 0.95 against 0.5 (mean 21.2 pairs), and in 0.133 for 0.6 against 0.5 (mean 53.2 pairs): a small difference is mostly left undecided in 100 seeds.
 Power is printed, not gated. On the recorded A2 results, verified (`env -u PYTHONPATH uv run python -m rll.sequential compare runs/20261124T141901Z-progress-metrics policy_v2 random`, exit 0): policy v2 is
 better than random, decided after 9 of 100 pairs. The same command for the expert against policy v2 says undecided after 100 pairs (neither lifted a seed the other missed).
 
 **What was checked.** The loop version (one pair at a time) equals the vectorised formula the check uses; two A wins give an evidence value equal to a hand-worked number; a naive test that
 looks after every pair and stops at a 5 percent z-test exceeds the bound (a test shows it does, which is why the sequential test exists); a test that declares far too early makes the command exit 1.
-The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_sequential.py -q`, exit 0, 25 passed). `compare` reads a results file and prints FAIL (exit 1) for a missing folder, a file
-that is not JSON or is `null`, no policies, an unknown policy name, different seeds, a non-boolean success, an empty list and a non-object entry (tests cover each).
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_sequential.py -q`, exit 0, 33 passed). `compare` reads a results file and prints FAIL (exit 1) for a missing folder, a file
+that is not JSON or is `null`, no policies, an unknown policy name, different seeds, a non-boolean success, an empty list, a non-object entry, a seed listed twice, a policy compared with itself, a file whose own list of seeds differs from its episodes, and a nested file that overflows the parser (tests cover each); `check` refuses a trial count below 1 and a folder it cannot write.
 
-What this does not say. It compares lift or no lift on paired seeds; it does not compare the progress metrics of A2. The error bound holds when the seeds are independent and the same seeds are
-used for both policies, and a stopped comparison reports a winner, not how large the difference is. The simulated policies lift independently of each other, which is the usual
-case but not the only one; a policy that copies the other would be a different simulation. A result of "undecided" is not evidence of equality.
+What this does not say. It compares lift or no lift on paired seeds; it does not compare the progress metrics of A2. The error bound needs one thing: when the policies are equal, a seed
+where exactly one of them lifts is, given everything before it, equally likely to favour either. Scoring both policies on fresh, unrelated seeds is the usual way to get that. A stopped comparison reports
+a winner, not how large the difference is, and "undecided" is not evidence of equality. The simulations draw the two policies independently; the plain argument (the evidence cannot grow on average
+under a fair coin flip) does not need that, but only the independent case is measured here.
