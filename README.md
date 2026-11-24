@@ -1057,8 +1057,8 @@ The first synthetic run was vacuous: the rendered images alone give positions go
 and the numbers said nothing. I then added 3 mm of Gaussian position noise per axis (an assumed webcam noise, not a measured one) and that is what the table
 shows. The dropout bar fails because a velocity estimated from noisy positions is extrapolated for half a second; without the added noise the same bar passes
 (a test checks it) with the images' own noise. The bar stands: it was not loosened after the run, and a smaller process noise, which would give a smoother velocity, was
-not tried on these frames. The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up. verified
-(`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 32 passed, 1 xfailed).
+not tried on these frames. The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up.
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 32 passed, 1 xfailed).
 
 The roadmap's check for real recorded data is the innovation consistency, which needs no ground truth: `clip` reads the frames and a `calibration.json` from the `images` command,
 estimates the noise from the first `--static` frames, and prints FAIL (exit 1) when the mean NIS is over its upper bound. It also prints FAIL and exits 1 for a missing or
