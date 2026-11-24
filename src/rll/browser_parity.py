@@ -184,8 +184,11 @@ def write_fixtures(runs_dir: Path, seeds=BROWSER_SEEDS, null_seeds=NULL_SEEDS) -
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["compare"]:
+        from rll import browser_compare
+        return browser_compare.main(argv[1:])
     if argv[:1] != ["fixtures"]:
-        print("usage: python -m rll.browser_parity fixtures")
+        print("usage: python -m rll.browser_parity fixtures | compare FIXTURE_FOLDER RESULT_FOLDER")
         return 2
     folder = write_fixtures(REPO / "runs")
     print(f"fixtures written: {folder}")
