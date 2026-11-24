@@ -22,7 +22,7 @@ Each result and the command that prints it are in the section linked.
 | Slice | What it adds | Result | Section |
 |---|---|---|---|
 | A1 | Named stress conditions, expert gate, null checks | merged | [Stress suite](#stress-suite-a1) |
-| A2 | Progress metrics beyond lift or no lift (closest approach, time to lift, slips, joint-limit hits, smoothness) | PASS: metrics agree with the harness on 400 episodes; expert and state policy 100 of 100, do-nothing 0, random 0 | [Progress metrics](#progress-metrics-a2) |
+| A2 | Progress metrics beyond lift or no lift (closest approach, time to lift, slips, joint-limit hits, smoothness) | PASS: metrics agree with the harness's success flag on every episode (4 policies x 100 seeds); expert and state policy 100 of 100, do-nothing 0, random 0 | [Progress metrics](#progress-metrics-a2) |
 | B2 | Retraining with condition and recovery copies | PASS: `size` 84.0 to 99.7, `standard` 100.0; the mean fell on noise (96.0 to 91.3) | [Robust state policy](#robust-state-policy-b2) |
 | C1 | Swappable policy designs, ACT-style transformer | gate passed: mlp 100, act 100, 97, 100 of 100 | [Policy designs](#swappable-policy-designs-and-an-act-style-transformer-c1) |
 | D2 | Injected latency, 0 to 300 ms | seven policies scored | [Injected latency](#injected-latency-d2) |
@@ -1087,16 +1087,16 @@ Level 2 of the evaluation path: five numbers about how a policy lifts, read from
 lift 100 of 100 can still be told apart. Code: `src/rll/progress_metrics.py`, tests: `tests/test_progress_metrics.py`.
 
 ```
-env -u PYTHONPATH uv run python -m rll.progress_metrics run      # expert, state policy v2, do-nothing, random on the 100 development v2 seeds (about 10 min)
+env -u PYTHONPATH uv run python -m rll.progress_metrics run      # expert, state policy v2, do-nothing, random on the 100 development v2 seeds (about 7 minutes; the last full run took 6 min 42 s)
 env -u PYTHONPATH uv run pytest tests/test_progress_metrics.py -q
 ```
 
-The metrics, with their thresholds fixed in the code before any run: **closest approach** (smallest distance from the gripper frame to the cube's grasp point, mm),
-**time to lift** (seconds until the cube's lowest point is first above 5 cm), **slips** (times the cube was up at least 20 mm and then fell below 10 mm), **joint-limit hits**
+The metrics, with thresholds fixed in the code (claim: the local plan `PLAN-A2` was written before the code; the thresholds were not changed after the first run): **closest approach** (smallest distance from the gripper frame to the cube's grasp point, mm),
+**time to lift** (seconds until the cube's lowest point is first above 5 cm), **slips** (times the cube was up at least 20 mm and then fell below 10 mm; only the cube's height is watched, so a cube that is knocked up and back down counts too), **joint-limit hits**
 (control steps with any of the five arm joints within 1e-3 rad of its true range) and **smoothness** (root mean square of the second difference of the arm joint
 positions, rad per step squared; 0 is a straight line).
 
-**Result.** verified (`env -u PYTHONPATH uv run python -m rll.progress_metrics run`, exit 0), folder `runs/20261124T140623Z-progress-metrics`, development v2 seeds 40000-40099
+**Result.** verified (`env -u PYTHONPATH uv run python -m rll.progress_metrics run`, exit 0), folder `runs/20261124T141901Z-progress-metrics`, development v2 seeds 40000-40099
 (each number is a mean over the episodes that have it; the time to lift is over the episodes that lifted):
 
 | policy | lifts | closest approach | time to lift | slips | limit hits | smoothness |
@@ -1107,10 +1107,10 @@ positions, rad per step squared; 0 is a straight line).
 | random | 0/100 | 40.2 mm | none | 0.06 | 0.0 | 0.1030 |
 
 What the numbers say, and do not. The two lifting policies differ where the lift rate cannot show it: the cloned policy lifts about a second sooner and moves more smoothly,
-and the expert comes within 0.1 mm of the grasp point while the policy comes within 3 mm. Both policies reach a joint limit in many steps; which joint it is was not examined.
+and the expert comes within 0.1 mm of the grasp point while the policy comes within 3 mm. Both policies hold one joint at its limit for much of the episode: the same run prints that it is `wrist_flex` and no other joint. So 70.4 for the
+expert is about half of its steps with that one joint pinned at its upper bound, not 70 separate events. The random policy's 0.06 slips are cubes knocked up and back down, not grasps that slipped.
 Nothing here says that a limit hit or a slip is bad for a policy by itself, and the smoothness number is not comparable between tasks with different motions.
 
 **What was checked.** The metrics equal hand-worked values on small hand-built traces and an independent recomputation on one recorded expert lift.
-The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_progress_metrics.py -q`, exit 0, 15 passed). The command also fails (exit 1) if any episode that the harness scores as a success has
-no lift in the metrics, if a do-nothing episode shows a lift, or if the expert gate or the null checks fail; a test replaces the metrics with one that never sees a lift and
-the command exits 1. The null checks pass: do-nothing lifts 0 of 100 and random 0 of 100 (at most 2 allowed). There is no new seed block and no file is read by the check.
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_progress_metrics.py -q`, exit 0, 21 passed). They include the real limits and real slips on a recorded expert lift, and a missing policy file (FAIL, not a traceback). The command (its `main`, in tests) also fails (exit 1) if any episode that the harness scores as a success has
+no lift in the metrics, if a do-nothing episode shows a lift, or if the expert gate or the null checks fail; a test replaces the metrics with one that never sees a lift, one that sees a lift in a do-nothing episode, a weak expert and lifting null policies, and each makes it exit 1. The null checks pass: do-nothing lifts 0 of 100 and random 0 of 100 (at most 2 allowed). There is no new seed block. The command reads only the pinned policy files, and a missing one prints FAIL.

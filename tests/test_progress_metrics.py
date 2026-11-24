@@ -119,3 +119,62 @@ def test_run_fails_when_metrics_never_see_a_lift(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(pm, "metrics", lambda *a, **k: {**real(*a, **k), "time_to_lift_s": None})
     assert pm.main(["run", "--runs", str(tmp_path), "--seeds", "2"]) == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def test_metrics_name_the_joints_that_hit_a_limit():
+    joints = np.zeros((4, 6))
+    joints[1, 3] = 1.0                 # joint 3 (wrist_flex) on its upper bound
+    joints[2, 3] = 1.0
+    joints[3, 0] = -1.0                # joint 0 (shoulder_pan) on its lower bound
+    got = pm.metrics(_trace(lift=[0] * 4, joints=joints), LOW, HIGH)
+    assert got["limit_hit_joints"] == ["shoulder_pan", "wrist_flex"] and got["joint_limit_hits"] == 3
+    assert pm.metrics(_trace(lift=[0] * 4), LOW, HIGH)["limit_hit_joints"] == []
+
+
+def test_limit_hits_and_slips_of_a_real_expert_lift_with_the_real_limits():
+    """Review finding: the real-limit path and these two metrics had no independent recomputation on a recorded episode."""
+    from rll.limits import Limits
+    env, limits = Env(), Limits.default()
+    trace, _ = pm.record_episode(env, ExpertPolicy(), 20000)
+    got = pm.metrics(trace, limits.low, limits.high)
+    hits = sum(any(trace.joints[t, j] <= limits.low[j] + 1e-3 or trace.joints[t, j] >= limits.high[j] - 1e-3 for j in range(5))
+               for t in range(len(trace.joints)))
+    assert got["joint_limit_hits"] == hits and hits > 0
+    assert got["limit_hit_joints"] == ["wrist_flex"]
+
+
+def _fake_policies(**overrides):
+    real = pm._policies()
+    return lambda: {**real, **overrides}
+
+
+def test_run_fails_when_a_do_nothing_episode_shows_a_lift(tmp_path, capsys, monkeypatch):
+    """Negative control: metrics that report a lift for a constant (do-nothing) command are caught by the cross-check."""
+    real = pm.metrics
+
+    def lying(trace, low, high):
+        out = real(trace, low, high)
+        return {**out, "time_to_lift_s": 1.0} if float(np.ptp(trace.command, axis=0).max()) < 1e-9 else out
+    monkeypatch.setattr(pm, "metrics", lying)
+    code = pm.main(["run", "--runs", str(tmp_path), "--seeds", "2"])
+    assert code == 1 and "do-nothing seed" in capsys.readouterr().out
+
+
+def test_run_fails_when_the_expert_gate_fails(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(pm, "_policies", _fake_policies(expert=bp.make_hold))
+    assert pm.main(["run", "--runs", str(tmp_path), "--seeds", "2"]) == 1
+    assert "below the gate" in capsys.readouterr().out
+
+
+def test_run_fails_when_a_null_policy_lifts(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(pm, "_policies", _fake_policies(random=ExpertPolicy, do_nothing=ExpertPolicy))
+    assert pm.main(["run", "--runs", str(tmp_path), "--seeds", "2"]) == 1
+    out = capsys.readouterr().out
+    assert "do-nothing lifted" in out and "random lifted" in out
+
+
+def test_missing_policy_file_is_a_fail_not_a_traceback(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(bp, "POLICY_FOLDER", tmp_path / "nope")
+    assert pm.main(["run", "--runs", str(tmp_path / "runs"), "--seeds", "1"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL" in out and "Traceback" not in out

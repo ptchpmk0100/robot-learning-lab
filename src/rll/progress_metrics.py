@@ -4,8 +4,9 @@ From one recorded episode (joint positions, cube pose, gripper position, lift he
 - `min_grasp_distance_m`: the closest the gripper frame comes to the grasp point of the cube (teleop_il.expert.grasp_point, at the cube's
   position of the same step), over the episode.
 - `time_to_lift_s`: seconds until the cube's lowest point is first above the lift threshold (5 cm, the success threshold), None if never.
-- `grasp_slips`: how many times the cube was up at least 20 mm and then fell below 10 mm.
-- `joint_limit_hits`: control steps in which any of the five arm joints is within 1e-3 rad of its true range.
+- `grasp_slips`: how many times the cube was up at least 20 mm and then fell below 10 mm. Only the cube's height is watched, so a cube knocked up and
+  back down counts too: the name says more than the metric knows.
+- `joint_limit_hits`: control steps in which any of the five arm joints is within 1e-3 rad of its true range (`limit_hit_joints` names them).
 - `smoothness_rad_per_step2`: root mean square of the second difference of the five arm joint positions (0 for straight-line motion).
 The thresholds are fixed here, not chosen from trials.
 
@@ -35,6 +36,7 @@ METRIC_SEEDS = DEV_V2
 LIFT_THRESHOLD_M = 0.05             # the environment's success threshold
 SLIP_UP_M, SLIP_DOWN_M = 0.020, 0.010
 LIMIT_TOLERANCE_RAD = 1e-3
+ARM_JOINT_NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 MAX_STEPS = 300
 EXPERT_GATE = 0.9                   # A1's gate: the expert lifts at least 90 of 100
 NULL_RANDOM_MAX_PER_100 = 2         # random lifts at most 2 of 100; do-nothing lifts none
@@ -81,13 +83,15 @@ def metrics(trace: Trace, low, high) -> dict:
             up, slips = False, slips + 1
     arm = trace.joints[:, :N_ARM]
     lo, hi = np.asarray(low[:N_ARM], float), np.asarray(high[:N_ARM], float)
-    at_limit = ((arm <= lo + LIMIT_TOLERANCE_RAD) | (arm >= hi - LIMIT_TOLERANCE_RAD)).any(axis=1)
+    joint_at_limit = (arm <= lo + LIMIT_TOLERANCE_RAD) | (arm >= hi - LIMIT_TOLERANCE_RAD)
+    at_limit = joint_at_limit.any(axis=1)
     smooth = None
     if steps >= 3:
         second = arm[2:] - 2 * arm[1:-1] + arm[:-2]
         smooth = float(math.sqrt(float((second ** 2).sum()) / second.size))
     return {"steps": steps, "min_grasp_distance_m": min(distance), "time_to_lift_s": None if above.size == 0 else float((above[0] + 1) * trace.dt),
-            "grasp_slips": slips, "joint_limit_hits": int(at_limit.sum()), "smoothness_rad_per_step2": smooth}
+            "grasp_slips": slips, "joint_limit_hits": int(at_limit.sum()),
+            "limit_hit_joints": [ARM_JOINT_NAMES[j] for j in range(N_ARM) if joint_at_limit[:, j].any()], "smoothness_rad_per_step2": smooth}
 
 
 def _policies():
@@ -144,7 +148,11 @@ def main(argv=None) -> int:
     p.add_argument("--runs", type=Path, default=Path("runs"))
     p.add_argument("--seeds", type=int, default=len(METRIC_SEEDS), help="the first N development v2 seeds")
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
-    folder, problems, results = run(METRIC_SEEDS[:args.seeds], args.runs)
+    try:
+        folder, problems, results = run(METRIC_SEEDS[:args.seeds], args.runs)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"FAIL: cannot run the policies: {e!r}")
+        return 1
     label = {"expert": "expert", "policy_v2": "policy v2", "do_nothing": "do-nothing", "random": "random"}
     print(f"{'policy':<11}{'lifts':>8}{'min dist mm':>13}{'time to lift s':>16}{'slips':>7}{'limit hits':>12}{'smoothness':>12}")
     for name, rows in results.items():
@@ -152,6 +160,9 @@ def main(argv=None) -> int:
         print(f"{label[name]:<11}{f'{lifts}/{len(rows)}':>8}{_fmt(_mean([r['min_grasp_distance_m'] for r in rows]), 1000, 1):>13}"
               f"{_fmt(_mean([r['time_to_lift_s'] for r in rows])):>16}{_fmt(_mean([r['grasp_slips'] for r in rows])):>7}"
               f"{_fmt(_mean([r['joint_limit_hits'] for r in rows]), 1, 1):>12}{_fmt(_mean([r['smoothness_rad_per_step2'] for r in rows]), 1, 4):>12}")
+    for name, rows in results.items():
+        joints = sorted({j for r in rows for j in r["limit_hit_joints"]})
+        print(f"{label[name]}: joints at a limit in some step: {', '.join(joints) or 'none'}")
     print(f"results: {folder}")
     if problems:
         print("FAIL: " + "; ".join(problems[:10]))
