@@ -1,0 +1,17 @@
+{
+  "name": "rll-browser-policy",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "O2: the teleop-il state policy running in a browser (MuJoCo WASM + onnxruntime-web), checked against Python.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@mujoco/mujoco": "4.0.1",
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "puppeteer-core": "25.18.1"
+  }
+}
