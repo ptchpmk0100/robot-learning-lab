@@ -1,0 +1,123 @@
+"""P1 part A2: the ChArUco calibration pipeline, tested on synthetic views whose camera is known, plus the folder reader the real
+webcam images will go through. Seams: `render_views`, `calibrate`, `calibrate_folder`, `main`."""
+from __future__ import annotations
+
+import json
+
+import cv2
+import numpy as np
+import pytest
+
+from rll import calibration as cal
+
+
+@pytest.fixture(scope="module")
+def views():
+    return cal.render_views(cal.synthetic_camera(), count=16, seed=0)
+
+
+def test_board_image_has_the_squares_it_claims():
+    img = cal.board_image()
+    assert img.dtype == np.uint8 and img.shape == (cal.SQUARES_Y * cal.PX_PER_SQUARE + 2 * cal.MARGIN_PX,
+                                                    cal.SQUARES_X * cal.PX_PER_SQUARE + 2 * cal.MARGIN_PX)
+    assert img.min() == 0 and img.max() == 255
+
+
+def test_every_synthetic_view_shows_the_board(views):
+    assert len(views) == 16
+    for image, _pose in views:
+        assert image.shape == (480, 640)
+        corners, _ids = cal.detect(image)
+        assert len(corners) >= 12
+
+
+def test_synthetic_views_are_deterministic_and_seeded():
+    a = cal.render_views(cal.synthetic_camera(), count=2, seed=3)
+    b = cal.render_views(cal.synthetic_camera(), count=2, seed=3)
+    c = cal.render_views(cal.synthetic_camera(), count=2, seed=4)
+    np.testing.assert_array_equal(a[0][0], b[0][0])
+    assert not np.array_equal(a[0][0], c[0][0])
+
+
+def test_calibration_recovers_the_known_camera(views):
+    truth = cal.synthetic_camera()
+    result = cal.calibrate([v[0] for v in views], (640, 480))
+    assert result.rms_px < cal.RMS_BAR_PX
+    k = result.camera_matrix
+    assert abs(k[0, 0] - truth[0, 0]) / truth[0, 0] < cal.FOCAL_TOLERANCE
+    assert abs(k[1, 1] - truth[1, 1]) / truth[1, 1] < cal.FOCAL_TOLERANCE
+    assert abs(k[0, 2] - truth[0, 2]) < cal.PRINCIPAL_TOLERANCE_PX and abs(k[1, 2] - truth[1, 2]) < cal.PRINCIPAL_TOLERANCE_PX
+
+
+def test_noisy_corners_break_the_reprojection_bar(views):
+    """Negative control: corners that are off by about 3 px must not pass the 1 px bar."""
+    result = cal.calibrate([v[0] for v in views], (640, 480), corner_noise_px=3.0, seed=0)
+    assert result.rms_px > cal.RMS_BAR_PX
+
+
+def test_too_few_views_are_refused(views):
+    with pytest.raises(cal.CalibrationError, match="views"):
+        cal.calibrate([v[0] for v in views[:3]], (640, 480))
+
+
+def _save(folder, views, names=None):
+    folder.mkdir(exist_ok=True)
+    for i, (img, _pose) in enumerate(views):
+        cv2.imwrite(str(folder / (names[i] if names else f"v{i:02d}.png")), img)
+
+
+def test_folder_calibration_passes_and_writes_a_new_run_folder(tmp_path, views, capsys):
+    _save(tmp_path / "imgs", views)
+    assert cal.main(["images", str(tmp_path / "imgs"), "--runs", str(tmp_path / "runs")]) == 0
+    assert "PASS" in capsys.readouterr().out
+    (folder,) = list((tmp_path / "runs").iterdir())
+    out = json.loads((folder / "calibration.json").read_text())
+    assert out["views_used"] == 16 and out["rms_px"] < cal.RMS_BAR_PX and np.array(out["camera_matrix"]).shape == (3, 3)
+    assert cal.main(["images", str(tmp_path / "imgs"), "--runs", str(tmp_path / "runs")]) == 0
+    assert len(list((tmp_path / "runs").iterdir())) == 2
+
+
+def _fails(tmp_path, capsys, folder):
+    code = cal.main(["images", str(folder), "--runs", str(tmp_path / "runs")])
+    out = capsys.readouterr().out
+    assert code == 1 and "FAIL" in out and "Traceback" not in out
+    return out
+
+
+def test_folder_missing_empty_or_without_images(tmp_path, capsys):
+    _fails(tmp_path, capsys, tmp_path / "nope")
+    (tmp_path / "empty").mkdir()
+    _fails(tmp_path, capsys, tmp_path / "empty")
+
+
+def test_folder_with_a_file_that_is_not_an_image(tmp_path, views, capsys):
+    _save(tmp_path / "imgs", views)
+    (tmp_path / "imgs" / "broken.png").write_text("not an image")
+    assert "broken.png" in _fails(tmp_path, capsys, tmp_path / "imgs")
+
+
+def test_folder_of_pictures_without_the_board(tmp_path, capsys):
+    (tmp_path / "imgs").mkdir()
+    rng = np.random.default_rng(0)
+    for i in range(12):
+        cv2.imwrite(str(tmp_path / "imgs" / f"n{i}.png"), rng.integers(0, 255, (480, 640), dtype=np.uint8))
+    assert "views" in _fails(tmp_path, capsys, tmp_path / "imgs")
+
+
+def test_folder_with_images_of_different_sizes(tmp_path, views, capsys):
+    _save(tmp_path / "imgs", views)
+    cv2.imwrite(str(tmp_path / "imgs" / "small.png"), cv2.resize(views[0][0], (320, 240)))
+    assert "size" in _fails(tmp_path, capsys, tmp_path / "imgs")
+
+
+def test_board_command_writes_a_printable_png(tmp_path, capsys):
+    assert cal.main(["board", "--runs", str(tmp_path)]) == 0
+    (folder,) = list(tmp_path.iterdir())
+    img = cv2.imread(str(folder / "charuco_board.png"), cv2.IMREAD_GRAYSCALE)
+    assert img is not None and img.shape == cal.board_image().shape
+    assert "square" in capsys.readouterr().out
+
+
+def test_synthetic_command_passes(tmp_path, capsys):
+    assert cal.main(["synthetic", "--runs", str(tmp_path)]) == 0
+    assert "PASS" in capsys.readouterr().out

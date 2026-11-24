@@ -35,7 +35,7 @@ Each result and the command that prints it are in the section linked.
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
-| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the ChArUco calibration and the recorded marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
+| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.171 px); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 
 ## Stress suite (A1)
 
@@ -970,7 +970,7 @@ seed was used to choose a bar, and there is no new seed block.
 
 Part A of the sensor-fusion path, the part that needs no hands: a small linear Kalman filter (`src/rll/kalman.py`, numpy only, meant to be
 shared with the second project) and a simulated test of it (`src/rll/cube_tracking.py`). Part B (printing a ChArUco sheet, calibrating the
-webcam, recording marker clips and running the filter on them) needs you at the desk and is not done.
+webcam, recording marker clips and running the filter on them) needs you at the desk and is not done; its software is below (calibration section).
 
 ```
 env -u PYTHONPATH uv run python -m rll.cube_tracking run                      # writes runs/<stamp>-cube-tracking, prints PASS or FAIL, exit 0 or 1
@@ -1005,3 +1005,28 @@ approximation (no scipy dependency) and a test compares them with scipy within 0
 What this does not do. It says nothing about a real camera: no marker has been seen, no calibration done, and the real measurement noise is
 unknown. The scenario has one occlusion shape (the gripper hides the cube during the lift) and one cube. It is not a policy scoring path, so
 the do-nothing and random checks do not apply, and no new seed block was used.
+
+### Calibration pipeline (P1, part A2)
+
+`src/rll/calibration.py`: a ChArUco board (7 x 5 squares of 40 mm, markers of 30 mm, `DICT_5X5_100`), a calibration from photographs of it, and a
+synthetic test camera. A real calibration has no ground truth, so the pipeline is first run on 16 views rendered from a camera whose matrix is
+known (ideal pinhole, no lens distortion, no blur) and the recovered matrix is compared with it.
+
+```
+env -u PYTHONPATH uv run python -m rll.calibration board                # writes runs/<stamp>-charuco-board/charuco_board.png to print
+env -u PYTHONPATH uv run python -m rll.calibration synthetic            # the pipeline against the known camera
+env -u PYTHONPATH uv run python -m rll.calibration images FOLDER        # calibrate from photographs of the printed board (your step)
+```
+
+**Result against the known camera.** verified (`env -u PYTHONPATH uv run python -m rll.calibration synthetic`, exit 0), folder
+`runs/20261124T112441Z-calibration-synthetic`: 16 views, reprojection error 0.171 px (bar 1 px, the roadmap's). Against the true matrix the
+focal lengths are off by 0.16 and 0.12 percent (bar 2 percent) and the principal point by 3.58 px and 1.37 px (bar 5 px; these four bars were
+fixed before the first run). The principal point is the weakly determined part of a planar calibration, and 3.58 px against a 5 px bar is not
+a wide margin. The tests also show the pipeline can fail: corners moved by about 3 px break the 1 px bar, fewer than 10 usable views are refused, and the
+folder reader prints FAIL and exits 1 for a missing or empty folder, a file that is not an image, pictures without the board, and images of
+different sizes. verified (`env -u PYTHONPATH uv run pytest tests/test_calibration.py -q`, exit 0, 13 passed).
+
+**What needs you.** Print `charuco_board.png` at 100 percent scale on flat paper and check one square with a ruler (it should be 40 mm). Take 10 to
+20 photographs of it with the webcam from different distances and tilts, board fully in view and in focus, all at one image size, into one
+folder, then run the `images` command. The pass bar is a reprojection error under 1 px; with a real camera there is nothing to compare the matrix with, and
+the synthetic views say nothing about lens distortion or blur, so a real webcam may need more views or a steadier board.
