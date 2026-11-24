@@ -35,7 +35,7 @@ Each result and the command that prints it are in the section linked.
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
-| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.171 px); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
+| P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.171 px); marker tracking passes two of three bars on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 
 ## Stress suite (A1)
 
@@ -1030,3 +1030,40 @@ different sizes. verified (`env -u PYTHONPATH uv run pytest tests/test_calibrati
 20 photographs of it with the webcam from different distances and tilts, board fully in view and in focus, all at one image size, into one
 folder, then run the `images` command. The pass bar is a reprojection error under 1 px; with a real camera there is nothing to compare the matrix with, and
 the synthetic views say nothing about lens distortion or blur, so a real webcam may need more views or a steadier board.
+
+### Marker tracking (P1, part A3)
+
+`src/rll/marker_tracking.py`: the board's centre in the camera frame from one image (corners, then `solvePnP` with the calibration), and the same
+`rll.kalman` filter over the positions, with frames that show no board handled as prediction only. The measurement noise is estimated from the first
+static frames of a recording; the process noise is fixed at 1.0 m^2/s^3 in advance.
+
+```
+env -u PYTHONPATH uv run python -m rll.marker_tracking synthetic                                  # a moving board with a known truth and a 0.5 s dropout
+env -u PYTHONPATH uv run python -m rll.marker_tracking clip FOLDER --calibration calibration.json   # your recording (static start, then moving)
+```
+
+**Result on synthetic frames: two bars pass, one fails.** The command exits 1 (`env -u PYTHONPATH uv run python -m rll.marker_tracking synthetic`, exit 1),
+folder `runs/20261124T112805Z-marker-tracking-synthetic`. The bars were fixed before the first run: a noise-free view's pose within 2 mm and 1 degree,
+the filtered error RMS below the raw measurements', the 10-frame (0.5 s) dropout coasted within 10 mm, and the innovation statistic (NIS) not above its 95 percent upper bound.
+
+| clause | result |
+|---|---|
+| noise-free pose within 2 mm and 1 degree | pass (test) |
+| filtered RMS error below raw | pass: 4.56 mm against 4.74 mm |
+| dropout coasted within 10 mm | **FAIL: 62.93 mm** |
+| NIS not over its upper bound | pass: mean 0.89 (bounds 2.56 to 3.48, ideal 3); the filter is cautious |
+
+The first synthetic run was vacuous: the rendered images alone give positions good to 0.64 mm and a noise estimate of 0.01 mm, so the filter had nothing to improve
+and the numbers said nothing. I then added 3 mm of Gaussian position noise per axis (an assumed webcam noise, not a measured one) and that is what the table
+shows. The dropout bar fails because a velocity estimated from noisy positions is extrapolated for half a second; without the added noise the same bar passes
+(a test checks it) with the images' own noise. The bar stands: it was not loosened after the run, and a smaller process noise, which would give a smoother velocity, was
+not tried on these frames. The dropout clause is recorded as a strict expected failure in `tests/test_marker_tracking.py`, so a fix shows up. verified
+(`env -u PYTHONPATH uv run pytest tests/test_marker_tracking.py tests/test_calibration.py -q`, exit 0, 32 passed, 1 xfailed).
+
+The roadmap's check for real recorded data is the innovation consistency, which needs no ground truth: `clip` reads the frames and a `calibration.json` from the `images` command,
+estimates the noise from the first `--static` frames, and prints FAIL (exit 1) when the mean NIS is over its upper bound. It also prints FAIL and exits 1 for a missing or
+empty folder, an unreadable image, a missing, malformed or `null` calibration file, no board in any frame and too few static frames (tests cover each). The
+cube tracking above, which does pass its budget (8.02 mm through a 1 s occlusion), is the part of this path that carries gripper state as a second measurement; the marker filter has no such second source.
+
+**What needs you, in order.** Print the board and check one square with a ruler; photograph it 10 to 20 times and run `images`; then record a clip with the board held still for
+the first second and moving after, as numbered frames in one folder, and run `clip`. Until then nothing here has seen a real camera.

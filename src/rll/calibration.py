@@ -59,28 +59,33 @@ def synthetic_camera() -> np.ndarray:
     return np.array([[600.0, 0.0, 320.0], [0.0, 600.0, 240.0], [0.0, 0.0, 1.0]])
 
 
-def render_views(camera: np.ndarray, count: int, seed: int, size=(640, 480)) -> list[tuple[np.ndarray, tuple]]:
-    """The board seen from `count` poses by an ideal camera `camera` (no distortion): (image, (rvec, tvec)) pairs."""
-    rng = np.random.default_rng(seed)
+def render_pose(camera: np.ndarray, rvec, tvec, size=(640, 480)) -> np.ndarray | None:
+    """The board seen by an ideal camera at the pose (rvec, tvec) of the board's corner origin; None if it leaves the picture."""
     texture = board_image()
     w, h = SQUARES_X * SQUARE_M, SQUARES_Y * SQUARE_M
     corners3 = np.array([[0, 0, 0], [w, 0, 0], [w, h, 0], [0, h, 0]], np.float32)
     inner = np.array([[MARGIN_PX, MARGIN_PX], [texture.shape[1] - MARGIN_PX, MARGIN_PX],
                       [texture.shape[1] - MARGIN_PX, texture.shape[0] - MARGIN_PX], [MARGIN_PX, texture.shape[0] - MARGIN_PX]], np.float32)
+    pts, _ = cv2.projectPoints(corners3, np.asarray(rvec, float), np.asarray(tvec, float), camera, None)
+    pts = pts.reshape(-1, 2).astype(np.float32)
+    if pts[:, 0].min() < 10 or pts[:, 1].min() < 10 or pts[:, 0].max() > size[0] - 10 or pts[:, 1].max() > size[1] - 10:
+        return None
+    return cv2.warpPerspective(texture, cv2.getPerspectiveTransform(inner, pts), size, flags=cv2.INTER_LINEAR, borderValue=255)
+
+
+def render_views(camera: np.ndarray, count: int, seed: int, size=(640, 480)) -> list[tuple[np.ndarray, tuple]]:
+    """The board seen from `count` poses by an ideal camera `camera` (no distortion): (image, (rvec, tvec)) pairs."""
+    rng = np.random.default_rng(seed)
+    w, h = SQUARES_X * SQUARE_M, SQUARES_Y * SQUARE_M
     views = []
     while len(views) < count:
         rvec = rng.uniform(-0.5, 0.5, 3) + np.array([0.0, 0.0, rng.uniform(-0.3, 0.3)])
-        tvec = np.array([0.0, 0.0, rng.uniform(0.45, 0.75)])
         # rotate about the board's own centre, then put that centre in front of the camera
         rot, _ = cv2.Rodrigues(rvec)
-        t_world = np.array([rng.uniform(-0.08, 0.08), rng.uniform(-0.06, 0.06), tvec[2]]) - rot @ np.array([w / 2, h / 2, 0.0])
-        pts, _ = cv2.projectPoints(corners3, rvec, t_world, camera, None)
-        pts = pts.reshape(-1, 2).astype(np.float32)
-        if pts[:, 0].min() < 10 or pts[:, 1].min() < 10 or pts[:, 0].max() > size[0] - 10 or pts[:, 1].max() > size[1] - 10:
-            continue
-        warp = cv2.getPerspectiveTransform(inner, pts)
-        image = cv2.warpPerspective(texture, warp, size, flags=cv2.INTER_LINEAR, borderValue=255)
-        views.append((image, (rvec, t_world)))
+        t_world = np.array([rng.uniform(-0.08, 0.08), rng.uniform(-0.06, 0.06), rng.uniform(0.45, 0.75)]) - rot @ np.array([w / 2, h / 2, 0.0])
+        image = render_pose(camera, rvec, t_world, size)
+        if image is not None:
+            views.append((image, (rvec, t_world)))
     return views
 
 
