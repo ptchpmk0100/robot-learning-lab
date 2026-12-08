@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import sys
 import time
@@ -35,6 +36,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from PIL import Image
 from teleop_il.dataset import MANIFEST, read_dataset
 
 from rll import task_sentences
@@ -57,6 +59,30 @@ STATS_FILE = "meta/stats.json"
 _DTYPE = {STATE: "float32", ENV_STATE: "float32", ACTION: "float32", "timestamp": "float32", "frame_index": "int64",
           "episode_index": "int64", "index": "int64", "task_index": "int64"}
 _WIDTH = {STATE: 6, ENV_STATE: 7, ACTION: 6}
+IMAGES = "observation.images.policy"
+
+
+def _validate_images(folder: Path, dataset: Path, entries, episodes) -> list[np.ndarray]:
+    try:
+        manifest_path = folder / "images_manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        if not isinstance(manifest, dict):
+            raise TypeError("images manifest must be an object")
+        if manifest.get("camera") != "policy":
+            raise ValueError("camera must be 'policy'")
+        if manifest.get("source_manifest_sha256") != _sha256(dataset / MANIFEST):
+            raise ValueError("source_manifest_sha256 does not match the dataset manifest")
+        out = []
+        for i, (entry, episode) in enumerate(zip(entries, episodes, strict=True)):
+            path = folder / f"images_episode_{i:05d}.npz"
+            with np.load(path, allow_pickle=False) as archive:
+                images = np.asarray(archive["images"])
+            if images.shape != (episode.steps, 96, 128, 3) or images.dtype != np.uint8:
+                raise ValueError(f"{path} must contain {episode.steps} images shaped (96, 128, 3) uint8")
+            out.append(images)
+        return out
+    except Exception as err:
+        raise ValueError(f"invalid images input: {err}") from err
 
 
 def task_indices(sentences: list[str]) -> dict[str, int]:
@@ -98,15 +124,17 @@ def _all_arrays(episodes, sentences) -> list[dict[str, np.ndarray]]:
     return out
 
 
-def _hf_features() -> dict:
+def _hf_features(include_images: bool = False) -> dict:
     feats = {}
     for name in STAT_FEATURES:
         value = {"dtype": _DTYPE[name], "_type": "Value"}
         feats[name] = {"feature": value, "length": _WIDTH[name], "_type": "List"} if name in _WIDTH else value
+    if include_images:
+        feats[IMAGES] = {"_type": "Image"}
     return feats
 
 
-def frame_table(episodes, sentences) -> pa.Table:
+def frame_table(episodes, sentences, images=None) -> pa.Table:
     """One row per frame, all episodes in order. Carries the `huggingface` schema metadata LeRobot's loader reads."""
     parts = _all_arrays(episodes, sentences)
     columns, fields = [], []
@@ -120,7 +148,16 @@ def frame_table(episodes, sentences) -> pa.Table:
             col = pa.array(data, type=typ)
         columns.append(col)
         fields.append(pa.field(name, typ))
-    schema = pa.schema(fields, metadata={"huggingface": json.dumps({"info": {"features": _hf_features()}})})
+    if images is not None:
+        encoded = []
+        for episode_images in images:
+            for frame in episode_images:
+                buf = io.BytesIO()
+                Image.fromarray(frame).save(buf, format="PNG")
+                encoded.append({"bytes": buf.getvalue(), "path": None})
+        columns.append(pa.array(encoded, type=pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])))
+        fields.append(pa.field(IMAGES, pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])))
+    schema = pa.schema(fields, metadata={"huggingface": json.dumps({"info": {"features": _hf_features(images is not None)}})})
     return pa.Table.from_arrays(columns, schema=schema)
 
 
@@ -130,7 +167,7 @@ def tasks_table(sentences: list[str]) -> pa.Table:
     return pa.Table.from_pandas(frame, preserve_index=True)
 
 
-def episode_stats(arrays: dict[str, np.ndarray]) -> dict[str, dict[str, np.ndarray]]:
+def episode_stats(arrays: dict[str, np.ndarray], image_array: np.ndarray | None = None) -> dict[str, dict[str, np.ndarray]]:
     """LeRobot's per-episode stats: min, max, mean, population std, count and exact quantiles, per feature.
 
     Scalar features keep a length-1 axis, as in LeRobot."""
@@ -142,6 +179,17 @@ def episode_stats(arrays: dict[str, np.ndarray]) -> dict[str, dict[str, np.ndarr
         for key, q in _QUANTILES.items():
             stats[key] = np.quantile(x, q, axis=0)
         out[name] = stats
+    if image_array is not None:
+        x = image_array.astype(np.float64) / 255.0
+        x = np.moveaxis(x, -1, 1)
+        x = x.transpose(0, 1, 2, 3)
+        reduced = x.transpose(1, 0, 2, 3).reshape(3, -1)
+        stats = {"min": reduced.min(1).reshape(3, 1, 1), "max": reduced.max(1).reshape(3, 1, 1),
+                 "mean": reduced.mean(1).reshape(3, 1, 1), "std": reduced.std(1).reshape(3, 1, 1),
+                 "count": np.array([len(image_array)])}
+        for key, q in _QUANTILES.items():
+            stats[key] = np.quantile(reduced, q, axis=1).reshape(3, 1, 1)
+        out[IMAGES] = stats
     return out
 
 
@@ -167,27 +215,30 @@ def aggregate_stats(per_episode: list[dict[str, dict[str, np.ndarray]]]) -> dict
 
 
 def _stat_columns(stats: dict[str, dict[str, np.ndarray]]) -> dict[str, list]:
-    return {f"stats/{name}/{key}": stats[name][key].tolist() for name in STAT_FEATURES for key in _STAT_KEYS}
+    return {f"stats/{name}/{key}": stats[name][key].tolist() for name in stats for key in _STAT_KEYS}
 
 
-def episodes_table(episodes, sentences) -> pa.Table:
+def episodes_table(episodes, sentences, images=None) -> pa.Table:
     parts = _all_arrays(episodes, sentences)
     rows = []
     for i, (e, s, arrays) in enumerate(zip(episodes, sentences, parts, strict=True)):
         start = int(arrays["index"][0])
+        stats = episode_stats(arrays, None if images is None else images[i])
         rows.append({"episode_index": i, "tasks": [s], "length": e.steps, "data/chunk_index": 0, "data/file_index": 0,
                      "dataset_from_index": start, "dataset_to_index": start + e.steps,
-                     **_stat_columns(episode_stats(arrays)), "meta/episodes/chunk_index": 0, "meta/episodes/file_index": 0})
+                     **_stat_columns(stats), "meta/episodes/chunk_index": 0, "meta/episodes/file_index": 0})
     return pa.Table.from_pylist(rows)
 
 
-def info_json(episodes, sentences) -> dict:
+def info_json(episodes, sentences, include_images: bool = False) -> dict:
     _check_pairing(episodes, sentences)
     features = {STATE: {"dtype": "float32", "shape": [6], "names": JOINT_NAMES},
                 ENV_STATE: {"dtype": "float32", "shape": [7], "names": CUBE_NAMES},
                 ACTION: {"dtype": "float32", "shape": [6], "names": JOINT_NAMES}}
     for name in SCALARS:
         features[name] = {"dtype": _DTYPE[name], "shape": [1], "names": None}
+    if include_images:
+        features[IMAGES] = {"dtype": "image", "shape": [96, 128, 3], "names": ["height", "width", "channels"]}
     return {"codebase_version": CODEBASE_VERSION, "fps": FPS, "features": features, "total_episodes": len(episodes),
             "total_frames": sum(e.steps for e in episodes), "total_tasks": len(task_indices(sentences)),
             "chunks_size": 1000, "data_files_size_in_mb": 100, "video_files_size_in_mb": 200,
@@ -195,13 +246,13 @@ def info_json(episodes, sentences) -> dict:
             "robot_type": "so101_sim", "splits": {"train": f"0:{len(episodes)}"}}
 
 
-def write_dataset(root, episodes, sentences) -> Path:
+def write_dataset(root, episodes, sentences, images=None) -> Path:
     """Write the LeRobot dataset into `root`, which must not exist (a stage never writes twice)."""
     root = Path(root)
-    tables = {DATA_FILE: frame_table(episodes, sentences), EPISODES_FILE: episodes_table(episodes, sentences),
+    tables = {DATA_FILE: frame_table(episodes, sentences, images), EPISODES_FILE: episodes_table(episodes, sentences, images),
               TASKS_FILE: tasks_table(sentences)}
-    info = info_json(episodes, sentences)
-    stats = aggregate_stats([episode_stats(a) for a in _all_arrays(episodes, sentences)])
+    info = info_json(episodes, sentences, images is not None)
+    stats = aggregate_stats([episode_stats(a, None if images is None else images[i]) for i, a in enumerate(_all_arrays(episodes, sentences))])
     root.mkdir(parents=True, exist_ok=False)
     for rel, table in tables.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -224,7 +275,7 @@ def _fail(message: str) -> int:
     return 1
 
 
-def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str]) -> int:
+def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str], images_dir: Path | None = None) -> int:
     started, dataset, tasks_json = time.time(), Path(dataset), Path(tasks_json)
     if not tasks_json.is_file():
         return _fail(f"cannot read {tasks_json}")
@@ -235,13 +286,19 @@ def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str]) -> 
         return _fail(f"{tasks_json} labelled {labels['source']['folder']}, not {dataset}")
     source = read_dataset(dataset)
     entries = source.manifest["episodes"]
+    images = None
+    if images_dir is not None:
+        try:
+            images = _validate_images(Path(images_dir), dataset, entries, source.episodes)
+        except ValueError as err:
+            return _fail(str(err))
     unsuccessful = [m["file"] for m in entries if not m["success"]]
     if unsuccessful:
         return _fail(f"{len(unsuccessful)} episode(s) did not succeed ({', '.join(unsuccessful[:5])}); the export carries successes only")
     sentence = {e["file"]: e["sentence"] for e in labels["episodes"]}
     sentences = [sentence[m["file"]] for m in entries]
     folder = new_run_folder(Path(runs_dir), "lerobot-export")
-    root = write_dataset(folder / "dataset", source.episodes, sentences)
+    root = write_dataset(folder / "dataset", source.episodes, sentences, images)
     sidecar = {"format_version": SIDECAR_VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "lerobot_codebase_version": CODEBASE_VERSION,
                "source": {"folder": str(dataset.resolve()), "manifest_sha256": _sha256(dataset / MANIFEST),
@@ -249,6 +306,8 @@ def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str]) -> 
                "episodes": [{"episode_index": i, "file": m["file"], "sha256": m["sha256"], "seed": m["seed"],
                              "source": m["source"], "success": bool(m["success"]), "task": labels["task"],
                              "sentence": sentences[i]} for i, m in enumerate(entries)]}
+    if images_dir is not None:
+        sidecar["images"] = {"folder": str(Path(images_dir).resolve())}
     (root / SIDECAR_FILE).write_text(json.dumps(sidecar, indent=1) + "\n")
     (folder / "run.json").write_text(json.dumps(
         {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.lerobot_export", *argv],
@@ -267,8 +326,9 @@ def main(argv=None) -> int:
     exp.add_argument("dataset", type=Path)
     exp.add_argument("tasks_json", type=Path)
     exp.add_argument("--runs-dir", type=Path, default=Path("runs"), help="parent of the new run folder (default: runs)")
+    exp.add_argument("--images", type=Path, help="directory of pre-rendered policy camera images")
     args = parser.parse_args(argv)
-    return export(args.dataset, args.tasks_json, args.runs_dir, argv)
+    return export(args.dataset, args.tasks_json, args.runs_dir, argv, args.images)
 
 
 if __name__ == "__main__":
