@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import json
 from pathlib import Path
 
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
+from PIL import Image
 from synthetic_episodes import lift_episode, write_dataset
 from teleop_il.dataset import DatasetWriter
 
@@ -93,6 +96,55 @@ def test_export_leaves_source_bytes_unchanged(labelled, tmp_path):
     before = (tree_hash(data), tasks.read_bytes())
     assert export(data, tasks, tmp_path) == 0
     assert (tree_hash(data), tasks.read_bytes()) == before
+
+
+def test_export_with_images_writes_png_column(labelled, tmp_path):
+    data, tasks = labelled
+    images = tmp_path / "images"
+    images.mkdir()
+    manifest = json.loads((data / "manifest.json").read_text())
+    (images / "images_manifest.json").write_text(json.dumps({"camera": "policy", "source_manifest_sha256": hashlib.sha256((data / "manifest.json").read_bytes()).hexdigest()}))
+    expected = []
+    for i, episode in enumerate(manifest["episodes"]):
+        with np.load(data / episode["file"], allow_pickle=False) as z:
+            arr = np.random.default_rng(i).integers(0, 256, (len(z["time"]), 96, 128, 3), dtype=np.uint8)
+        np.savez_compressed(images / f"images_episode_{i:05d}.npz", images=arr)
+        expected.extend(arr)
+    assert export(data, tasks, tmp_path, "--images", str(images)) == 0
+    root = made(tmp_path)[0] / "dataset"
+    table = pq.read_table(root / "data/chunk-000/file-000.parquet")
+    rows = table.column("observation.images.policy").to_pylist()
+    assert len(rows) == len(expected)
+    for row, src in zip(rows, expected, strict=True):
+        assert row["path"] is None
+        assert np.array_equal(np.asarray(Image.open(io.BytesIO(row["bytes"]))), src)
+    info = json.loads((root / "meta/info.json").read_text())
+    assert info["features"]["observation.images.policy"] == {"dtype": "image", "shape": [96, 128, 3], "names": ["height", "width", "channels"]}
+
+
+@pytest.mark.parametrize("bad", ["missing", "malformed", "camera", "hash", "episode", "count"])
+def test_export_refuses_bad_image_inputs(labelled, tmp_path, capsys, bad):
+    data, tasks = labelled
+    images = tmp_path / "images"
+    images.mkdir()
+    manifest_path = data / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    if bad == "missing":
+        pass
+    else:
+        payload = {"camera": "policy", "source_manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest()}
+        if bad == "camera": payload["camera"] = "wrist"
+        if bad == "hash": payload["source_manifest_sha256"] = "0" * 64
+        (images / "images_manifest.json").write_text("no json" if bad == "malformed" else json.dumps(payload))
+        for i, episode in enumerate(manifest["episodes"]):
+            with np.load(data / episode["file"], allow_pickle=False) as z: n = len(z["time"])
+            if bad == "episode" and i == 2: continue
+            np.savez_compressed(images / f"images_episode_{i:05d}.npz", images=np.zeros((n - (bad == "count" and i == 1), 96, 128, 3), np.uint8))
+    capsys.readouterr()
+    assert export(data, tasks, tmp_path, "--images", str(images)) == 1
+    out = capsys.readouterr()
+    assert "FAIL" in out.out and "Traceback" not in out.out
+    assert made(tmp_path) == []
 
 
 # ---- refusals: nothing is written ---------------------------------------------------------------------------------------

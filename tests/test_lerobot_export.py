@@ -5,12 +5,15 @@ of the real files in the round-trip check (tests/test_lerobot_roundtrip.py).
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from PIL import Image
 from teleop_il.dataset import Episode
 
 from rll import lerobot_export as lx
@@ -83,6 +86,27 @@ def test_frame_table_carries_the_huggingface_features_metadata(episodes):
 def test_frame_table_needs_one_sentence_per_episode(episodes):
     with pytest.raises(ValueError, match="3 episodes but 2 sentences"):
         lx.frame_table(episodes, SENTENCES[:2])
+
+
+def test_images_column_is_png_struct_and_lossless(episodes):
+    images = [np.random.default_rng(i).integers(0, 256, (e.steps, 96, 128, 3), dtype=np.uint8) for i, e in enumerate(episodes)]
+    table = lx.frame_table(episodes, SENTENCES, images=images)
+    field = table.schema.field("observation.images.policy")
+    assert field.type == pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])
+    assert json.loads(table.schema.metadata[b"huggingface"])["info"]["features"][field.name] == {"_type": "Image"}
+    row = table.column(field.name)[0].as_py()
+    assert row["path"] is None
+    assert np.array_equal(np.asarray(Image.open(io.BytesIO(row["bytes"]))), images[0][0])
+
+
+def test_export_without_images_preserves_dataset_file_hashes(tmp_path, episodes):
+    root = tmp_path / "dataset"
+    lx.write_dataset(root, episodes, SENTENCES)
+    before = {p.relative_to(root): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file()}
+    other = tmp_path / "dataset2"
+    lx.write_dataset(other, episodes, SENTENCES)
+    after = {p.relative_to(other): hashlib.sha256(p.read_bytes()).hexdigest() for p in other.rglob("*") if p.is_file()}
+    assert before == after
 
 
 # ---- tasks and episodes tables -----------------------------------------------------------------------------------------

@@ -9,6 +9,8 @@ Each run starts LeRobot in the other environment (about 10 s), so these are slow
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import io
 import json
 import os
 import re
@@ -20,6 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from PIL import Image
 from synthetic_episodes import lift_episode
 from teleop_il.dataset import DatasetWriter
 
@@ -52,9 +55,31 @@ def build(base: Path) -> tuple[Path, Path, Path]:
     return data, tasks, next(runs.glob("*-lerobot-export"))
 
 
+def build_with_images(base: Path) -> tuple[Path, Path, Path]:
+    data, tasks, _ = build(base)
+    runs = base / "runs"
+    images = base / "images"
+    images.mkdir()
+    manifest_path = data / "manifest.json"
+    (images / "images_manifest.json").write_text(json.dumps({"camera": "policy", "source_manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest()}))
+    rng = np.random.default_rng(42)
+    for i, episode in enumerate(json.loads(manifest_path.read_text())["episodes"]):
+        with np.load(data / episode["file"], allow_pickle=False) as z: n = len(z["time"])
+        np.savez_compressed(images / f"images_episode_{i:05d}.npz", images=rng.integers(0, 256, (n, 96, 128, 3), dtype=np.uint8))
+    before = set(runs.glob("*-lerobot-export"))
+    assert lerobot_export.main(["export", str(data), str(tasks), "--runs-dir", str(runs), "--images", str(images)]) == 0
+    (created,) = set(runs.glob("*-lerobot-export")) - before    # not sorted()[-1]: "...Z-2-..." sorts before "...Z-..."
+    return data, tasks, created
+
+
 @pytest.fixture(scope="module")
 def good(tmp_path_factory):
     return build(tmp_path_factory.mktemp("good"))
+
+
+@pytest.fixture(scope="module")
+def good_images(tmp_path_factory):
+    return build_with_images(tmp_path_factory.mktemp("good-images"))
 
 
 @pytest.fixture
@@ -65,11 +90,72 @@ def export(good, tmp_path):
     return dest
 
 
+@pytest.fixture
+def image_export(good_images, tmp_path):
+    dest = tmp_path / "image-export"
+    shutil.copytree(good_images[2], dest)
+    return dest
+
+
+def source_images(export: Path) -> list[np.ndarray]:
+    side = json.loads((export / "dataset/meta/rll_episodes.json").read_text())
+    folder = Path(side["source"]["folder"]).parent / "images"
+    return [np.load(folder / f"images_episode_{i:05d}.npz")["images"] for i in range(N_EPISODES)]
+
+
+def test_roundtrip_good_export_with_images(good_images):
+    run = run_check(good_images[2])
+    assert run.returncode == 0, run.stdout + run.stderr[-2000:]
+    assert "PASS" in run.stdout
+
+
+def _edit_image_row(root: Path, row: int, image: np.ndarray) -> None:
+    path = root / DATA
+    table = pq.read_table(path)
+    field = table.schema.field("observation.images.policy")
+    rows = table.column(field.name).to_pylist()
+    buf = io.BytesIO()
+    Image.fromarray(image).save(buf, format="PNG")
+    rows[row] = {"bytes": buf.getvalue(), "path": None}
+    pq.write_table(table.set_column(table.schema.get_field_index(field.name), field, pa.array(rows, type=field.type)), path)
+
+
+def test_roundtrip_changed_image_fails(image_export):
+    images = source_images(image_export)[0]
+    altered = images[0].copy()
+    altered[0, 0, 0] ^= 255
+    _edit_image_row(image_export / "dataset", 0, altered)
+    assert_fails(run_check(image_export), r"image")
+
+
+def test_roundtrip_swapped_images_fail(image_export):
+    arrays = source_images(image_export)
+    _edit_image_row(image_export / "dataset", 0, arrays[0][1])
+    _edit_image_row(image_export / "dataset", 1, arrays[0][0])
+    assert_fails(run_check(image_export), r"image")
+
+
+def test_roundtrip_dropped_image_frame_fails(image_export):
+    drop_frames(image_export / "dataset", episode=1, how_many=1)
+    assert_fails(run_check(image_export), r"image|frames|length")
+
+
+def test_roundtrip_malformed_image_fails(image_export):
+    root = image_export / "dataset"
+    table = pq.read_table(root / DATA)
+    field = table.schema.field("observation.images.policy")
+    rows = table.column(field.name).to_pylist()
+    rows[0] = {"bytes": b"bad png", "path": None}
+    pq.write_table(table.set_column(table.schema.get_field_index(field.name), field, pa.array(rows, type=field.type)), root / DATA)
+    assert_fails(run_check(image_export), r"image")
+
+
 def run_check(folder) -> subprocess.CompletedProcess:
-    if not (TOOLS / ".venv").exists():
-        pytest.skip("tools/lerobot_check is not synced: run `env -u PYTHONPATH uv sync --project tools/lerobot_check`")
+    python = TOOLS / ".venv" / "bin" / "python"
+    if not python.exists():
+        pytest.skip("tools/lerobot_check/.venv is not available")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    return subprocess.run(["uv", "run", "--project", str(TOOLS), "python", str(SCRIPT), str(folder)], cwd=ROOT, env=env,
+    return subprocess.run([str(python), str(SCRIPT), str(folder)], cwd=ROOT, env=env,
                           capture_output=True, text=True, check=False, timeout=600)
 
 
