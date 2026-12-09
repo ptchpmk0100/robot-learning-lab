@@ -41,7 +41,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
-| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 7 fixes from the repo's FIX commits checked (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
+| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 8 fixes checked (7 seeded from the repo's FIX commits, F8 from this work) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 | S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
 | S1/A3 | Bars, seeds, data-efficiency points, parameter-study rows and the held-out rule, declared before any trained policy is scored | DECLARED: `docs/BARS.md` committed; `tools/check_bars_first.py` exits 0 and would exit 1 for an older score folder | [Bars first](#bars-first-s1a3) |
 
@@ -1280,7 +1280,7 @@ env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md
 env -u PYTHONPATH uv run pytest tests/test_check_fixlog.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 7 fix(es) checked`. With one hash changed
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 8 fix(es) checked`. With one hash changed
 in a copy (`bf423ac` to `bf423ad`) it prints `no commit bf423ad` and exits 1, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py` on that copy, exit 1).
 The tests cover a missing commit, a tree hash, a commit outside the history, a missing evidence path, a re-check naming a missing file or a file
 the fix did not change, an empty cell, a repeated id, a path that climbs out of the repository, and a missing or malformed log, each a FAIL and exit 1
