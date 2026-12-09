@@ -41,6 +41,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
+| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 7 fixes from the repo's FIX commits checked (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 
 ## Stress suite (A1)
 
@@ -1264,3 +1265,25 @@ FAIL and exit 1 with no traceback: verified (`env -u PYTHONPATH uv run pytest te
 
 **Limits.** The exports live under `runs/`, which is not committed, so the check runs on this machine only; the tests build small exports of
 their own. The license line in the card says none is granted and asks for your choice. Only the human lift demos have images.
+
+## Failure and fix log (S1/A7c)
+
+`docs/FIXLOG.md` lists what broke and what fixed it: symptom, evidence, cause, fix commit and the command that checks it again. It starts
+with the seven FIX commits already in the history (S1/A2, A3, A2, P1 twice, O2 twice) and gets a row whenever a fix is made.
+`tools/check_fixlog.py` reads it against git: the commit must exist (`git cat-file -e`) and be in the history of HEAD, the evidence paths and
+the re-check files must exist, and the fix commit must have changed a file the re-check names, so a fix with no test behind it shows up.
+
+```
+env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md
+env -u PYTHONPATH uv run pytest tests/test_check_fixlog.py -q
+```
+
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 7 fix(es) checked`. With one hash changed
+in a copy (`bf423ac` to `bf423ad`) it prints `no commit bf423ad` and exits 1, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py` on that copy, exit 1).
+The tests cover a missing commit, a tree hash, a commit outside the history, a missing evidence path, a re-check naming a missing file or a file
+the fix did not change, an empty cell, a repeated id, a path that climbs out of the repository, and a missing or malformed log, each a FAIL and exit 1
+with no traceback: verified (`env -u PYTHONPATH uv run pytest tests/test_check_fixlog.py -q`, exit 0, 22 passed; one of them parses the committed log). The re-check commands of the seven rows were run on the non-slow tests:
+verified (`env -u PYTHONPATH uv run pytest tests/test_policy_harness.py tests/test_sequential.py tests/test_progress_metrics.py tests/test_calibration.py tests/test_marker_tracking.py tests/test_browser_check.py tests/test_browser_parity.py tests/test_browser_compare.py -q -m "not slow"`, exit 0, 187 passed, 7 deselected, 1 xfailed).
+
+**Limits.** The check cannot tell whether the cause written in a row is right, only that the commit, the paths and the re-check exist and are tied
+together. The run folders under `runs/` are not committed, so the check runs on this machine only.
