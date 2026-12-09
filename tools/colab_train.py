@@ -19,7 +19,10 @@ TRAINER = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
 INPUT_FEATURES = {"observation.state": {"type": "STATE", "shape": [6]},
                   "observation.images.policy": {"type": "VISUAL", "shape": [3, 96, 128]}}
 OUTPUT_FEATURES = {"action": {"type": "ACTION", "shape": [6]}}
-_STEP_LINE = re.compile(r"\bstep:(\d+)\b")
+# LeRobot prints step:800 below a thousand and step:19K, step:20K from a thousand up (F11).
+_STEP_LINE = re.compile(r"\bstep:(\d+(?:\.\d+)?)([KM]?)(?![\w.])")
+_PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+_SCALE = {"": 1, "K": 1_000, "M": 1_000_000}
 _NUMBER = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
 
 
@@ -78,13 +81,14 @@ def parse_log(text: str) -> dict[str, int | float | None]:
         match = _STEP_LINE.search(line)
         if not match:
             continue
-        steps.append(int(match.group(1)))
+        steps.append(round(float(match.group(1)) * _SCALE[match.group(2)]))
         for name, target in (("step_s", times), ("mem_gb", peaks), ("loss", losses)):
             value = _field(line, name)
             if value is not None:
                 target.append(value)
+    progress = _PROGRESS.findall(text)  # tqdm's counter is exact where step:20K is rounded
     return {
-        "steps_done": steps[-1] if steps else 0,
+        "steps_done": int(progress[-1][0]) if progress else (steps[-1] if steps else 0),
         "step_s": round(statistics.median(times), 6) if times else None,
         "peak_vram_gb": max(peaks) if peaks else None,
         "final_loss": losses[-1] if losses else None,

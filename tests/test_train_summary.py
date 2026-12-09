@@ -31,12 +31,20 @@ GOOD_CONFIG = {"input_features": {"observation.state": {"type": "STATE", "shape"
                "output_features": {"action": {"type": "ACTION", "shape": [6]}}}
 
 
+def real_log(done=20000, total=20000, loss="0.231", step="20K"):
+    return (
+        f"Training: {100 * done // total:3d}%|██████████| {done}/{total} [33:55<00:00, 10.96step/s]"
+        f"INFO 2026-12-09 15:26:44 ot_train.py:894 step:{step} smpl:160K loss:{loss} grdn:12.0 step_s:0.098 mem_gb:0.95\n"
+    )
+
+
 def make_run(tmp_path, rows=(('lift', 10),)):
     run = tmp_path / "returned"
     run.mkdir(parents=True)
     for task, demos in rows:
         row = good_row(task, demos)
         (run / f"{task}_act_{demos}.json").write_text(json.dumps(row))
+        (run / f"{task}_act_{demos}.log").write_text(real_log())
         checkpoint = run / row["checkpoint"]
         checkpoint.mkdir(parents=True)
         (checkpoint / "config.json").write_text(json.dumps(GOOD_CONFIG))
@@ -146,8 +154,42 @@ def test_nan_loss_fails(tmp_path):
 def test_incomplete_or_failed_training_fails(tmp_path):
     run = make_run(tmp_path)
     path = run / "lift_act_10.json"
-    row = json.loads(path.read_text()); row["steps_done"] = 19999; row["exit"] = 2
+    row = json.loads(path.read_text()); row["exit"] = 2
     path.write_text(json.dumps(row))
+    assert_fails(summary(run))
+
+
+def test_steps_and_loss_come_from_the_log_not_from_the_json(tmp_path):
+    """F11: a returned JSON written by the old parser says 800 steps and loss 2.381 for a run that finished 20000."""
+    run = make_run(tmp_path)
+    path = run / "lift_act_10.json"
+    row = json.loads(path.read_text()); row["steps_done"] = 800; row["final_loss"] = 2.381
+    path.write_text(json.dumps(row))
+    result = summary(run)
+    assert result.returncode == 0, result.stdout + result.stderr
+    table = "\n".join(line for line in result.stdout.splitlines() if not line.startswith("NOTE"))
+    assert "0.2310" in table and "20000" in table
+    assert "2.381" not in table
+    assert "NOTE" in result.stdout and "json" in result.stdout.lower()
+
+
+@pytest.mark.parametrize("log", [
+    real_log(done=15000),
+    real_log(total=10000),
+    "no progress here\n",
+    "\x00\xff garbage \n",
+    real_log(loss="nan"),
+    real_log(loss="inf"),
+])
+def test_a_log_that_does_not_show_every_step_or_a_finite_loss_fails(tmp_path, log):
+    run = make_run(tmp_path)
+    (run / "lift_act_10.log").write_text(log, errors="replace")
+    assert_fails(summary(run))
+
+
+def test_missing_log_fails(tmp_path):
+    run = make_run(tmp_path)
+    (run / "lift_act_10.log").unlink()
     assert_fails(summary(run))
 
 

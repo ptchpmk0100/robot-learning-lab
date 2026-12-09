@@ -52,6 +52,32 @@ def test_log_step_time_is_the_median_of_every_logged_measurement():
     assert parsed["step_s"] == 2
 
 
+REAL_LOG = (
+    "Training:   4%|▍         | 800/20000 [01:20<32:10, 9.9step/s]INFO 2026-12-09 14:58:00 ot_train.py:894 "
+    "step:800 smpl:6K ep:40 epch:0.40 loss:2.381 grdn:30.1 lr:1.0e-05 data_s:0.001 prep_s:0.000 updt_s:0.098 step_s:0.101 smp/s:80 mem_gb:0.95\r"
+    "Training:  97%|█████████▋| 19399/20000 [32:55<00:59, 10.12step/s]INFO 2026-12-09 15:25:44 ot_train.py:894 "
+    "step:19K smpl:155K ep:965 epch:9.65 loss:0.230 grdn:12.2 lr:1.0e-05 data_s:0.001 prep_s:0.000 updt_s:0.098 step_s:0.100 smp/s:80 mem_gb:0.95\r"
+    "Training: 100%|██████████| 20000/20000 [33:55<00:00, 10.96step/s]INFO 2026-12-09 15:26:44 ot_train.py:894 "
+    "step:20K smpl:160K ep:995 epch:9.95 loss:0.231 grdn:12.0 lr:1.0e-05 data_s:0.001 prep_s:0.000 updt_s:0.098 step_s:0.098 smp/s:81 mem_gb:0.95\n"
+)
+
+
+def test_log_with_abbreviated_steps_is_read_to_its_last_line():
+    """F11: LeRobot prints step:19K, step:20K from 1000 up; the parser stopped at the last plain number, step:800 (loss 2.381)."""
+    module = load_module()
+    parsed = module.parse_log(REAL_LOG)
+    assert parsed["steps_done"] == 20000
+    assert parsed["final_loss"] == 0.231
+    assert parsed["peak_vram_gb"] == 0.95
+
+
+def test_step_progress_line_matches_the_abbreviated_form():
+    module = load_module()
+    assert module._STEP_LINE.search("INFO step:19K smpl:155K loss:0.2")
+    assert module._STEP_LINE.search("INFO step:800 smpl:6K loss:0.2")
+    assert not module._STEP_LINE.search("INFO mystep:5 loss:0.2")
+
+
 def test_fake_trainer_success_writes_complete_record(tmp_path):
     module = load_module()
     run = tmp_path / "run"

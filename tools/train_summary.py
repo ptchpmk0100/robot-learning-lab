@@ -15,6 +15,10 @@ REQUIRED = ("task", "policy", "demos", "episodes", "steps_requested", "steps_don
             "final_loss", "checkpoint", "seconds")
 
 
+_PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+_LOSS = re.compile(r"\bstep:\S+.*?\bloss:(\S+)")
+
+
 class Bad(Exception):
     pass
 
@@ -37,6 +41,30 @@ def read_object(path: Path) -> dict:
     if not isinstance(value, dict):
         raise Bad(f"{path.name} must hold a JSON object, not {type(value).__name__}")
     return value
+
+
+def read_log(run: Path, stem: str, steps_requested: int) -> tuple[int, float]:
+    """Steps done and final loss from the trainer's own log, an independent source from the JSON (F11)."""
+    name = f"{stem}.log"
+    path = run / name
+    if not path.is_file():
+        raise Bad(f"{name} is missing")
+    try:
+        text = path.read_text(errors="replace")
+    except OSError as error:
+        raise Bad(f"{name} cannot be read ({type(error).__name__})") from None
+    counters = [(int(done), int(total)) for done, total in _PROGRESS.findall(text)]
+    counters = [done for done, total in counters if total == steps_requested]
+    if not counters:
+        raise Bad(f"{name}: no progress counter for {steps_requested} steps")
+    losses = _LOSS.findall(text)
+    try:
+        loss = float(losses[-1])
+    except (IndexError, ValueError):
+        raise Bad(f"{name}: no readable loss on a step line") from None
+    if not math.isfinite(loss):
+        raise Bad(f"{name}: final loss is not finite")
+    return counters[-1], loss
 
 
 def check_row(run: Path, task: str, demos: int) -> dict:
@@ -67,8 +95,16 @@ def check_row(run: Path, task: str, demos: int) -> dict:
         raise Bad(f"{name}: checkpoint must be a non-empty string")
     if row["exit"] != 0:
         raise Bad(f"{name}: trainer exit is {row['exit']}, expected 0")
-    if row["steps_requested"] < 1 or row["steps_done"] != row["steps_requested"]:
-        raise Bad(f"{name}: completed {row['steps_done']!r} of {row['steps_requested']!r} steps")
+    if row["steps_requested"] < 1:
+        raise Bad(f"{name}: steps_requested must be positive")
+    done, loss = read_log(run, f"{task}_act_{demos}", row["steps_requested"])
+    if done != row["steps_requested"]:
+        raise Bad(f"{name}: the log shows {done} of {row['steps_requested']} steps")
+    row["notes"] = []
+    if row["steps_done"] != done or abs(row["final_loss"] - loss) > 1e-9:
+        row["notes"].append(f"NOTE: {name} says steps_done={row['steps_done']} final_loss={row['final_loss']}; "
+                            f"the log shows {done} and {loss} (json written before F11); the log values are used")
+    row["steps_done"], row["final_loss"] = done, loss
     required_args = {
         "--policy.type=act",
         "--policy.push_to_hub=false",
@@ -150,6 +186,9 @@ def main(argv=None) -> int:
     for row in rows:
         print(f"{row['task']:<7}{row['demos']:>7}{row['steps_done']:>10}{row['step_s']:>10.3f}"
               f"{row['peak_vram_gb']:>15.2f}{row['final_loss']:>13.4f}  {row['checkpoint']}")
+    for row in rows:
+        for note in row["notes"]:
+            print(note)
     for name in unexpected:
         print(f"NOTE: unexpected run (not checked): {name}")
     if problems:
