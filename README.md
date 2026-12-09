@@ -42,6 +42,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
 | S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 7 fixes from the repo's FIX commits checked (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
+| S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
 
 ## Stress suite (A1)
 
@@ -1287,3 +1288,27 @@ verified (`env -u PYTHONPATH uv run pytest tests/test_policy_harness.py tests/te
 
 **Limits.** The check cannot tell whether the cause written in a row is right, only that the commit, the paths and the re-check exist and are tied
 together. The run folders under `runs/` are not committed, so the check runs on this machine only.
+
+## Architecture diagram (S1/A3b)
+
+`docs/ARCHITECTURE.md` draws one control step: the sentence, the camera image and the six joint positions go through the pipe to a LeRobot
+policy (ACT or SmolVLA), which returns a chunk of actions, one joint-target step at a time; the simulator applies them and the checker reads
+success from simulator state into a run folder. A second table names the blocks of ACT and SmolVLA (`ACTEncoder`, `ACTDecoder`, `vlm_with_expert`,
+`state_proj`, `action_in_proj`, `action_out_proj`, `chunk_size`) from the pinned LeRobot 0.7.0 source, which settles the plan's `[confirm]` on those names.
+`tools/check_diagram.py` fails if a node cites a path that does not exist or a name that is not in its file, if one of nine required parts is
+missing (sentence, image, state, policy, action chunk, joint targets, simulator, checker, run folder), or if an edge or node is left dangling.
+
+```
+env -u PYTHONPATH uv run python tools/check_diagram.py docs/ARCHITECTURE.md
+env -u PYTHONPATH uv run pytest tests/test_check_diagram.py -q
+```
+
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_diagram.py docs/ARCHITECTURE.md`, exit 0): `PASS: 22 citation(s) matched`.
+With `PipePolicy` changed to `PipePolicyX` in a copy it prints that the name does not occur in `src/rll/pipe_policy.py` and exits 1, verified
+(`env -u PYTHONPATH uv run python tools/check_diagram.py` on that copy, exit 1). The tests cover a missing path, a missing name, a name that is only a prefix of a real one,
+each required part removed in turn, an undeclared edge end, a node with no edge, a bad blocks row, a path that climbs out of the repository, and a missing or empty document:
+verified (`env -u PYTHONPATH uv run pytest tests/test_check_diagram.py -q`, exit 0, 22 passed).
+
+**Limits.** The block names are checked in `tools/lerobot_check/.venv`, which is not committed, so that table is checked only on a machine that ran `uv sync` there.
+The check proves the cited names exist, not that the arrows describe the code correctly, and the Mermaid block was not rendered by a Mermaid tool here (none is installed),
+so the drawing is unverified beyond the parse the checker does.
