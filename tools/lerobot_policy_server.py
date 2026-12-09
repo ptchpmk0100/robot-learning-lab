@@ -12,11 +12,37 @@ The camera: if the policy has exactly one image input it is fed that one whateve
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "rll"))
 import policy_wire as wire
+
+
+def isolate_protocol_stdout():
+    """The binary stream the replies go on. File descriptor 1 itself is pointed at stderr, so a print by a library (LeRobot's
+    from_pretrained prints 'Loading weights from local directory' on stdout) cannot land in the middle of the framed replies:
+    the S1/A4 smoke run died with a MemoryError when the harness read that text as a frame length."""
+    sys.stdout.flush()
+    protocol = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return protocol
+
+
+def device_overrides(folder: Path, device: str) -> dict:
+    """Keyword arguments for make_pre_post_processors that put the preprocessor's device step on `device`. A checkpoint trained
+    on a GPU saves `device: cuda` in policy_preprocessor.json and refuses to load where CUDA is missing (the Colab checkpoints
+    are scored on this machine's CPU). Nothing to override if the file is unreadable or has no device step."""
+    try:
+        steps = json.loads((Path(folder) / "policy_preprocessor.json").read_text()).get("steps", [])
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if isinstance(steps, list) and any(isinstance(s, dict) and s.get("registry_name") == "device_processor" for s in steps):
+        return {"preprocessor_overrides": {"device_processor": {"device": device}}}
+    return {}
 
 
 def load(checkpoint: str, camera_key: str | None):
@@ -33,7 +59,7 @@ def load(checkpoint: str, camera_key: str | None):
     cfg.device = "cuda" if torch.cuda.is_available() else "cpu"
     policy = get_policy_class(cfg.type).from_pretrained(str(folder), config=cfg)
     policy.eval()
-    pre, post = make_pre_post_processors(cfg, pretrained_path=str(folder))
+    pre, post = make_pre_post_processors(cfg, pretrained_path=str(folder), **device_overrides(folder, cfg.device))
     images = list(cfg.image_features)
     if camera_key is None:
         if len(images) != 1:
@@ -50,8 +76,9 @@ def load(checkpoint: str, camera_key: str | None):
 def serve(checkpoint: str, camera_key: str | None) -> int:
     import numpy as np
 
+    stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
     torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key)
-    stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    stdin = sys.stdin.buffer
     while True:
         payload = wire.read_frame(stdin)
         if payload is None:

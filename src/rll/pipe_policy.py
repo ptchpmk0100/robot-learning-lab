@@ -34,6 +34,10 @@ class PipePolicy:
             payload = wire.read_frame(proc.stdout)
         except (BrokenPipeError, EOFError):
             payload = None
+        except ValueError as err:       # text where a frame should be: something wrote on the server's stdout
+            proc.kill()
+            raise PolicyServerError(f"the policy server wrote something that is not a frame; a library probably printed on "
+                                    f"its stdout, which carries the replies ({err})") from err
         if payload is None:
             try:
                 status = proc.wait(timeout=10)

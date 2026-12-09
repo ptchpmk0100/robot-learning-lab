@@ -63,3 +63,20 @@ def test_a_config_json_that_is_not_json_is_a_FAIL_not_a_harness_traceback(tmp_pa
     captured = capfd.readouterr()
     assert code == 1 and "FAIL" in captured.out and "exit status" in captured.out
     assert "Traceback" not in captured.out                                   # the server's own message is on stderr
+
+
+def test_a_checkpoint_trained_on_a_gpu_loads_where_there_is_none(tmp_path, checkpoint):
+    """S1/A4: a Colab checkpoint saves device 'cuda' in policy_preprocessor.json and failed to load on a CPU-only machine."""
+    copy = tmp_path / "gpu_trained"
+    shutil.copytree(checkpoint, copy)
+    path = copy / "policy_preprocessor.json"
+    data = json.loads(path.read_text())
+    devices = [s for s in data["steps"] if s.get("registry_name") == "device_processor"]
+    assert devices, "the tiny checkpoint has no device step to rewrite"
+    for step in devices:
+        step["config"]["device"] = "cuda"
+    path.write_text(json.dumps(data))
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    code = h.main(["score", "--runs-dir", str(runs), "--policy", f"lerobot:{copy}", "--task", "lift"], seed_blocks={"dev": FEW})
+    assert code == 0

@@ -14,6 +14,7 @@ import struct
 import numpy as np
 
 _LENGTH = struct.Struct("<Q")
+MAX_FRAME = 64 * 1024 * 1024    # a request is a 96x128x3 image and a few numbers (about 37 kB); anything near this is not a frame
 
 
 def write_frame(stream, payload: bytes) -> None:
@@ -22,13 +23,17 @@ def write_frame(stream, payload: bytes) -> None:
 
 
 def read_frame(stream) -> bytes | None:
-    """The next frame, or None if the stream ended cleanly between frames; EOFError if it ended inside one."""
+    """The next frame, or None if the stream ended cleanly between frames; EOFError if it ended inside one; ValueError if the
+    length is beyond MAX_FRAME (text on the stream where a frame should be)."""
     head = stream.read(_LENGTH.size)
     if not head:
         return None
     if len(head) < _LENGTH.size:
         raise EOFError("stream ended inside a frame length")
     (size,) = _LENGTH.unpack(head)
+    if size > MAX_FRAME:
+        raise ValueError(f"a frame of {size} bytes is far beyond the {MAX_FRAME}-byte limit: the stream is not framed "
+                         f"(the first bytes were {head!r})")
     payload = stream.read(size)
     if len(payload) < size:
         raise EOFError(f"stream ended inside a frame: wanted {size} bytes, got {len(payload)}")

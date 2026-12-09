@@ -83,3 +83,20 @@ def test_a_command_that_cannot_start_is_a_named_error():
 def test_a_reply_that_is_not_a_well_formed_answer_is_a_named_error_not_a_traceback(flag, text):
     with PipePolicy(FAKE + [flag]) as policy, pytest.raises(PolicyServerError, match=text):
         policy(_obs())
+
+
+def test_text_printed_on_the_servers_stdout_is_a_named_error_not_a_memory_error():
+    """LeRobot prints 'Loading weights from local directory' on stdout; its first eight bytes read as a frame length of
+    about 2e19 and the harness died with MemoryError (S1/A4 smoke run). It must be a PolicyServerError that says why."""
+    with PipePolicy(FAKE + ["--noise"]) as policy, pytest.raises(PolicyServerError, match="stdout"):
+        policy.reset()
+
+
+def test_a_frame_length_beyond_the_limit_is_refused_before_it_is_read():
+    stream = io.BytesIO(wire._LENGTH.pack(wire.MAX_FRAME + 1) + b"x")
+    with pytest.raises(ValueError, match="frame"):
+        wire.read_frame(stream)
+    ok = io.BytesIO()
+    wire.write_frame(ok, b"abc")
+    ok.seek(0)
+    assert wire.read_frame(ok) == b"abc"

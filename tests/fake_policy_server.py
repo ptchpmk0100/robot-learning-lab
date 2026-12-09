@@ -1,7 +1,7 @@
 """A stand-in policy server for the pipe tests: speaks the same wire format as tools/lerobot_policy_server.py but holds no
 policy. Its action is the state it was sent plus the number of resets it has seen, so a test can tell a reset arrived.
 `--die-after N` makes it exit without a reply on the (N+1)th act request; `--bad-reply` answers with an error;
-`--garbage` answers with bytes that are not JSON, `--no-action` with ok and no action, `--list-reply` with a JSON list."""
+`--noise` prints a line on stdout before its first reply (a library's print), `--garbage` answers with bytes that are not JSON, `--no-action` with ok and no action, `--list-reply` with a JSON list."""
 import argparse
 import sys
 from pathlib import Path
@@ -17,8 +17,11 @@ def main() -> int:
     parser.add_argument("--garbage", action="store_true")
     parser.add_argument("--no-action", action="store_true")
     parser.add_argument("--list-reply", action="store_true")
+    parser.add_argument("--noise", action="store_true")
     args = parser.parse_args()
     resets, acts = 0, 0
+    if args.noise:
+        print("Loading weights from local directory", flush=True)
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     while True:
         payload = wire.read_frame(stdin)
