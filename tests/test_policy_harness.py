@@ -17,6 +17,7 @@ from rll.place_expert import PlaceExpert
 from rll.seeds import DEV_V2, HELD_OUT_V2
 
 FEW = DEV_V2[:3]
+RENDER_TOLERANCE = 2          # gray levels: EGL renders of one state differ by 1 at a few pixels (scripts/render_repeatability.py)
 FAKE = Path(__file__).parent / "fake_policy_server.py"
 
 
@@ -79,7 +80,7 @@ def test_an_image_is_rendered_only_for_a_policy_that_asks_for_one_and_it_is_the_
     env.reset(FEW[0])
     expected = env.render()
     assert seeing.seen[0]["image"].shape == (96, 128, 3) and seeing.seen[0]["image"].dtype == np.uint8
-    assert np.array_equal(seeing.seen[0]["image"], expected)
+    assert np.abs(seeing.seen[0]["image"].astype(int) - expected.astype(int)).max() <= RENDER_TOLERANCE
 
 
 def test_the_state_the_policy_sees_is_the_six_joints_the_export_stores_as_observation_state():
@@ -304,3 +305,15 @@ def test_a_video_is_refused_up_front_when_ffmpeg_is_missing(tmp_path, capsys, mo
     monkeypatch.setattr(h.shutil, "which", lambda name: None)
     code, folders = _score(tmp_path, "--policy", "do-nothing", "--task", "lift", "--video", str(FEW[0]))
     assert code == 1 and folders == [] and "ffmpeg is not on PATH" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("scene", ["noise", "delay"])
+def test_the_noise_and_delay_scenes_do_not_change_what_an_image_policy_sees_but_do_change_the_cube_pose(scene):
+    """These two scenes corrupt the cube pose a state policy reads; the camera image and the joints are untouched, so for a
+    policy that reads only the image and the joints they equal the standard scene (the README says so)."""
+    standard, scened = Recorder(needs_image=True), Recorder(needs_image=True)
+    h.score_cell(standard, "lift", 0, "standard", FEW[:1], max_steps=6)
+    h.score_cell(scened, "lift", 0, scene, FEW[:1], max_steps=6)
+    assert all(np.abs(a["image"].astype(int) - b["image"].astype(int)).max() <= RENDER_TOLERANCE
+               and np.array_equal(a["joint_pos"], b["joint_pos"]) for a, b in zip(standard.seen, scened.seen))
+    assert not all(np.array_equal(a["cube_pose"], b["cube_pose"]) for a, b in zip(standard.seen, scened.seen))
