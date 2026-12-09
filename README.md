@@ -41,7 +41,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 50 fields matched in 5 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
-| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 10 fixes checked (7 seeded from the repo's FIX commits, F8 to F10 from this work) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
+| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 11 fixes checked (7 seeded from the repo's FIX commits, F8 to F11 from this work) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 | S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
 | S1/A3 | Bars, seeds, data-efficiency points, parameter-study rows and the held-out rule, declared before any trained policy is scored | DECLARED: `docs/BARS.md` committed; `tools/check_bars_first.py` exits 0 and would exit 1 for an older score folder | [Bars first](#bars-first-s1a3) |
 | S1/A4 (prep) | Colab notebook, runner and checker that train ACT per task at 10, 25, 50 and 100 demos; one 8-step run trained, checked and scored locally | READY to run on Colab; local end to end: summary exit 0, harness exit 0 | [ACT training bundle](#act-training-bundle-s1a4) |
@@ -1283,7 +1283,7 @@ env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md
 env -u PYTHONPATH uv run pytest tests/test_check_fixlog.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 10 fix(es) checked`. With one hash changed
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 11 fix(es) checked`. With one hash changed
 in a copy (`bf423ac` to `bf423ad`) it prints `no commit bf423ad` and exits 1, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py` on that copy, exit 1).
 The tests cover a missing commit, a tree hash, a commit outside the history, a missing evidence path, a re-check naming a missing file or a file
 the fix did not change, an empty cell, a repeated id, a path that climbs out of the repository, and a missing or malformed log, each a FAIL and exit 1
@@ -1381,3 +1381,15 @@ The bundle is `runs/20261209T144236Z-colab-act-bundle/a4_bundle.tar.gz` (261 MB,
 
 **Limits.** The training itself has not run on a T4 yet; the step time, memory and the 20000-step quality are unmeasured. The smaller-demo runs read the dataset's statistics (mean and standard deviation for normalisation) from all 100 demos, not from their own n demos, which gives them a small advantage the curve does not remove.
 ACT does not read the sentence, so the held-out paraphrase only matters for SmolVLA (S1/A6). The local 8-step run says nothing about quality. The checkpoint's CPU latency is not the T4's.
+
+### S1/A4 core: the first two ACT runs trained on a T4
+
+Khoi ran cell 4 of the notebook on free Colab (a Tesla T4, 15360 MiB): ACT on the lift task and on the place task, 100 demos each, 20000 steps, batch 8, seed 0. The returned folders are merged in `runs/20261209T161110Z-colab-act-core` (from the two Drive zips, sha256 in the folder's `run.json`).
+
+- Verified (`env -u PYTHONPATH uv run python tools/train_summary.py runs/20261209T161110Z-colab-act-core --expect lift:100,place:100`, exit 0): both runs completed 20000 steps; step time 0.101 s (lift) and 0.102 s (place), peak GPU memory 0.95 GB, final training loss 0.2310 (lift) and 0.1290 (place), each checkpoint holds only the camera and the joint state as inputs. Each run took about 34 minutes of training, about 1 hour for the cell.
+- The T4 step time (0.10 s) matches the spike's 0.093 s at batch 8, so the whole eight-run matrix is about 4.5 hours, more than one free session.
+- A training loss says nothing about whether the policy lifts or places the cube. That is scored next, through the harness on development seeds 20000-20099 (F11 below).
+
+**What broke.** The result files said `steps_done` 800 and a loss of 2.381 and 2.246 for runs whose logs end at 20000/20000. LeRobot prints plain step numbers below 1000 and `step:19K`, `step:20K` above, and the parser only read plain digits (F11 in `docs/FIXLOG.md`, fix commit `ce8e132`). The 8-step local run never reached 1000. `train_summary.py` now takes steps and final loss from the trainer's own log and notes when the JSON disagrees; the notebook's live step lines never printed for the same reason. Verified (`env -u PYTHONPATH uv run pytest tests/test_colab_train.py tests/test_train_summary.py -q`, exit 0, 79 passed); putting the old pattern back makes two of the new tests fail.
+
+**Limits.** The Colab bundle still holds the old runner and checker, so later runs from it have the same wrong JSON fields (the logs are right, and the local checker reads the logs); its cell 6 would reject them. The training loss is on the training demos only. Peak GPU memory is the number the trainer printed, not an independent measurement.
