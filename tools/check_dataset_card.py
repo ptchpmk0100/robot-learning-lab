@@ -3,7 +3,8 @@
     env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/<export> [runs/<export> ...]
 
 The card holds two marked tables: `card-facts` (one row per export folder: task, provenance, episodes, frames, fps, state
-and action size, image shape, demo seeds) and `card-sentences` (task, sentence). Every row must have an export folder on the
+and action size, image shape, demo seeds) and `card-sentences` (task or export folder name, sentence; a list under the export's name is used for that export, so a dataset
+with a held-out paraphrase lists its two sentences). Every row must have an export folder on the
 command line and every folder a row. Each number is compared with SEPARATE files of the export, so an export that disagrees
 with itself fails even when the card matches one of its files:
 
@@ -233,13 +234,14 @@ def compare(card_row: dict, card_sentences: dict, facts: Facts):
     if facts.values["seed max"]["rll_episodes.json"] >= DEMO_SEED_LIMIT:
         problems.append(f"{name}: a demo seed is {facts.values['seed max']['rll_episodes.json']}, at or above "
                         f"{DEMO_SEED_LIMIT} (held-out and development blocks)")
-    claimed = sorted(card_sentences.get(card_row["task"], set()))
+    key = card_row["export"] if card_row["export"] in card_sentences else card_row["task"]    # a list under the export wins
+    claimed = sorted(card_sentences.get(key, set()))
     sources = facts.values["sentences"]
     if len({json.dumps(v) for v in sources.values()}) > 1:
         problems.append(f"{name}: sentences differ between the export's own files: " +
                         ", ".join(f"{label} {v}" for label, v in sources.items()))
     elif claimed != next(iter(sources.values())):
-        problems.append(f"{name}: the card lists {len(claimed)} sentences for {card_row['task']}, the export has "
+        problems.append(f"{name}: the card lists {len(claimed)} sentences for {key}, the export has "
                         f"{next(iter(sources.values()))}")
     else:
         matched.append(f"ok  {name}  sentences {len(claimed)}  ({', '.join(sources)})")

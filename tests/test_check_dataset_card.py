@@ -273,3 +273,23 @@ def test_the_committed_card_parses_without_any_export_folder():
         pytest.skip("docs/DATASET.md not written yet")
     rows, sentences = cdc.read_card(card)
     assert rows and sentences
+
+
+def test_sentences_listed_under_the_export_name_are_used_instead_of_the_task_list(tmp_path):
+    """A held-out paraphrase export has two sentences; the card lists them under the export's folder name."""
+    two = SENTENCES[:1]
+    folder = make_export(tmp_path, sentences=two + ["Grasp the green cube and hold it up."])
+    card = make_card(tmp_path / "DATASET.md", folder, sentences=SENTENCES)      # the task list has a different set
+    assert run(card, folder).returncode == 1
+    text = card.read_text().replace("<!-- /card-sentences -->",
+                                    f"| {folder.name} | {two[0]} |\n| {folder.name} | Grasp the green cube and hold it up. |\n<!-- /card-sentences -->")
+    card.write_text(text)
+    r = run(card, folder)
+    assert r.returncode == 0, r.stdout
+
+
+def test_an_export_keyed_sentence_list_that_differs_fails(tmp_path):
+    folder = make_export(tmp_path)
+    card = make_card(tmp_path / "DATASET.md", folder)
+    card.write_text(card.read_text().replace("<!-- /card-sentences -->", f"| {folder.name} | Something else. |\n<!-- /card-sentences -->"))
+    assert run(card, folder).returncode == 1

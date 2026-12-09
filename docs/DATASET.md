@@ -22,6 +22,8 @@ The place demos are not human demonstrations. The lift demos are, with the grasp
 | `20261208T185319Z-lerobot-export` | lift | human+assist | 100 | 16075 | 20 | 6 | 6 | 96x128x3 | 600-723 |
 | `20261123T220050Z-lerobot-export` | lift | transformed | 798 | 116742 | 20 | 6 | 6 | none | 1001-1999 |
 | `20261123T220107Z-lerobot-export` | place | expert | 100 | 20671 | 20 | 6 | 6 | none | 5000-5099 |
+| `20261209T135325Z-lerobot-export` | lift | human+assist | 100 | 16075 | 20 | 6 | 6 | 96x128x3 | 600-723 |
+| `20261209T140721Z-lerobot-export` | place | expert | 100 | 20671 | 20 | 6 | 6 | 96x128x3 | 5000-5099 |
 <!-- /card-facts -->
 
 Folders are under `runs/` (not committed; each holds a `run.json` with the export command). The human lift demos exist twice:
@@ -49,7 +51,15 @@ perform the task (K1).
 | place | Put the green cube on the blue marker. |
 | place | Move the green cube onto the blue marker. |
 | place | Pick up the green cube and set it down on the blue marker. |
+| 20261209T135325Z-lerobot-export | Pick up the green cube and lift it. |
+| 20261209T135325Z-lerobot-export | Lift the green cube off the table. |
+| 20261209T140721Z-lerobot-export | Put the green cube on the blue marker. |
+| 20261209T140721Z-lerobot-export | Move the green cube onto the blue marker. |
 <!-- /card-sentences -->
+
+The last two exports are the training sets for ACT (S1/A4). Each holds one paraphrase out (lift: "Grasp the green cube and hold it up.",
+place: "Pick up the green cube and set it down on the blue marker."), so every episode carries one of the other two and all 100 demos are kept.
+Their sentence lists above are listed under the export folder, the checker uses that list for that export.
 
 ## Seeds
 
@@ -59,8 +69,9 @@ are the seeds that were recorded, so they are not a contiguous block.
 
 ## Known limits
 
-- Only the 100 human lift episodes have images. The 798 copies and the place demos have simulator states only, so a policy
-  that reads the camera cannot yet train on them or on place.
+- Images: the 100 human lift episodes (two exports of the same episodes, with and without held-out wording) and the 100 place demos
+  (`20261209T140721Z-lerobot-export`, rendered by `rll.place_render` with the target marker drawn). The 798 copies and the older place
+  export have simulator states only, so a camera policy cannot train on them.
 - Place has no human demonstrations. A place policy trained here imitates a scripted program, not a person.
 - The human demos were recorded with a grasp assist, so the closing of the gripper is not purely the human's.
 - One simulated scene: a green cube, a blue marker, one camera. The data says nothing about a real arm or a real camera.
@@ -74,5 +85,6 @@ No license file is in this repository, so none is granted. [confirm: Khoi choose
 
 ```
 env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md \
-  runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export
+  runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export \
+  runs/20261209T135325Z-lerobot-export runs/20261209T140721Z-lerobot-export
 ```

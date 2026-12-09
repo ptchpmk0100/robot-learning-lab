@@ -40,7 +40,7 @@ Each result and the command that prints it are in the section linked.
 | P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.187 px); marker tracking passes two of the three bars its command gates on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
-| S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
+| S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 50 fields matched in 5 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
 | S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 9 fixes checked (7 seeded from the repo's FIX commits, F8 and F9 from this work) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 | S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
 | S1/A3 | Bars, seeds, data-efficiency points, parameter-study rows and the held-out rule, declared before any trained policy is scored | DECLARED: `docs/BARS.md` committed; `tools/check_bars_first.py` exits 0 and would exit 1 for an older score folder | [Bars first](#bars-first-s1a3) |
@@ -1256,16 +1256,16 @@ The lift demos were recorded by a human through the webcam with a grasp assist; 
 (`info.json`, the data parquet, the timestamps, the sidecar and the K1 tasks file), so an export that disagrees with itself also fails.
 
 ```
-env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export
+env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export runs/20261209T135325Z-lerobot-export runs/20261209T140721Z-lerobot-export
 env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export`, exit 0):
-`PASS: 30 fields matched in 3 export(s)`. With the 16075 in the card changed to 16076 the same command prints the mismatch and exits 1,
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export runs/20261209T135325Z-lerobot-export runs/20261209T140721Z-lerobot-export`, exit 0):
+`PASS: 50 fields matched in 5 export(s)`. With the 16075 in the card changed to 16076 the same command prints the mismatch and exits 1,
 verified (`sed 's/| 16075 |/| 16076 |/' docs/DATASET.md` saved as a copy and checked with the same exports, exit 1).
 The tests cover each field hand-edited, a changed sentence list, a row without an export and an export without a row, an export whose
 own files disagree, a seed at or above 10000, and a missing or damaged card, `info.json`, parquet, sidecar and K1 file, each ending in
-FAIL and exit 1 with no traceback: verified (`env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q`, exit 0, 46 passed).
+FAIL and exit 1 with no traceback: verified (`env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q`, exit 0, 48 passed; two of them are for sentence lists keyed by export).
 
 **Limits.** The exports live under `runs/`, which is not committed, so the check runs on this machine only; the tests build small exports of
 their own. The license line in the card says none is granted and asks for your choice. Only the human lift demos have images.
@@ -1332,3 +1332,26 @@ The tests cover a scored folder older than the bars, UTC comparison across time 
 verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 31 passed).
 
 **Limits.** The bars were approved by Khoi's instruction to proceed on the recommended values, not after a line-by-line review. The folder's age is the stamp in its name, which a hand-made folder could fake.
+
+## Place images and held-out wording: the ACT training sets (S1/A4 data)
+
+The foundation's image renderer cannot draw the place target (its scene has no marker), so `rll.place_render` renders the stored place states with `PlaceEnv`
+and the marker at each episode's stored target, in the foundation's images format. `rll.task_sentences label --hold-out N` keeps one paraphrase out of the labels.
+Both are used for the two training sets named in `docs/BARS.md`.
+
+```
+env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.place_render runs/20261118T175645Z-place-demos/dataset
+env -u PYTHONPATH uv run python -m rll.task_sentences label vendor/teleop-il/datasets/human_demos_100 --task lift --hold-out 2
+env -u PYTHONPATH uv run python -m rll.task_sentences label runs/20261118T175645Z-place-demos/dataset --task place --hold-out 2
+env -u PYTHONPATH uv run python -m rll.lerobot_export export <dataset> <tasks.json> --images <images folder>
+env -u PYTHONPATH uv run --project tools/lerobot_check python tools/lerobot_check/check_roundtrip.py runs/<stamp>-lerobot-export
+```
+
+**Result.** Place images: verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.place_render runs/20261118T175645Z-place-demos/dataset`, exit 0): 100 episodes, 20671 frames,
+`runs/20261209T140601Z-place-images`, 62 s. The first frame, a middle frame and the last frame of episode 0 show the blue marker and the cube ending on it (looked at, not scored).
+Sentences with the third paraphrase held out: verified (`env -u PYTHONPATH uv run python -m rll.task_sentences check runs/20261209T135318Z-task-sentences/tasks.json`, exit 0, lift: 52 and 48 episodes on the two kept sentences, none on the held-out one) and
+`runs/20261209T140713Z-task-sentences` (place, exit 0). Exports read back by LeRobot's own loader: verified (`check_roundtrip.py runs/20261209T135325Z-lerobot-export`, exit 0, lift, 100 episodes, 16075 frames, images equal the source pixels) and
+verified (`check_roundtrip.py runs/20261209T140721Z-lerobot-export`, exit 0, place, 100 episodes, 20671 frames). Tests: verified (`env -u PYTHONPATH uv run pytest tests/test_place_render.py tests/test_task_sentences_holdout.py -q`, exit 0).
+
+**Limits.** `runs/20261209T135709Z-place-images` is an interrupted first render (9 of 100 episodes, no manifest) from a sandbox that rendered in software; it is unusable and kept, not deleted.
+The place images show the marker and the cube, so the place policy can read the target from the picture; whether a trained policy does is what S1/A4 measures.
