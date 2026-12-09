@@ -55,7 +55,34 @@ def test_label_writes_one_entry_per_episode_in_a_new_folder(lift_data, tmp_path)
     assert [e["file"] for e in data["episodes"]] == [f"episode_{i:05d}.npz" for i in range(6)]
     assert [e["seed"] for e in data["episodes"]] == list(range(6))
     assert all(e["task"] == "lift" and e["sentence"] in TASKS["lift"].sentences for e in data["episodes"])
+    assert "held_out" not in data
     assert (sidecar.parent / "run.json").exists()
+
+
+def test_label_with_hold_out_records_the_sentence_and_never_assigns_it(lift_data, tmp_path):
+    runs = tmp_path / "runs"
+    code = task_sentences.main([
+        "label", str(lift_data), "--task", "lift", "--hold-out", "2", "--runs-dir", str(runs),
+    ])
+    sidecar = next(runs.glob("*-task-sentences/tasks.json"))
+    data = json.loads(sidecar.read_text())
+    assert code == 0
+    assert data["held_out"] == TASKS["lift"].sentences[2]
+    assert all(entry["sentence"] != data["held_out"] for entry in data["episodes"])
+
+
+@pytest.mark.parametrize("hold_out", ["-1", "3"])
+def test_label_rejects_an_out_of_range_hold_out_without_a_traceback(lift_data, tmp_path, capsys, hold_out):
+    with pytest.raises(SystemExit) as error:
+        task_sentences.main([
+            "label", str(lift_data), "--task", "lift", "--hold-out", hold_out,
+            "--runs-dir", str(tmp_path / "runs"),
+        ])
+    captured = capsys.readouterr()
+    assert error.value.code != 0
+    assert "invalid choice" in captured.err
+    assert "Traceback" not in captured.err
+    assert not (tmp_path / "runs").exists()
 
 
 def test_label_never_touches_the_source_dataset(lift_data, tmp_path):
@@ -123,6 +150,27 @@ def test_check_fails_on_the_other_tasks_sentence_for_the_right_episode(lift_data
     assert task_sentences.main(["check", str(sidecar)]) == 1
 
 
+def test_check_fails_when_held_out_is_not_a_registered_sentence(lift_data, tmp_path, capsys):
+    _, sidecar = label(lift_data, "lift", tmp_path)
+    edit(sidecar, lambda d: d.update(held_out="Do not use this sentence."))
+    capsys.readouterr()
+    assert task_sentences.main(["check", str(sidecar)]) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_check_fails_when_an_episode_uses_the_held_out_sentence(lift_data, tmp_path, capsys):
+    _, sidecar = label(lift_data, "lift", tmp_path)
+
+    def use_held_out(d):
+        d["held_out"] = TASKS["lift"].sentences[0]
+        d["episodes"][0]["sentence"] = d["held_out"]
+
+    edit(sidecar, use_held_out)
+    capsys.readouterr()
+    assert task_sentences.main(["check", str(sidecar)]) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
 def test_check_fails_on_a_missing_entry(lift_data, tmp_path):
     _, sidecar = label(lift_data, "lift", tmp_path)
     edit(sidecar, lambda d: d["episodes"].pop(3))
@@ -185,7 +233,13 @@ def test_check_fails_on_one_episode_that_does_not_perform_the_task_among_good_on
     lambda d: d.update(source=None),
     lambda d: d.update(source={"folder": 5}),
     lambda d: d["episodes"][0].update(sentence=["Lift the green cube off the table."]),
-], ids=["null entry", "null episodes", "dict episodes", "string entry", "null source", "folder not a path", "sentence a list"])
+    lambda d: d.update(held_out=5),
+    lambda d: d.update(held_out=None),
+    lambda d: d.update(held_out=["Lift the green cube off the table."]),
+], ids=[
+    "null entry", "null episodes", "dict episodes", "string entry", "null source", "folder not a path",
+    "sentence a list", "held out a number", "held out null", "held out a list",
+])
 def test_a_malformed_sidecar_fails_with_a_message_not_a_traceback(lift_data, tmp_path, capsys, change):
     _, sidecar = label(lift_data, "lift", tmp_path)
     edit(sidecar, change)

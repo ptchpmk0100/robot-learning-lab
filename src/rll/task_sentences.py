@@ -1,6 +1,6 @@
 """K1: one task sentence per episode, stored beside the data and checked against it.
 
-  python -m rll.task_sentences label DATASET --task lift|place [--runs-dir runs]
+  python -m rll.task_sentences label DATASET --task lift|place [--hold-out 0|1|2] [--runs-dir runs]
   python -m rll.task_sentences check TASKS_JSON
 
 `label` reads a dataset folder (the foundation's format, never written to) and writes a NEW folder `<stamp>-task-sentences`
@@ -46,6 +46,8 @@ def _shape_problem(data) -> str | None:
         return "episodes is not a list of objects"
     if any(not isinstance(e.get("file"), str) for e in episodes):
         return "an episode entry has no file name"
+    if "held_out" in data and not isinstance(data["held_out"], str):
+        return "held_out is not a string"
     return None
 
 
@@ -60,6 +62,9 @@ def _problems(data: dict) -> list[str]:
     task = data.get("task")
     if not isinstance(task, str) or task not in TASKS:
         return [f"task {task!r} is not in the registry {sorted(TASKS)}"]
+    held_out = data.get("held_out")
+    if held_out is not None and held_out not in TASKS[task].sentences:
+        problems.append(f"held_out {held_out!r} is not one of the {task} sentences")
     source = Path(data["source"]["folder"])
     if not (source / MANIFEST).exists():
         return [f"source dataset {source} has no {MANIFEST}"]
@@ -92,6 +97,8 @@ def _problems(data: dict) -> list[str]:
             problems.append(f"{file}: task {entry.get('task')!r}, the sidecar's task is {task!r}")
         if entry.get("sentence") not in TASKS[task].sentences:
             problems.append(f"{file}: sentence {entry.get('sentence')!r} is not one of the {task} sentences")
+        if held_out is not None and entry.get("sentence") == held_out:
+            problems.append(f"{file}: sentence is the held-out sentence {held_out!r}")
         if not performs(task, episode):
             problems.append(f"{file}: the episode's arrays do not perform {task!r}")
     return problems
@@ -118,7 +125,7 @@ def check(sidecar_path: Path) -> int:
     return _report(_problems(data), len(data["episodes"]) if _shape_problem(data) is None else 0, str(sidecar_path))
 
 
-def label(dataset: Path, task: str, runs_dir: Path, argv: list[str]) -> int:
+def label(dataset: Path, task: str, runs_dir: Path, argv: list[str], hold_out: int | None = None) -> int:
     started, dataset = time.time(), Path(dataset).resolve()
     try:
         source = read_dataset(dataset)
@@ -126,9 +133,12 @@ def label(dataset: Path, task: str, runs_dir: Path, argv: list[str]) -> int:
         print(f"FAIL: {err}", file=sys.stderr)
         return 1
     entries = [{"file": m["file"], "sha256": m["sha256"], "seed": m["seed"], "task": task,
-                "sentence": sentence_for(task, m["seed"], i)} for i, m in enumerate(source.manifest["episodes"])]
+                "sentence": sentence_for(task, m["seed"], i, hold_out=hold_out)}
+               for i, m in enumerate(source.manifest["episodes"])]
     data = {"format_version": FORMAT_VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "task": task,
             "source": {"folder": str(dataset), "manifest_sha256": _sha256(dataset / MANIFEST)}, "episodes": entries}
+    if hold_out is not None:
+        data["held_out"] = TASKS[task].sentences[hold_out]
     problems = _problems(data)
     if problems:                                    # nothing is written for data that does not perform the task
         return _report(problems, len(entries), f"{dataset} labelled {task!r} (not written)")
@@ -150,13 +160,14 @@ def main(argv=None) -> int:
     lab = sub.add_parser("label", help="write a sidecar with one sentence per episode into a new run folder")
     lab.add_argument("dataset", type=Path)
     lab.add_argument("--task", required=True, choices=sorted(TASKS))
+    lab.add_argument("--hold-out", type=int, choices=range(3), help="sentence index to exclude (0, 1, or 2)")
     lab.add_argument("--runs-dir", type=Path, default=Path("runs"), help="parent of the new run folder (default: runs)")
     chk = sub.add_parser("check", help="exit 0 only if the sidecar holds against its source dataset")
     chk.add_argument("sidecar", type=Path)
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.sidecar)
-    return label(args.dataset, args.task, args.runs_dir, argv)
+    return label(args.dataset, args.task, args.runs_dir, argv, args.hold_out)
 
 
 if __name__ == "__main__":

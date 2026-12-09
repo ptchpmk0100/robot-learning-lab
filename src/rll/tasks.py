@@ -66,9 +66,11 @@ def performs(task: str, episode) -> bool:
     return bool(TASKS[task].performs(episode))
 
 
-def sentence_for(task: str, seed: int, index: int) -> str:
-    """The paraphrase for the episode with this cube `seed` at position `index` of its dataset: fixed by the three
-    values, so labelling the same data twice gives the same sentences."""
-    sentences = TASKS[task].sentences
+def sentence_for(task: str, seed: int, index: int, hold_out: int | None = None) -> str:
+    """The deterministic paraphrase for an episode, optionally excluding one registered sentence by index."""
+    registered = TASKS[task].sentences
+    if hold_out is not None and not (isinstance(hold_out, int) and 0 <= hold_out < len(registered)):
+        raise ValueError(f"hold_out {hold_out!r} is not an index of the {len(registered)} {task} sentences")
+    sentences = registered if hold_out is None else tuple(sentence for i, sentence in enumerate(registered) if i != hold_out)
     rng = np.random.default_rng(np.random.SeedSequence([int(seed), int(index), zlib.crc32(task.encode()), _SENTENCE_STREAM]))
     return sentences[int(rng.integers(len(sentences)))]
