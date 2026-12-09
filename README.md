@@ -1393,3 +1393,22 @@ Khoi ran cell 4 of the notebook on free Colab (a Tesla T4, 15360 MiB): ACT on th
 **What broke.** The result files said `steps_done` 800 and a loss of 2.381 and 2.246 for runs whose logs end at 20000/20000. LeRobot prints plain step numbers below 1000 and `step:19K`, `step:20K` above, and the parser only read plain digits (F11 in `docs/FIXLOG.md`, fix commit `ce8e132`). The 8-step local run never reached 1000. `train_summary.py` now takes steps and final loss from the trainer's own log and notes when the JSON disagrees; the notebook's live step lines never printed for the same reason. Verified (`env -u PYTHONPATH uv run pytest tests/test_colab_train.py tests/test_train_summary.py -q`, exit 0, 79 passed); putting the old pattern back makes two of the new tests fail.
 
 **Limits.** The Colab bundle still holds the old runner and checker, so later runs from it have the same wrong JSON fields (the logs are right, and the local checker reads the logs); its cell 6 would reject them. The training loss is on the training demos only. Peak GPU memory is the number the trainer printed, not an independent measurement.
+
+### S1/A4 core: how the two ACT policies score in the closed loop
+
+Both checkpoints from the section above were scored on development v2 (seeds 40000-40099, 100 episodes, standard scene, paraphrase 0; ACT does not read the sentence), each with the do-nothing and random policies in the same run. Held-out v2 was not touched.
+
+| Task | Policy | Success | 95% interval | Latency p50 / p95 (CPU) |
+|---|---|---|---|---|
+| lift | do-nothing | 0/100 | 0.00-0.04 | 0.00 / 0.00 ms |
+| lift | random | 0/100 | 0.00-0.04 | 0.03 / 0.06 ms |
+| lift | ACT, 100 demos, 20000 steps | 58/100 | 0.48-0.67 | 2.98 / 17.82 ms |
+| place | do-nothing | 0/100 | 0.00-0.04 | 0.00 / 0.00 ms |
+| place | random | 0/100 | 0.00-0.04 | 0.02 / 0.05 ms |
+| place | ACT, 100 demos, 20000 steps | 52/100 | 0.42-0.62 | 2.45 / 15.39 ms |
+
+Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot:<run>/lift_act_100-train/checkpoints/020000/pretrained_model --task lift --paraphrase 0 --scene standard --seeds dev`, exit 0): folder `runs/20261209T162046Z-policy-harness`, null checks pass. The same command with `place` (exit 0): `runs/20261209T162151Z-policy-harness`, null checks pass.
+
+**Against the bars** (`docs/BARS.md`, written before any trained score): the specialist bar is at least 80/100 (an assumed value); neither policy reaches it (58 and 52). The latency bar (p95 at most 50 ms) is met on this CPU; the policy's latency on the T4 or a robot computer is not measured. These are the starting points of the demo-count curve; they are one training seed each, so a 6-point gap between lift and place is inside the intervals.
+
+**Limits.** Why the policies fail is not examined yet (no video or failed-seed analysis). One training seed per point. Place demos come from the scripted expert, lift demos from human webcam teleop with grasp assist, so the two tasks' scores do not measure the same kind of demonstrator.
