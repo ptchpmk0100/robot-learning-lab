@@ -40,6 +40,7 @@ Each result and the command that prints it are in the section linked.
 | P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.187 px); marker tracking passes two of the three bars its command gates on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
+| S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
 
 ## Stress suite (A1)
 
@@ -1240,3 +1241,26 @@ What this does not say, and limits:
   has not been loaded through it. With several image inputs the real one is named with `--camera-key`.
 - **Latency** is the round trip of the call, including the pipe, on this machine's CPU, not a deployment figure. A server that hangs hangs the harness (no timeout).
 - The harness reads the seed block's flag as `--seeds held-out --checkpoint LABEL`; the local plan wrote it as `--held-out LABEL`.
+
+## Dataset card (S1/A1c)
+
+`docs/DATASET.md` says what the three demonstration datasets are: 100 human lift demos (with images), 798 transformed lift copies
+and 100 scripted-expert place demos, with sizes, features, the 20 steps per second, sentences, seeds, limits and who made each set.
+The lift demos were recorded by a human through the webcam with a grasp assist; the place demos were not. They come from
+`rll.place_demos`, a scripted expert. `tools/check_dataset_card.py` compares each number in the card with separate files of the export
+(`info.json`, the data parquet, the timestamps, the sidecar and the K1 tasks file), so an export that disagrees with itself also fails.
+
+```
+env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export
+env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q
+```
+
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export`, exit 0):
+`PASS: 30 fields matched in 3 export(s)`. With the 16075 in the card changed to 16076 the same command prints the mismatch and exits 1,
+verified (`sed 's/| 16075 |/| 16076 |/' docs/DATASET.md` saved as a copy and checked with the same exports, exit 1).
+The tests cover each field hand-edited, a changed sentence list, a row without an export and an export without a row, an export whose
+own files disagree, a seed at or above 10000, and a missing or damaged card, `info.json`, parquet, sidecar and K1 file, each ending in
+FAIL and exit 1 with no traceback: verified (`env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q`, exit 0, 46 passed).
+
+**Limits.** The exports live under `runs/`, which is not committed, so the check runs on this machine only; the tests build small exports of
+their own. The license line in the card says none is granted and asks for your choice. Only the human lift demos have images.
