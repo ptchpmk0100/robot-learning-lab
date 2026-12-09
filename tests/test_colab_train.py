@@ -169,3 +169,16 @@ def test_the_policy_gets_only_the_state_and_the_camera_never_the_cube_pose(tmp_p
     assert features["observation.images.policy"] == {"type": "VISUAL", "shape": [3, 96, 128]}
     assert _json.loads(outputs.split("=", 1)[1]) == {"action": {"type": "ACTION", "shape": [6]}}
     assert "environment_state" not in " ".join(args)
+
+
+def test_other_progress_bars_do_not_count_as_training_steps():
+    """F13: a failed SmolVLA run reported steps=489/2000 because "Loading weights 489/489 [" was read as the last bar."""
+    module = load_module()
+    log = (
+        "Loading weights: 100%|██████████| 489/489 [00:02<00:00, 200.1it/s]\n"
+        "Training:   5%|▌         | 100/2000 [05:41<1:42:47,  3.25s/step]INFO 2026-12-09 21:23:22 ot_train.py:894 "
+        "step:100 smpl:800 loss:0.813 step_s:3.410 mem_gb:3.10\n"
+        "Fetching 12 files: 100%|██████████| 12/12 [00:01<00:00,  9.0it/s]\n"
+    )
+    assert module.parse_log(log)["steps_done"] == 100
+    assert module.parse_log("Loading weights: 100%|██████████| 489/489 [00:02<00:00]\n")["steps_done"] == 0

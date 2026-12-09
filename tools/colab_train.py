@@ -21,7 +21,8 @@ INPUT_FEATURES = {"observation.state": {"type": "STATE", "shape": [6]},
 OUTPUT_FEATURES = {"action": {"type": "ACTION", "shape": [6]}}
 # LeRobot prints step:800 below a thousand and step:19K, step:20K from a thousand up (F11).
 _STEP_LINE = re.compile(r"\bstep:(\d+(?:\.\d+)?)([KM]?)(?![\w.])")
-_PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+# Only the trainer's own bar: other tqdm bars (weight loading 489/489, file fetching) must not count as steps (F13).
+_PROGRESS = re.compile(r"Training:[^\r\n]*?(\d+)/(\d+) \[")
 _SCALE = {"": 1, "K": 1_000, "M": 1_000_000}
 _NUMBER = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
 
