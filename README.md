@@ -1304,8 +1304,7 @@ env -u PYTHONPATH uv run pytest tests/test_check_diagram.py -q
 ```
 
 **Result**, verified (`env -u PYTHONPATH uv run python tools/check_diagram.py docs/ARCHITECTURE.md`, exit 0): `PASS: 22 citation(s) matched`.
-With `PipePolicy` changed to `PipePolicyX` in a copy it prints that the name does not occur in `src/rll/pipe_policy.py` and exits 1, verified
-(`env -u PYTHONPATH uv run python tools/check_diagram.py` on that copy, exit 1). The tests cover a missing path, a missing name, a name that is only a prefix of a real one,
+With `PipePolicy` changed to `PipePolicyX` in a copy it prints that the name does not occur in `src/rll/pipe_policy.py`: verified (`env -u PYTHONPATH uv run python tools/check_diagram.py <copy>`, exit 1). The tests cover a missing path, a missing name, a name that is only a prefix of a real one,
 each required part removed in turn, an undeclared edge end, a node with no edge, a bad blocks row, a path that climbs out of the repository, and a missing or empty document:
 verified (`env -u PYTHONPATH uv run pytest tests/test_check_diagram.py -q`, exit 0, 22 passed).
 
