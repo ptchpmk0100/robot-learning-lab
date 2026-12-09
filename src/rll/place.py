@@ -12,7 +12,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 import teleop_il.env as _foundation
-from teleop_il.env import CUBE_HALF, SPAWN_X, SPAWN_Y, Env
+from teleop_il.env import CUBE_HALF, IMAGE_SIZE, POLICY_CAMERA, SPAWN_X, SPAWN_Y, Env
 
 TOLERANCE = 0.02             # metres, cube centre to target centre in x and y (half the cube's edge)
 MIN_SEPARATION = 0.08        # metres, target centre to cube centre at the start
@@ -62,6 +62,24 @@ class PlaceEnv(Env):
 
     def _obs(self) -> dict:
         return {**super()._obs(), "target_xy": self._target.copy()}
+
+    def render(self, height: int = IMAGE_SIZE[0], width: int = IMAGE_SIZE[1]) -> np.ndarray:
+        """The policy camera's view, with the marker where this episode's target is.
+
+        The foundation's render draws a scratch copy of the state that carries qpos and qvel only. The marker is a mocap body,
+        so its position lives in `mocap_pos`, not in qpos: the foundation's copy kept the model's default marker position (and
+        so showed no marker where the target is). Same steps as the foundation's render, plus the mocap copy (S1/A2 FIX)."""
+        key = (height, width)
+        if getattr(self, "_renderer_key", None) != key:
+            self._renderer = mujoco.Renderer(self.model, height, width)
+            self._renderer_key = key
+            self._render_data = mujoco.MjData(self.model)
+        d = self._render_data
+        d.qpos[:], d.qvel[:] = self.data.qpos, self.data.qvel
+        d.mocap_pos[:], d.mocap_quat[:] = self.data.mocap_pos, self.data.mocap_quat
+        mujoco.mj_forward(self.model, d)
+        self._renderer.update_scene(d, camera=POLICY_CAMERA)
+        return self._renderer.render().copy()
 
     def reset(self, seed: int) -> dict:
         obs = super().reset(seed)

@@ -157,3 +157,31 @@ def test_a_snapshot_restores_the_target_and_the_success_progress(env):
     for _ in range(15):
         env.step(arm)
     assert env.success()
+
+
+# --- S1/A2 FIX: the image a policy sees must show the target marker, where this episode's target is -----------------
+
+def _blue_pixels(image):
+    r, g, b = (image[..., i].astype(int) for i in range(3))
+    return (b > r + 60) & (b > g + 40)
+
+
+def test_the_rendered_image_shows_the_marker_at_this_episodes_target():
+    env = PlaceEnv()
+    env.reset(seed=5000)
+    first = env.render()
+    assert _blue_pixels(first).sum() > 5, "no marker in the policy camera image"
+    env.reset(seed=5001)                                    # a different target
+    second = env.render()
+    assert _blue_pixels(second).sum() > 5
+    a, b = np.argwhere(_blue_pixels(first)).mean(axis=0), np.argwhere(_blue_pixels(second)).mean(axis=0)
+    assert np.abs(a - b).max() > 2, "the marker did not move in the image when the target moved"
+
+
+def test_the_marker_in_the_image_follows_the_target_without_a_reset():
+    env = PlaceEnv()
+    env.reset(seed=5000)
+    before = env.render()
+    env._set_target(env.target_xy + np.array([0.0, 0.05]))      # the same scene, the target moved
+    after = env.render()
+    assert (np.abs(before.astype(int) - after.astype(int)) > 2).any()
