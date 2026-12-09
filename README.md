@@ -39,6 +39,7 @@ Each result and the command that prints it are in the section linked.
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
 | P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.187 px); marker tracking passes two of the three bars its command gates on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
+| S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 
 ## Stress suite (A1)
 
@@ -1197,3 +1198,45 @@ The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_spike_summar
 
 What this does not say: that any of these policies learns the task (the losses in the logs are not an evaluation), how the policies compare in success on held-out
 seeds (that is S1/A2 onward), or anything about a longer run. Place demos have no image export yet, so only lift was used.
+
+## Policy harness (S1/A2)
+
+One command scores a policy that sees the policy-camera image, the six joint positions and a sentence, in the closed loop, and reads success
+from the simulator, never from the policy. A cell is one policy on one task (lift or place), one of the three paraphrases of that task's
+sentence and one scene (a stress condition of the stress suite; place has only the standard scene), over the 100 development v2 seeds (40000-40099).
+Code: `src/rll/policy_harness.py` (the command), `src/rll/pipe_policy.py` and `src/rll/policy_wire.py` (a policy in another process), and
+`tools/lerobot_policy_server.py` (loads a LeRobot checkpoint in `tools/lerobot_check`, because LeRobot needs numpy below 2.3 and this project runs 2.5).
+
+```
+env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy expert --task lift --task place --paraphrase all
+env -u PYTHONPATH uv run python -m rll.policy_harness score --policy lerobot:<checkpoint folder> --task lift --video <seed>
+```
+
+Policies: `do-nothing`, `random`, `expert` (the scripted expert of the task, a reference row), `lerobot:<pretrained_model folder>` and `pipe:<command>` (any server
+that speaks the wire format). Every run writes a new folder under `runs/` with `result.json` (per cell: successes, 95% interval, failed seeds, latency of the
+policy call at the 50th and 95th percentile), `table.txt` and, for `--video SEED`, one clip per seed (the policy camera view enlarged three times, labelled
+from the simulator's success flag at the end of the episode). The null checks run on every task and scene asked for and their counts are printed.
+
+**Result**, verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy expert --task lift --task place --paraphrase all`, exit 0, `runs/20261209T120118Z-policy-harness`):
+do-nothing 0/100 and random 0/100 in all six cells; the scripted expert 100/100 in all six cells; the printed null lines read `do-nothing 0/100, random 0/100` for lift and for place.
+No trained LeRobot policy has been scored yet: that is S1/A4. The harness has been run on a LeRobot ACT checkpoint with random weights, which tests the path from a
+checkpoint folder to six joint targets and says nothing about a policy.
+
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_policy_harness.py tests/test_pipe_policy.py -q`, exit 0, 55 passed) and, for the real adapter,
+verified (`env -u PYTHONPATH uv run pytest tests/test_lerobot_policy_server.py -q`, exit 0, 4 passed; they start the second environment each time).
+They cover: the score equals the foundation's `evaluate` on the same seeds; place counts placing, not lifting; the policy gets the sentence of the chosen paraphrase;
+an image only when it asks; a failing null check (do-nothing, and random alone) exits 1; held-out seeds refused without a named checkpoint; two policies of one kind do not
+overwrite each other's videos; a request that cannot be run, a server that dies or sends garbage, a folder that is not a checkpoint and a LoRA adapter folder each print FAIL and exit 1 with no
+traceback and no run folder.
+
+What this does not say, and limits:
+- **Seeds.** `--seeds held-out` (held-out v2, 30000-30099) needs `--checkpoint LABEL` and is written into the result; nothing stops a second held-out run, and the null checks also run on those seeds.
+  The rule for how many times (S1/A3) is not written yet.
+- **Scenes.** The `noise` and `delay` scenes corrupt only the cube pose that a state policy reads; for a policy that reads the image and the joints they equal the standard scene
+  (tested: `test_the_noise_and_delay_scenes_do_not_change_what_an_image_policy_sees_but_do_change_the_cube_pose`).
+- **Rendering is not bit-for-bit repeatable.** On EGL two renders of one state differ by one gray level at a few pixels, verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/render_repeatability.py`, exit 0): in two runs, 7 and 9 of 20 renders on one renderer differed from the first, by at most 1 gray level, at most 17 and 28 pixels;
+  20 fresh environments did not differ in either run. An image policy's action can therefore differ slightly between runs, and the image tests allow 2 gray levels.
+- **Checkpoints.** The server loads a LeRobot folder with a config, weights and the saved processors. A LoRA adapter folder is refused by name, not loaded; a full SmolVLA checkpoint
+  has not been loaded through it. With several image inputs the real one is named with `--camera-key`.
+- **Latency** is the round trip of the call, including the pipe, on this machine's CPU, not a deployment figure. A server that hangs hangs the harness (no timeout).
+- The harness reads the seed block's flag as `--seeds held-out --checkpoint LABEL`; the local plan wrote it as `--held-out LABEL`.
