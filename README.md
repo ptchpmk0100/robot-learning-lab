@@ -43,6 +43,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 30 fields matched in 3 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
 | S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 7 fixes from the repo's FIX commits checked (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 | S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
+| S1/A3 | Bars, seeds, data-efficiency points, parameter-study rows and the held-out rule, declared before any trained policy is scored | DECLARED: `docs/BARS.md` committed; `tools/check_bars_first.py` exits 0 and would exit 1 for an older score folder | [Bars first](#bars-first-s1a3) |
 
 ## Stress suite (A1)
 
@@ -1311,3 +1312,21 @@ verified (`env -u PYTHONPATH uv run pytest tests/test_check_diagram.py -q`, exit
 **Limits.** The block names are checked in `tools/lerobot_check/.venv`, which is not committed, so that table is checked only on a machine that ran `uv sync` there.
 The check proves the cited names exist, not that the arrows describe the code correctly, and the Mermaid block was not rendered by a Mermaid tool here (none is installed),
 so the drawing is unverified beyond the parse the checker does.
+
+## Bars first (S1/A3)
+
+`docs/BARS.md` says, before any trained policy is scored: the seed blocks (development v2 for every choice, held-out v2 once per final configuration),
+the bars (nulls, at least 80 of 100 for a specialist, p95 latency at most 50 ms, a 20-point wording gap reported as a failure, the sequential test for "matches"),
+the data-efficiency points, at most three parameter-study rows, the two held-out paraphrases and the held-out use rule. Several numbers are assumed, not measured, and the file says which.
+`tools/check_bars_first.py` fails if a run folder that scored a trained policy is older than the first commit of that file, so the order is in git, not in a promise.
+
+```
+env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md
+env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q
+```
+
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): see the commit that adds the file; at that time no folder has scored a trained policy.
+The tests cover a scored folder older than the bars, UTC comparison across time zones, a back-dated later edit, each of the six sections missing or empty, an uncommitted file, and malformed result files:
+verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 30 passed).
+
+**Limits.** The bars were approved by Khoi's instruction to proceed on the recommended values, not after a line-by-line review. The folder's age is the stamp in its name, which a hand-made folder could fake.
