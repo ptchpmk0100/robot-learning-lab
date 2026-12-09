@@ -1325,8 +1325,8 @@ env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md
 env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): see the commit that adds the file; at that time no folder has scored a trained policy.
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): `PASS: ... 0 trained-policy scoring folder(s), none older`; no folder has scored a trained policy yet.
 The tests cover a scored folder older than the bars, UTC comparison across time zones, a back-dated later edit, each of the six sections missing or empty, an uncommitted file, and malformed result files:
-verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 30 passed).
+verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 31 passed).
 
 **Limits.** The bars were approved by Khoi's instruction to proceed on the recommended values, not after a line-by-line review. The folder's age is the stamp in its name, which a hand-made folder could fake.

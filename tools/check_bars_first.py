@@ -76,6 +76,8 @@ def trained_policies(result: Path) -> list[str]:
         data = json.loads(result.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise BarsError(f"cannot read {result}: {e}") from e
+    if isinstance(data, dict) and "cells" not in data:
+        return []       # another kind of result (stress scores, a gate): it scores no policy through the harness
     cells = data.get("cells") if isinstance(data, dict) else None
     if not isinstance(cells, list) or not all(isinstance(c, dict) and isinstance(c.get("policy"), str) for c in cells):
         raise BarsError(f"{result}: 'cells' must be a list of objects that each name a policy")

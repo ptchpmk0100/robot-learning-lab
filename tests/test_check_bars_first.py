@@ -155,6 +155,15 @@ def test_a_malformed_result_file_fails(repo, content):
     _clean_fail(run(repo, path))
 
 
+def test_a_result_file_of_another_kind_is_not_a_scoring_folder(repo):
+    """The real runs/ folder holds 53 result.json files with no 'cells' (stress scores, gates, ...): they score no policy here."""
+    path = commit_bars(repo)
+    folder = repo / "runs" / "20261109T090000Z-stress-scores"
+    folder.mkdir()
+    (folder / "result.json").write_text(json.dumps({"seeds": [1], "passed": True}))
+    assert run(repo, path).returncode == 0
+
+
 def test_a_result_folder_whose_name_has_no_timestamp_fails(repo):
     path = commit_bars(repo)
     folder = repo / "runs" / "scratch-policy-harness"
