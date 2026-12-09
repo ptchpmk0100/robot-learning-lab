@@ -67,15 +67,24 @@ def strengthen(condition: Condition, reference_solve: Callable[[Condition], Eval
         current, raises = current.raised(PUSH_RAISE_FACTOR), raises + 1
 
 
-def null_problems(env, seeds, wrap=lambda policy: policy) -> list[str]:
-    """Do-nothing and random policies on `env` over `seeds`; an empty list means the harness is trustworthy. `wrap` is
-    applied to each null policy, to check a path (a filter, say) that sits between a policy and the environment."""
-    n = len(seeds)
-    problems = []
+def null_counts(env, seeds, wrap=lambda policy: policy) -> tuple[int, int]:
+    """(do-nothing successes, random successes) on `env` over `seeds`. `wrap` is applied to each null policy, to check a
+    path (a filter, say) that sits between a policy and the environment."""
     hold = evaluate(wrap(HoldPolicy()), seeds=seeds, env=env)
-    if hold.successes > NULL_HOLD_PER_100 * n // 100:
-        problems.append(f"do-nothing policy succeeded {hold.successes}/{n}")
     rand = evaluate(wrap(RandomPolicy(*env.action_bounds, seed=0)), seeds=seeds, env=env)
-    if rand.successes > NULL_RANDOM_PER_100 * n // 100:
-        problems.append(f"random policy succeeded {rand.successes}/{n}")
+    return hold.successes, rand.successes
+
+
+def null_verdict(n: int, hold: int, rand: int) -> list[str]:
+    """The problems in the counts of `null_counts` over `n` seeds; an empty list means the harness is trustworthy."""
+    problems = []
+    if hold > NULL_HOLD_PER_100 * n // 100:
+        problems.append(f"do-nothing policy succeeded {hold}/{n}")
+    if rand > NULL_RANDOM_PER_100 * n // 100:
+        problems.append(f"random policy succeeded {rand}/{n}")
     return problems
+
+
+def null_problems(env, seeds, wrap=lambda policy: policy) -> list[str]:
+    """Do-nothing and random policies on `env` over `seeds`; an empty list means the harness is trustworthy."""
+    return null_verdict(len(seeds), *null_counts(env, seeds, wrap))
