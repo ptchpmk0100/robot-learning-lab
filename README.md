@@ -1271,7 +1271,7 @@ their own. The license line in the card says none is granted and asks for your c
 ## Failure and fix log (S1/A7c)
 
 `docs/FIXLOG.md` lists what broke and what fixed it: symptom, evidence, cause, fix commit and the command that checks it again. It starts
-with the seven FIX commits already in the history (S1/A2, A3, A2, P1 twice, O2 twice) and gets a row whenever a fix is made.
+with the seven FIX commits already in the history (S1/A2, A3, A2, P1 twice, O2 twice), then every later fix (F8 on), and gets a row whenever a fix is made.
 `tools/check_fixlog.py` reads it against git: the commit must exist (`git cat-file -e`) and be in the history of HEAD, the evidence paths and
 the re-check files must exist, and the fix commit must have changed a file the re-check names, so a fix with no test behind it shows up.
 
