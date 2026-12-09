@@ -4,8 +4,10 @@ policy: LeRobot loads the folder, the harness's image, state and sentence reach 
 back and the run is scored from simulator state. The image scale (uint8 / 255, channels first) is the one the N1 round-trip
 check (`tools/lerobot_check/check_roundtrip.py`) verifies against LeRobot's own loader."""
 import json
+import os
 import shutil
 import subprocess
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,9 @@ from rll.seeds import DEV_V2
 pytestmark = pytest.mark.slow
 ROOT = Path(__file__).resolve().parents[1]
 FEW = DEV_V2[:2]
+# A real fine-tuned SmolVLA LoRA checkpoint (a 2-step local run of tools/kaggle_smolvla.py's recipe); set RLL_SMOLVLA_ADAPTER to its
+# pretrained_model folder to run the two tests that need it.
+MEASURED = Path(os.environ.get("RLL_SMOLVLA_ADAPTER", "/nonexistent-set-RLL_SMOLVLA_ADAPTER"))
 
 
 @pytest.fixture(scope="module")
@@ -47,12 +52,34 @@ def test_a_folder_that_is_not_a_lerobot_checkpoint_is_a_FAIL_with_the_servers_re
     assert [p.name for p in tmp_path.iterdir()] == ["empty"]                      # no run folder was written
 
 
-def test_a_lora_adapter_folder_is_refused_by_name_not_loaded_wrongly(tmp_path, checkpoint, capfd):
+def test_an_adapter_without_a_base_model_is_a_FAIL_with_the_reason(tmp_path, checkpoint, capfd):
     adapter = tmp_path / "adapter"
     shutil.copytree(checkpoint, adapter)
     (adapter / "adapter_config.json").write_text("{}")
     code = _score(tmp_path, "--policy", f"lerobot:{adapter}", "--task", "lift")
-    assert code == 1 and "holds a LoRA adapter" in capfd.readouterr().err
+    captured = capfd.readouterr()
+    assert code == 1 and "base_model_name_or_path" in captured.err
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_garbled_adapter_config_is_a_FAIL_without_a_traceback(tmp_path, checkpoint, capfd):
+    adapter = tmp_path / "adapter"
+    shutil.copytree(checkpoint, adapter)
+    (adapter / "adapter_config.json").write_text("{not json")
+    code = _score(tmp_path, "--policy", f"lerobot:{adapter}", "--task", "lift")
+    captured = capfd.readouterr()
+    assert code == 1 and "adapter_config.json" in captured.err
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_adapter_weights_without_adapter_config_are_a_FAIL_with_the_reason(tmp_path, checkpoint, capfd):
+    adapter = tmp_path / "adapter"
+    shutil.copytree(checkpoint, adapter)
+    (adapter / "adapter_model.safetensors").write_bytes(b"not used")
+    code = _score(tmp_path, "--policy", f"lerobot:{adapter}", "--task", "lift")
+    captured = capfd.readouterr()
+    assert code == 1 and "adapter_model.safetensors" in captured.err and "adapter_config.json" in captured.err
+    assert "Traceback" not in captured.out + captured.err
 
 
 def test_a_config_json_that_is_not_json_is_a_FAIL_not_a_harness_traceback(tmp_path, checkpoint, capfd):
@@ -80,3 +107,48 @@ def test_a_checkpoint_trained_on_a_gpu_loads_where_there_is_none(tmp_path, check
     runs.mkdir()
     code = h.main(["score", "--runs-dir", str(runs), "--policy", f"lerobot:{copy}", "--task", "lift"], seed_blocks={"dev": FEW})
     assert code == 0
+
+
+@pytest.mark.skipif(not MEASURED.is_dir(), reason="measured SmolVLA adapter checkpoint is not present")
+def test_the_measured_smolvla_adapter_is_scored_through_the_harness(tmp_path):
+    code = _score(tmp_path, "--policy", f"lerobot:{MEASURED}", "--task", "lift")
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    (cell,) = result["cells"]
+    assert code == 0 and cell["n"] == 2 and cell["latency_ms"]["calls"] > 0
+
+
+@pytest.mark.skipif(not MEASURED.is_dir(), reason="measured SmolVLA adapter checkpoint is not present")
+def test_the_measured_adapter_is_deterministic_when_torch_is_seeded_before_each_chunk():
+    script = textwrap.dedent(f"""
+        import importlib.util, sys, time
+        from pathlib import Path
+        import torch
+        server_path = Path({str(ROOT / 'tools' / 'lerobot_policy_server.py')!r})
+        spec = importlib.util.spec_from_file_location('server', server_path)
+        server = importlib.util.module_from_spec(spec)
+        sys.modules['server'] = server
+        spec.loader.exec_module(server)
+        torch_module, policy, pre, post, camera_key, state_key = server.load({str(MEASURED)!r}, None, 'cpu')
+        batch = {{state_key: torch.zeros(6), camera_key: torch.zeros(3, 96, 128),
+                  'task': 'Pick up the green cube and lift it.'}}
+        actions, seconds = [], []
+        for _ in range(2):
+            policy.reset()
+            torch.manual_seed(123)
+            started = time.perf_counter()
+            with torch.no_grad():
+                actions.append(post(policy.select_action(pre(batch))).detach().cpu())
+            seconds.append(time.perf_counter() - started)
+        difference = torch.max(torch.abs(actions[0] - actions[1])).item()
+        print(f'DETERMINISM_MAX_DIFF={{difference}}')
+        print(f'CHUNK_SECONDS={{seconds[0]}}')
+        assert difference == 0.0
+    """)
+    result = subprocess.run(
+        ["env", "-u", "PYTHONPATH", "uv", "run", "--project", str(ROOT / "tools" / "lerobot_check"),
+         "python", "-c", script],
+        env={**__import__("os").environ, "HF_HUB_OFFLINE": "1"}, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DETERMINISM_MAX_DIFF=0.0" in result.stdout

@@ -3,7 +3,8 @@ state and a sentence (S1/A2). One cell is one policy on one task (lift or place)
 scene (a stress condition), over a seed block. Success is read from MuJoCo state, never from the policy's output.
 
 Policies: `do-nothing`, `random`, `expert` (the scripted expert of the task, a reference row), `lerobot:CHECKPOINT_DIR` (a
-LeRobot policy, run in `tools/lerobot_check` through a pipe because LeRobot needs numpy<2.3) and `pipe:COMMAND` (any server
+LeRobot policy on CPU), `lerobot-cuda:CHECKPOINT_DIR` (the same policy on CUDA, both run in `tools/lerobot_check` through a
+pipe because LeRobot needs numpy<2.3) and `pipe:COMMAND` (any server
 that speaks `rll.policy_wire`). Seeds: `--seeds dev` (development v2, 40000-40099, the default) or `--seeds held-out`
 (held-out v2, 30000-30099), which needs `--checkpoint LABEL`, is recorded in the result, and runs the null checks on the
 held-out seeds too. The null checks (do-nothing 0 of 100, random at most 2 of 100) run on every (task, scene) asked for and
@@ -187,7 +188,7 @@ def parse_policy(spec: str) -> tuple[str, str]:
     if spec in BUILT_IN:
         return spec, ""
     kind, _, rest = spec.partition(":")
-    if kind == "lerobot" and rest:
+    if kind in ("lerobot", "lerobot-cuda") and rest:
         if not Path(rest).is_dir():
             raise HarnessError(f"no checkpoint folder {rest!r}")
         return kind, rest
@@ -199,14 +200,17 @@ def parse_policy(spec: str) -> tuple[str, str]:
         if not words:
             raise HarnessError("no command after 'pipe:'")
         return kind, rest
-    raise HarnessError(f"unknown policy {spec!r}; use do-nothing, random, expert, lerobot:CHECKPOINT_DIR or pipe:COMMAND")
+    raise HarnessError(f"unknown policy {spec!r}; use do-nothing, random, expert, lerobot:CHECKPOINT_DIR, "
+                       "lerobot-cuda:CHECKPOINT_DIR or pipe:COMMAND")
 
 
 def _server_command(kind: str, rest: str) -> list[str]:
     if kind == "pipe":
         return shlex.split(rest)
+    device = "cuda" if kind == "lerobot-cuda" else "cpu"
     return ["env", "-u", "PYTHONPATH", "uv", "run", "--project", str(REPO / "tools" / "lerobot_check"), "python",
-            str(REPO / "tools" / "lerobot_policy_server.py"), "--checkpoint", str(Path(rest).resolve())]
+            str(REPO / "tools" / "lerobot_policy_server.py"), "--checkpoint", str(Path(rest).resolve()),
+            "--device", device]
 
 
 class _Policies:
@@ -246,7 +250,8 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     score = sub.add_parser("score", help="score policies on tasks, sentences and scenes")
     score.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
-    score.add_argument("--policy", action="append", default=[], help="repeatable: do-nothing, random, expert, lerobot:DIR, pipe:COMMAND")
+    score.add_argument("--policy", action="append", default=[],
+                       help="repeatable: do-nothing, random, expert, lerobot:DIR, lerobot-cuda:DIR, pipe:COMMAND")
     score.add_argument("--task", action="append", default=[], help="lift or place, repeatable (default: both)")
     score.add_argument("--paraphrase", action="append", default=[], help="0, 1, 2 or all, repeatable (default: 0)")
     score.add_argument("--scene", action="append", default=[], help="a stress condition, repeatable (default: standard)")
@@ -274,7 +279,8 @@ class Plan:
 def _plan(args, seed_blocks) -> Plan:
     """Everything that can be refused is refused here, before a policy starts or a folder is made."""
     if not args.policy:
-        raise HarnessError("--policy is needed (do-nothing, random, expert, lerobot:CHECKPOINT_DIR or pipe:COMMAND)")
+        raise HarnessError("--policy is needed (do-nothing, random, expert, lerobot:CHECKPOINT_DIR, "
+                           "lerobot-cuda:CHECKPOINT_DIR or pipe:COMMAND)")
     for spec in args.policy:
         parse_policy(spec)
     if args.seeds not in seed_blocks:

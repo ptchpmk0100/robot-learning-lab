@@ -1,5 +1,5 @@
 """A LeRobot policy served over a pipe to the harness (S1/A2). Run it in the LeRobot environment, as `rll.policy_harness`
-does for `--policy lerobot:CHECKPOINT_DIR`:
+does for `--policy lerobot:CHECKPOINT_DIR` (CPU) or `--policy lerobot-cuda:CHECKPOINT_DIR`:
 
     env -u PYTHONPATH uv run --project tools/lerobot_check python tools/lerobot_policy_server.py --checkpoint DIR
 
@@ -45,39 +45,102 @@ def device_overrides(folder: Path, device: str) -> dict:
     return {}
 
 
-def load(checkpoint: str, camera_key: str | None):
+def read_rename_map(folder: Path) -> dict[str, str]:
+    """Return the saved observation rename map, or no renames when the processor file cannot describe one."""
+    try:
+        steps = json.loads((Path(folder) / "policy_preprocessor.json").read_text()).get("steps", [])
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(steps, list):
+        return {}
+    for step in steps:
+        if not isinstance(step, dict) or step.get("registry_name") != "rename_observations_processor":
+            continue
+        config = step.get("config")
+        rename_map = config.get("rename_map") if isinstance(config, dict) else None
+        if not isinstance(rename_map, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                       for k, v in rename_map.items()):
+            return {}
+        return rename_map
+    return {}
+
+
+def resolve_camera_key(image_features: list[str], rename_map: dict[str, str], camera_key: str | None) -> str:
+    """Choose the source observation key the server feeds before the saved preprocessor applies its renames."""
+    images = list(image_features)
+    image_set = set(images)
+    rename_sources = [source for source, target in rename_map.items() if target in image_set]
+    choices = list(dict.fromkeys([*images, *rename_sources]))
+    if camera_key is not None:
+        if camera_key in choices:
+            return camera_key
+        raise SystemExit(f"--camera-key {camera_key!r} is not valid; valid choices are {choices}")
+    if len(rename_sources) == 1:
+        return rename_sources[0]
+    if len(images) == 1:
+        return images[0]
+    raise SystemExit(f"the policy camera is ambiguous; use --camera-key with one of {choices}")
+
+
+def read_adapter_base(folder: Path) -> str:
+    """The base model a LoRA adapter was trained on (adapter_config.json, `base_model_name_or_path`). A missing or unusable file
+    ends the server with the reason, never a wrong load."""
+    path = Path(folder) / "adapter_config.json"
+    try:
+        config = json.loads(path.read_text())
+    except (OSError, ValueError) as err:
+        raise SystemExit(f"{path} cannot be read as JSON ({type(err).__name__}): the adapter cannot be loaded") from None
+    base = config.get("base_model_name_or_path") if isinstance(config, dict) else None
+    if not isinstance(base, str) or not base:
+        raise SystemExit(f"{path} has no base_model_name_or_path: the base model the adapter was trained on is unknown")
+    return base
+
+
+def check_adapter_files(folder: Path) -> None:
+    folder = Path(folder)
+    if (folder / "adapter_model.safetensors").is_file() and not (folder / "adapter_config.json").is_file():
+        raise SystemExit(f"{folder} has adapter_model.safetensors but no adapter_config.json: not a loadable LoRA adapter")
+
+
+def load(checkpoint: str, camera_key: str | None, device: str = "cpu"):
     import torch
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import get_policy_class, make_pre_post_processors
 
     folder = Path(checkpoint)
+    if device == "cuda" and not torch.cuda.is_available():
+        raise SystemExit("--device cuda was requested, but CUDA is not available")
     if not (folder / "config.json").is_file():
         raise SystemExit(f"{folder} has no config.json: it is not a LeRobot pretrained_model folder")
-    if (folder / "adapter_config.json").is_file():
-        raise SystemExit(f"{folder} holds a LoRA adapter, which this server does not load yet")
+    check_adapter_files(folder)
     cfg = PreTrainedConfig.from_pretrained(str(folder))
-    cfg.device = "cuda" if torch.cuda.is_available() else "cpu"
-    policy = get_policy_class(cfg.type).from_pretrained(str(folder), config=cfg)
+    cfg.device = device
+    if (folder / "adapter_config.json").is_file():
+        # A LoRA run saves only the adapter. The base policy is built from the model it was trained on, then the adapter is
+        # applied and left UNMERGED, as LeRobot itself runs one (a merge differs only by float rounding, but nothing needs it).
+        # SmolVLA draws fresh flow-matching noise per chunk: two calls differ unless torch is seeded before each.
+        from peft import PeftConfig, PeftModel
+        base = read_adapter_base(folder)
+        policy = get_policy_class(cfg.type).from_pretrained(base, config=cfg)
+        policy = PeftModel.from_pretrained(policy, str(folder), config=PeftConfig.from_pretrained(str(folder)),
+                                           is_trainable=False)
+    else:
+        policy = get_policy_class(cfg.type).from_pretrained(str(folder), config=cfg)
     policy.eval()
     pre, post = make_pre_post_processors(cfg, pretrained_path=str(folder), **device_overrides(folder, cfg.device))
     images = list(cfg.image_features)
-    if camera_key is None:
-        if len(images) != 1:
-            raise SystemExit(f"the policy has {len(images)} image inputs ({images}); name the real one with --camera-key")
-        camera_key = images[0]
-    elif camera_key not in images:
-        raise SystemExit(f"--camera-key {camera_key!r} is not an image input of the policy ({images})")
+    camera_key = resolve_camera_key(images, read_rename_map(folder), camera_key)
     state_keys = [k for k, f in cfg.input_features.items() if f.type.name == "STATE"]
     if len(state_keys) != 1:
         raise SystemExit(f"expected one state input, the policy has {state_keys}")
     return torch, policy, pre, post, camera_key, state_keys[0]
 
 
-def serve(checkpoint: str, camera_key: str | None) -> int:
+def serve(checkpoint: str, camera_key: str | None, device: str = "cpu") -> int:
     import numpy as np
 
     stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
-    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key)
+    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device)
     stdin = sys.stdin.buffer
     while True:
         payload = wire.read_frame(stdin)
@@ -106,8 +169,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--camera-key", default=None)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
-    return serve(args.checkpoint, args.camera_key)
+    return serve(args.checkpoint, args.camera_key, args.device)
 
 
 if __name__ == "__main__":

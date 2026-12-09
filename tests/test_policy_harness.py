@@ -232,6 +232,24 @@ def test_a_policy_served_through_a_pipe_is_scored_like_any_other(tmp_path):
     assert code == 0 and cells[0]["successes"] == 0 and cells[0]["latency_ms"]["calls"] > 0
 
 
+def test_lerobot_policy_specs_choose_cpu_by_default_and_cuda_only_when_named(tmp_path):
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    cpu_kind, cpu_path = h.parse_policy(f"lerobot:{checkpoint}")
+    cuda_kind, cuda_path = h.parse_policy(f"lerobot-cuda:{checkpoint}")
+    assert cpu_kind == "lerobot" and cpu_path == str(checkpoint)
+    assert cuda_kind == "lerobot-cuda" and cuda_path == str(checkpoint)
+    assert h._server_command(cpu_kind, cpu_path)[-2:] == ["--device", "cpu"]
+    assert h._server_command(cuda_kind, cuda_path)[-2:] == ["--device", "cuda"]
+
+
+def test_an_unknown_lerobot_prefix_is_refused_and_the_choices_name_both_devices(tmp_path):
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    with pytest.raises(h.HarnessError, match="lerobot-cuda:CHECKPOINT_DIR"):
+        h.parse_policy(f"lerobot-gpu:{checkpoint}")
+
+
 def test_a_video_of_a_chosen_seed_has_one_frame_per_step_and_a_label_from_the_simulator(tmp_path):
     code, (folder,) = _score(tmp_path, "--policy", "expert", "--task", "lift", "--video", str(FEW[1]))
     manifest = json.loads((folder / "videos.json").read_text())
