@@ -38,6 +38,7 @@ Each result and the command that prints it are in the section linked.
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
 | O2 | The state policy running in a browser (MuJoCo WebAssembly and onnxruntime-web), checked against Python | PASS: success flag and step count equal on 10 of 10 development seeds, height gap 4.4e-07 m (bar 5 mm); do-nothing and random equal on 100 of 100 | [Policy in the browser](#policy-in-the-browser-o2) |
 | P1 | Sensor fusion: a Kalman filter that tracks the cube through a 1 s occlusion | part A PASS in simulation: fused error at most 8.02 mm through the occlusion on 100 of 100 seeds (budget 10 mm); the calibration pipeline passes against a known synthetic camera (reprojection 0.187 px); marker tracking passes two of the three bars its command gates on synthetic frames and fails the dropout bar (63 mm against 10 mm with 3 mm position noise); printing the sheet, photographing it and recording marker clips need your hands and are not done | [Kalman filter and cube tracking](#kalman-filter-and-cube-tracking-p1) |
+| S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 
 ## Stress suite (A1)
 
@@ -1164,3 +1165,35 @@ under a fair coin flip) does not need that, but only the independent case is mea
 was held in the hand and moved; the sheet does not move). Both sizes are checked from the numbers in the PDF and from what a PDF renderer draws.
 The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_print_sheets.py tests/test_calibration.py -q`, exit 0, 22 passed). What a printer does is the ruler check: a board square 40 mm, each line 100 mm.
 These two sheets are the only printed items any step of the roadmap needs, as far as the plans written so far say; the desk scan with a phone needs nothing printed.
+
+## Colab feasibility spike (S1/A1)
+
+Question: on a free Colab T4, with LeRobot 0.7.0 pinned, can ACT, SmolVLA (all weights, and LoRA rank 16) and Diffusion Policy train on the
+image export of the 100 lift demos, and what do they cost in memory and time per step. This measures cost, not quality: no policy is evaluated.
+Code: `notebooks/s1_a1_colab_spike.ipynb` (run cell by cell on Colab), `tools/colab_spike.py` (one policy per call, writes `<policy>.json`
+and the trainer's log), `tools/spike_summary.py` (the check). Free tier only, nothing pushed to the Hugging Face Hub, `lerobot/smolvla_base` is a public download.
+
+**Result**, verified (`env -u PYTHONPATH uv run python tools/spike_summary.py runs/20261209T103852Z-colab-spike`, exit 0), on the folder downloaded from Colab
+(archive sha256 `f55e9c734bade3dc0ee711a22d8e148bf57a90f7f55764069c29e95df4ffa249`). Colab: Python 3.13.16, torch 2.14.1+cu130, lerobot 0.7.0, Tesla T4 with 14.56 GB;
+the dataset opened with LeRobot's own loader as 100 episodes, 16075 frames, image 3x96x128.
+
+| policy | peak VRAM (GB) | step time (s) | exit |
+|---|---|---|---|
+| ACT, batch 8, 200 steps | 1.03 | 0.093 | 0 |
+| SmolVLA, every weight trained, batch 8, 200 steps | out of memory | none | 1 |
+| SmolVLA, LoRA rank 16, batch 8, 200 steps | 3.10 | 3.197 | 0 |
+| Diffusion Policy, batch 16, 50 steps (smoke test) | 5.24 | 1.162 | 0 |
+
+- **Full fine-tuning of SmolVLA does not fit** a T4 at batch 8: the trainer ran out of memory with 14.54 GB in use, and the failure text is kept in `smolvla_full.json`.
+  The check accepts a failed run only when a reason is recorded; it exits 1 if a field is missing or malformed.
+- **LoRA steps cost about 34 times an ACT step** (3.197 against 0.093 s): 200 steps took about 11 minutes. A run of thousands of steps would need several free
+  sessions and checkpointing.
+- **Diffusion's step time rests on two timing windows** (50 steps, one reading per 20), so it is a rough number.
+- **Peak memory** is the trainer's own `mem_gb` field (`torch.cuda.max_memory_allocated`, tensors only, not the CUDA context). The LoRA value is the same 3.10 in every
+  logged window of its log. It looks low next to the full run's out-of-memory: dropping gradients and optimiser state for frozen weights should not save that much, and
+  the activations still have to be kept. This is not explained yet; it is reported as measured.
+
+The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_spike_summary.py -q`, exit 0, 77 passed).
+
+What this does not say: that any of these policies learns the task (the losses in the logs are not an evaluation), how the policies compare in success on held-out
+seeds (that is S1/A2 onward), or anything about a longer run. Place demos have no image export yet, so only lift was used.
