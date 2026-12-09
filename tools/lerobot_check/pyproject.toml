@@ -1,18 +1,18 @@
 [project]
 name = "lerobot-check"
 version = "0.0.0"
-description = "Round-trip check for the N1 LeRobot export. A separate environment: LeRobot 0.7.0 needs numpy<2.3, the main project uses numpy 2.5."
+description = "Round-trip check for the N1 LeRobot export, and the policy server of the closed-loop harness (CUDA torch for the local GPU, SmolVLA and PEFT extras). A separate environment: LeRobot 0.7.0 needs numpy<2.3, the main project uses numpy 2.5."
 requires-python = ">=3.12,<3.13"
-dependencies = ["lerobot[dataset]==0.7.0", "numpy", "torch", "torchvision"]
+dependencies = ["lerobot[dataset,smolvla,peft-dep]==0.7.0", "numpy", "torch", "torchvision"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
-torchvision = { index = "pytorch-cpu" }
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }
 
 [[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
 explicit = true
