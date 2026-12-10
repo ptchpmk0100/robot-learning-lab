@@ -249,7 +249,7 @@ def run_training(
         f"RESULT {name}: exit={code}, steps={row['steps_done']}/{steps}, "
         f"result={result_path}"
     )
-    return 0
+    return 0 if code == 0 and row["steps_done"] == steps else 1
 
 
 def _last_step(link: Path) -> int | None:

@@ -321,7 +321,7 @@ def make_dataset(tmp_path: Path) -> Path:
     return dataset
 
 
-def test_failing_fake_trainer_is_recorded_and_runner_succeeds(tmp_path):
+def test_failing_fake_trainer_is_recorded_and_runner_returns_one(tmp_path):
     module = load_module()
     dataset = make_dataset(tmp_path)
     out = tmp_path / "out"
@@ -339,7 +339,7 @@ def test_failing_fake_trainer_is_recorded_and_runner_succeeds(tmp_path):
 
     assert module.run_training(
         "lora_25", dataset, out, steps=4, trainer=[sys.executable, str(fake)]
-    ) == 0
+    ) == 1
     row = json.loads((out / "lora_25.json").read_text())
     assert row["exit"] == 7
     assert row["steps_done"] == 2
@@ -350,6 +350,21 @@ def test_failing_fake_trainer_is_recorded_and_runner_succeeds(tmp_path):
     assert row["total_params"] == 450788832
     assert row["failure"]
     assert (out / "lora_25.log").is_file()
+
+
+def test_trainer_that_exits_zero_short_of_its_steps_returns_one(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "short_trainer.py"
+    fake.write_text("print('step:2 loss:1.25 step_s:3.197 mem_gb:3.10')\n")
+    assert module.run_training(
+        "lora_25", dataset, out, steps=4, trainer=[sys.executable, str(fake)]
+    ) == 1
+    row = json.loads((out / "lora_25.json").read_text())
+    assert row["exit"] == 0
+    assert row["steps_done"] == 2
 
 
 @pytest.mark.parametrize("existing", ["lora_100.json", "lora_100.log", "lora_100-train"])
