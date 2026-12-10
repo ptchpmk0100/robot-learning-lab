@@ -26,6 +26,11 @@ class DiagramError(Exception):
     """The document cannot be read as a diagram; the message says why."""
 
 
+class FailParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise DiagramError(f"usage: {self.prog} doc [--repo REPO]: {message}")
+
+
 def read_diagram(text: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """({node id: label}, [(from id, to id)]) of the first mermaid block."""
     m = re.search(r"```mermaid\n(.*?)```", text, re.DOTALL)
@@ -94,7 +99,7 @@ def check(doc: Path, repo: Path):
     matched, problems = [], []
     lowered = " ".join(nodes.values()).lower()
     for concept in REQUIRED:
-        if concept not in lowered:
+        if re.search(rf"(?<!\w){re.escape(concept)}(?!\w)", lowered) is None:
             problems.append(f"no node for '{concept}'")
     declared = set(nodes)
     for a, b in edges:
@@ -113,11 +118,11 @@ def check(doc: Path, repo: Path):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="check_diagram", description=__doc__)
+    parser = FailParser(prog="check_diagram", description=__doc__)
     parser.add_argument("doc", type=Path)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         matched, problems = check(args.doc, args.repo)
     except DiagramError as e:
         print(f"FAIL: {e}")
