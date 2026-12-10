@@ -27,6 +27,7 @@ re-check names. New rows are added when a fix is made, not at the end of the pro
 | F17 | After a resume only the newest earlier save point was kept, so the learning curve would have lost points | `tests/test_kaggle_smolvla.py` | The runner copied one checkpoint into the new run, and a killed session never reaches its frame check | `78a3598` | `env -u PYTHONPATH uv run pytest tests/test_kaggle_smolvla.py -q` |
 | F18 | The check of the merged training dataset passed a tampered copy | `tools/merge_exports.py` | It compared 8 sampled frames, not every row or the statistics training uses | `1555c0c` | `env -u PYTHONPATH uv run pytest tests/test_merge_exports.py -q` |
 | F19 | The Kalman filter's NEES consistency test missed its 95 percent bound in 15 of 100 replications of a correct filter | `tests/test_kalman.py` | It pooled the time steps of each run as if independent, so the bounds were too narrow | `1546e0a` | `env -u PYTHONPATH uv run pytest tests/test_kalman.py -q` |
+| F20 | After F18 the merged-dataset check still passed two swapped camera images, while its PASS line said every training-input row matched | `tools/merge_exports.py` | Images were still compared at 8 sampled frames, and the test fixture could never pass, so one new test could not fail | `553401b` | `env -u PYTHONPATH uv run pytest tests/test_merge_exports.py -q` |
 <!-- /fixlog -->
 
 The commit message of `96ea5aa` still carries the old 3.58 px; `90386b1` corrects it. History is not rewritten.
