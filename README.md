@@ -1436,7 +1436,7 @@ Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy 
 
 ### S1/A6 prep: SmolVLA data, runner, server and the Kaggle bundle
 
-Everything needed to fine-tune SmolVLA on both tasks, except the training itself, which Khoi runs on a free Kaggle GPU (nothing has trained yet and nothing was uploaded).
+Everything needed to fine-tune SmolVLA on both tasks, except the training itself, which Khoi runs on a free Kaggle GPU (at the time of writing nothing had trained; the first result is in the next section).
 
 - **One dataset for both tasks.** Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python tools/merge_exports.py check runs/20261209T191224Z-lerobot-merge`, exit 0): 200 episodes and 36746 frames, lift first (0-99) and place (100-199), each episode keeping its sentence, each task's held-out paraphrase unused; it compares with the two source exports, and a swapped sentence makes a test fail (`tests/test_merge_exports.py`, 28 passed).
 - **Runner and checker.** `tools/kaggle_smolvla.py` runs four named configurations (`lora_100`, `lora_25`, `frozen_100`, `full_100` at batch 2) and `tools/smolvla_summary.py` checks the result: steps from the log, no cube pose among the inputs, the camera renamed policy to camera1, adapter or weights present. Verified (`env -u PYTHONPATH uv run pytest tests/test_kaggle_smolvla.py tests/test_smolvla_summary.py -q`, exit 0, 113 passed). A real 100-step run on this machine's GPU through both (`kaggle_smolvla.py run --name lora_25 --steps 100 --batch-size 2`, exit 0; `smolvla_summary.py`, exit 0): 742,656 of 450,788,832 parameters learnable with LoRA rank 16, 1.44 GB, 1.8 s per step at batch 2 on the GTX 1650. The T4 numbers for batch 8 are still the spike's (3.197 s, 3.10 GB).
@@ -1444,4 +1444,17 @@ Everything needed to fine-tune SmolVLA on both tasks, except the training itself
 - **Scoring SmolVLA needs the GPU.** One 50-action chunk took 23.5 s on this CPU (a 100-episode cell would take about 4 hours). Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot-cuda:<adapter> --task lift --paraphrase 0 --scene standard --seeds dev`, exit 0): one full 100-episode cell on the GTX 1650 took 1837 s (31 minutes; the CPU was shared with the slow tests), the null checks pass (0/100 and 0/100) and the 2-step adapter scores 0/100, which says nothing about SmolVLA's quality, only that the path works end to end. Latency p50 12.4 ms, p95 52.7 ms (300 calls per episode, one in 50 runs the model, so the percentiles do not show the 50-action chunk time).
 - **The upload bundle** is `runs/20261209T202130Z-kaggle-smolvla-bundle/s1_a6_bundle.zip` (270 MB, sha256 in its `run.json`): the merged dataset, `merge.json` and the three tools. Verified (`diff -r` of the unzipped dataset against `runs/20261209T191224Z-lerobot-merge/dataset`, exit 0; the five files the notebook looks for are present; the bundled `kaggle_smolvla.py plan` runs). The notebook is `notebooks/s1_a6_kaggle_smolvla.ipynb`: one named run per Kaggle version.
 
-**Limits.** No SmolVLA run has trained on the data, so there is no SmolVLA success rate yet. The Kaggle notebook has not run (Python version, internet access and the read-only input folder are handled by the notebook but untested there). The server change got no independent review (the second reviewer was not available); the checks above and a deliberate break of the code (7 tests failed) are the evidence. The two slow adapter tests need a real adapter checkpoint, supplied through `RLL_SMOLVLA_ADAPTER`; the repo does not hold one.
+**Limits** (at the time of writing, before any training run; see the next section for the first result). No SmolVLA run had trained on the data and the Kaggle notebook had not run. The server change got no independent review (the second reviewer was not available); the checks above and a deliberate break of the code (7 tests failed) are the evidence. The two slow adapter tests need a real adapter checkpoint, supplied through `RLL_SMOLVLA_ADAPTER`; the repo does not hold one.
+
+### S1/A6 first result: SmolVLA with LoRA scores near zero
+
+One of the four planned configurations has trained: `lora_100` (LoRA rank 16, 100 demos per task, both tasks in one model, 2000 steps at batch 8 on a free Kaggle T4). Verified (`env -u PYTHONPATH uv run python tools/smolvla_summary.py runs/20261209T211717Z-s1-a6-lora_100 --expect lora_100`, exit 0): 2000 steps, 3.25 s per step, 3.10 GB, final loss 0.347.
+
+| Policy (same demos: 100 per task) | lift success (95% interval) | place success (95% interval) |
+|---|---|---|
+| ACT, one model per task | 58/100 (0.48-0.67) | 52/100 (0.42-0.62) |
+| SmolVLA `lora_100` | 1/100 (0.00-0.05) | 0/100 (0.00-0.04) |
+
+Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot-cuda:<adapter> --seeds dev`, exit 0): folder `runs/20261209T235625Z-policy-harness`, standard scene, paraphrase 0; the null checks pass on both tasks.
+
+**This is not a verdict on SmolVLA.** Why it fails is not known. Open candidates: too little training (2000 steps at batch 8 is under half of one pass over the 36746 frames), a mismatch between the training inputs and what the harness sends (camera or sentence), and the fresh random noise in every action chunk. The first check is whether the model reproduces actions on its own training frames. The other three configurations are on hold until then.
