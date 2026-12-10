@@ -1606,9 +1606,10 @@ not from the 96 by 128 image the policy sees. Four chosen clips show what a succ
 | place | 40000 | failure | [place_seed40000_failure.mp4](docs/media/place_seed40000_failure.mp4) |
 
 Verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-lift.json`, exit 0) and
-verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-place.json`, exit 0). The clips and manifests are
-copies of `runs/20261210T145844Z-policy-video`. **The check passes only on the machine that made them:** each manifest records its harness
-run and checkpoint by that machine's paths under `runs/`, which is not committed, so without those folders it prints FAIL and exits 1.
+verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-place.json`, exit 0). The clips are copies from
+`runs/20261210T145844Z-policy-video`, and so are the manifests except that their paths are rewritten relative to this repository.
+**The check needs the run folders:** each manifest names its harness run under `runs/`, which is not committed, so without that folder
+it prints FAIL and exits 1.
 
 ## License
 

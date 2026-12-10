@@ -13,18 +13,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from rll.demo_curve import Bad, read_harness
+from rll.demo_curve import Bad, read_harness, repo_policy
 
 START = "<!-- compare-table -->"
 END = "<!-- /compare-table -->"
-
-
-def _policy_name(policy: str) -> str:
-    """A checkpoint recorded by absolute path is shown from its ``runs/`` folder, so no home directory reaches the README."""
-    kind, separator, path = policy.partition(":")
-    if separator and path.startswith("/") and "/runs/" in path:
-        return f"{kind}:runs/{path.rsplit('/runs/', 1)[1]}"
-    return policy
 
 
 def _markdown(value: str) -> str:
@@ -54,7 +46,7 @@ def build_table(folders: list[Path]) -> str:
     ]
     for policy, task, sentence, successes, n, p50, p95, folder in rows:
         lines.append(
-            f"| {_markdown(_policy_name(policy))} | {task} | {_markdown(sentence)} | {successes}/{n} | {p50:.2f} | {p95:.2f} | {folder} |"
+            f"| {_markdown(repo_policy(policy))} | {task} | {_markdown(sentence)} | {successes}/{n} | {p50:.2f} | {p95:.2f} | {folder} |"
         )
     return "\n".join(lines)
 

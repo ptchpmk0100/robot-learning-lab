@@ -1,5 +1,5 @@
 {
-  "harness": "/home/pmkhoi/robot-learning-lab/runs/20261209T181927Z-policy-harness",
+  "harness": "../../runs/20261209T181927Z-policy-harness",
   "command": [
     "env",
     "-u",
@@ -10,11 +10,11 @@
     "-m",
     "rll.policy_video",
     "--harness",
-    "/home/pmkhoi/robot-learning-lab/runs/20261209T181419Z-policy-harness",
+    "runs/20261209T181419Z-policy-harness",
     "--harness",
-    "/home/pmkhoi/robot-learning-lab/runs/20261209T181927Z-policy-harness",
+    "runs/20261209T181927Z-policy-harness",
     "--runs-dir",
-    "/home/pmkhoi/robot-learning-lab/runs"
+    "runs"
   ],
   "size": [
     960,
@@ -35,7 +35,7 @@
   "clips": [
     {
       "file": "place_seed40002_success.mp4",
-      "policy": "lerobot:/home/pmkhoi/robot-learning-lab/runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
+      "policy": "lerobot:runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
       "task": "place",
       "seed": 40002,
       "label": "success",
@@ -43,7 +43,7 @@
     },
     {
       "file": "place_seed40000_failure.mp4",
-      "policy": "lerobot:/home/pmkhoi/robot-learning-lab/runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
+      "policy": "lerobot:runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
       "task": "place",
       "seed": 40000,
       "label": "failure",

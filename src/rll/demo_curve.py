@@ -58,6 +58,14 @@ def usable_text(value: object) -> bool:
     return True
 
 
+def repo_policy(policy: str) -> str:
+    """A checkpoint recorded by absolute path, named from its ``runs/`` folder, so committed files need no home directory."""
+    kind, separator, path = policy.partition(":")
+    if separator and path.startswith("/") and "/runs/" in path:
+        return f"{kind}:runs/{path.rsplit('/runs/', 1)[1]}"
+    return policy
+
+
 def checked_cell(cell: object, source: Path) -> dict:
     if not isinstance(cell, dict):
         raise Bad(f"{source}: every cell must be an object")

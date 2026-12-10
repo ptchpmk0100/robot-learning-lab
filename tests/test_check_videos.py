@@ -195,3 +195,34 @@ def test_no_wrong_value_in_a_read_file_raises(tmp_path, monkeypatch, capsys, nam
     module = _module()
     manifest = _fixture(tmp_path, monkeypatch)
     _sweep(tmp_path / name, lambda: module.main([str(manifest)]), capsys)
+
+
+def _absolute_harness_policy(tmp_path: Path, policy: str) -> None:
+    result_path = tmp_path / "harness" / "result.json"
+    result = json.loads(result_path.read_text())
+    result["policies"] = [policy]
+    result["cells"][0]["policy"] = policy
+    _write(result_path, result)
+
+
+@pytest.mark.parametrize(
+    ("clip_policy", "label", "code"),
+    [
+        ("lerobot:runs/train/pretrained_model", "failure", 0),
+        ("lerobot:runs/train/pretrained_model", "success", 1),
+        ("lerobot:runs/other/pretrained_model", "failure", 1),
+        ("lerobot-cuda:runs/train/pretrained_model", "failure", 1),
+    ],
+)
+def test_manifest_names_a_checkpoint_from_runs_while_the_harness_recorded_it_absolutely(
+    tmp_path, monkeypatch, capsys, clip_policy, label, code
+):
+    module = _module()
+    manifest = _fixture(tmp_path, monkeypatch)
+    _absolute_harness_policy(tmp_path, "lerobot:/home/someone/checkout/runs/train/pretrained_model")
+    value = json.loads(manifest.read_text())
+    value["clips"][0].update({"policy": clip_policy, "label": label})
+    _write(manifest, value)
+
+    assert module.main([str(manifest)]) == code
+    assert capsys.readouterr().out.startswith("PASS: " if code == 0 else "FAIL: ")
