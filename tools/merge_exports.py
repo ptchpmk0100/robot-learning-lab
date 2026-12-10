@@ -1,8 +1,15 @@
-"""Merge lift/place LeRobot v3 exports and independently verify the result."""
+"""Merge lift/place LeRobot v3 exports and independently verify the result.
+
+The checker compares every state, action and environment-state row with the two source exports, checks frames per episode,
+and recomputes the min, max, mean, standard deviation and count used for training normalization. It does not recompute the
+q01..q99 fields because LeRobot stores bounds aggregated from per-episode quantiles rather than global quantiles. Scalar
+index-feature statistics are copied by the merger and are not training inputs, so they are parsed but not recomputed here.
+"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -32,6 +39,7 @@ REPO_IDS = {
 EXPECTED_EPISODES = 100
 IMAGE = "observation.images.policy"
 SPOT_FEATURES = ("observation.state", "action", IMAGE)
+TRAINING_STATS = ("observation.state", "action", "observation.environment_state")
 
 
 class Fail(Exception):
@@ -56,6 +64,21 @@ def _json(path: Path, label: str) -> dict:
     if not isinstance(value, dict):
         raise Fail(f"{label} {path} is not a JSON object")
     return value
+
+
+def _sha256(path: Path, label: str) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise Fail(f"cannot read {label} {path}: {error}") from error
+
+
+def _stored_hash(source: dict, key: str, path: Path, label: str) -> None:
+    expected = source.get(key)
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise Fail(f"source sidecar has no valid {key}")
+    if _sha256(path, label) != expected:
+        raise Fail(f"{label} {path}: SHA-256 differs from the source sidecar")
 
 
 def _parquet(path: Path, label: str, columns: list[str] | None = None) -> pa.Table:
@@ -256,7 +279,22 @@ def _check_source(run: Path, task: str) -> Source:
     tasks_path = source.get("tasks_json")
     if not isinstance(tasks_path, str):
         raise Fail(f"source {task} sidecar has no source.tasks_json")
-    registry = _json(Path(tasks_path), f"source {task} tasks.json")
+    tasks_path = Path(tasks_path)
+    source_folder = source.get("folder")
+    if not isinstance(source_folder, str):
+        raise Fail(f"source {task} sidecar has no source.folder")
+    source_manifest = Path(source_folder) / "manifest.json"
+    _stored_hash(source, "tasks_json_sha256", tasks_path, f"source {task} tasks.json")
+    _stored_hash(source, "manifest_sha256", source_manifest, f"source {task} manifest.json")
+    original = _json(source_manifest, f"source {task} manifest.json")
+    original_entries = original.get("episodes")
+    if (not isinstance(original_entries, list) or not original_entries
+            or not all(isinstance(entry, dict) for entry in original_entries)):
+        raise Fail(f"source {task} manifest.json needs a non-empty episodes list of objects")
+    original_task = original.get("task")
+    if original_task is not None and (not isinstance(original_task, str) or original_task != task):
+        raise Fail(f"source {task} manifest.json has invalid task {original_task!r}")
+    registry = _json(tasks_path, f"source {task} tasks.json")
     held_out = registry.get("held_out")
     registry_entries = registry.get("episodes")
     if (
@@ -273,6 +311,17 @@ def _check_source(run: Path, task: str) -> Source:
         if not isinstance(sentence, str):
             raise Fail(f"source {task} sidecar episode {index} has no sentence")
         sentences.append(sentence)
+    sidecar_by_file = {entry.get("file"): entry for entry in entries if isinstance(entry.get("file"), str)}
+    original_by_file = {
+        entry.get("file"): entry for entry in original_entries if isinstance(entry.get("file"), str)
+    }
+    if (len(sidecar_by_file) != len(entries) or len(original_by_file) != len(original_entries)
+            or set(sidecar_by_file) != set(original_by_file)):
+        raise Fail(f"source {task} manifest.json and sidecar list different or invalid episode files")
+    for file, entry in sidecar_by_file.items():
+        for field in ("seed", "source"):
+            if entry.get(field) != original_by_file[file].get(field):
+                raise Fail(f"source {task} episode {file} {field} differs from manifest.json")
     if len(registry_entries) != len(sentences):
         raise Fail(f"source {task} tasks.json and sidecar episode counts differ")
     for index, (entry, sentence) in enumerate(zip(registry_entries, sentences, strict=True)):
@@ -324,7 +373,7 @@ def _manifest(path: Path) -> dict:
 
 def _preflight_merged(root: Path):
     info = _info_file(root, "merged")
-    _json(root / "meta/stats.json", "merged stats.json")
+    stats = _json(root / "meta/stats.json", "merged stats.json")
     tasks = _tasks(root / "meta/tasks.parquet", "merged tasks.parquet")
     data = _tables(
         _parquet_files(root, "data", "merged data"),
@@ -334,7 +383,81 @@ def _preflight_merged(root: Path):
         _parquet_files(root, "meta/episodes", "merged episodes"),
         "merged episodes parquet", ["episode_index", "dataset_from_index", "dataset_to_index", "tasks"],
     ).to_pandas()
-    return info, tasks, data, episodes
+    return info, stats, tasks, data, episodes
+
+
+def _numeric_table(root: Path, label: str) -> pa.Table:
+    return _tables(
+        _parquet_files(root, "data", label),
+        f"{label} parquet",
+        ["episode_index", *TRAINING_STATS],
+    )
+
+
+def _direct_data_problems(root: Path, sources: dict[str, Source], stats: dict) -> list[str]:
+    """Compare all training-input rows and training stats without trusting merger metadata or LeRobot."""
+    problems: list[str] = []
+    merged = _numeric_table(root, "merged data")
+    source_tables = {task: _numeric_table(source.root, f"source {task} data") for task, source in sources.items()}
+    expected_rows = sum(table.num_rows for table in source_tables.values())
+    if merged.num_rows != expected_rows:
+        problems.append(f"merged data has {merged.num_rows} rows, source exports have {expected_rows}")
+    row_offset = 0
+    episode_offset = 0
+    for task in ("lift", "place"):
+        source = source_tables[task]
+        source_episodes = np.asarray(source.column("episode_index").to_pylist())
+        merged_slice = merged.slice(row_offset, source.num_rows)
+        merged_episodes = np.asarray(merged_slice.column("episode_index").to_pylist())
+        for episode in sorted(set(source_episodes.tolist())):
+            source_count = int(np.count_nonzero(source_episodes == episode))
+            merged_count = int(np.count_nonzero(merged_episodes == episode + episode_offset))
+            if source_count != merged_count:
+                problems.append(
+                    f"{task} episode {episode} has {source_count} source frames and {merged_count} merged frames"
+                )
+        for feature in TRAINING_STATS:
+            source_values = np.asarray(source.column(feature).to_pylist())
+            merged_values = np.asarray(merged_slice.column(feature).to_pylist())
+            if source_values.shape != merged_values.shape:
+                problems.append(
+                    f"{feature}: {task} source shape {source_values.shape} differs from merged {merged_values.shape}"
+                )
+                continue
+            unequal = np.flatnonzero(np.any(source_values != merged_values, axis=1))
+            if len(unequal):
+                row = int(unequal[0])
+                problems.append(
+                    f"{feature}: {task} row {row} differs between source and merged data"
+                )
+        row_offset += source.num_rows
+        episode_offset += len(set(source_episodes.tolist()))
+
+    for feature in TRAINING_STATS:
+        values = np.asarray(merged.column(feature).to_pylist(), dtype=np.float64)
+        stored = stats.get(feature)
+        if not isinstance(stored, dict):
+            problems.append(f"merged stats.json has no {feature} object")
+            continue
+        recomputed = {
+            "min": values.min(axis=0),
+            "max": values.max(axis=0),
+            "mean": values.mean(axis=0),
+            "std": values.std(axis=0),
+            "count": np.asarray([len(values)]),
+        }
+        for name, expected in recomputed.items():
+            try:
+                actual = np.asarray(stored[name])
+            except (KeyError, TypeError, ValueError):
+                problems.append(f"{feature} {name} is missing or malformed in merged stats.json")
+                continue
+            equal = np.array_equal(actual, expected) if name == "count" else np.allclose(
+                actual, expected, rtol=1e-12, atol=1e-12
+            )
+            if actual.shape != expected.shape or not equal:
+                problems.append(f"{feature} {name} in merged stats.json differs from the merged data")
+    return problems
 
 
 def _loader(repo_id: str, root: Path):
@@ -391,16 +514,22 @@ def check(run: Path) -> int:
     root = run / "dataset"
     if not root.is_dir():
         raise Fail(f"{run} has no dataset/ folder")
-    info, tasks, data, episodes = _preflight_merged(root)
+    info, stats, tasks, data, episodes = _preflight_merged(root)
     sources = {
         task: _check_source(Path(manifest["sources"][task]["folder"]), task)
         for task in ("lift", "place")
     }
+    direct_problems = _direct_data_problems(root, sources, stats)
     if any(len(source.sentences) != EXPECTED_EPISODES for source in sources.values()):
-        raise Fail(
+        direct_problems.insert(
+            0,
             f"expected 100 episodes per source, got lift {len(sources['lift'].sentences)} and "
-            f"place {len(sources['place'].sentences)}"
+            f"place {len(sources['place'].sentences)}",
         )
+        print(f"FAIL: {len(direct_problems)} problem(s)")
+        for problem in direct_problems:
+            print(f"  {problem}")
+        return 1
     merged_ds = _loader(REPO_IDS["merged"], root)
     source_ds = {task: _loader(REPO_IDS[task], source.root) for task, source in sources.items()}
     merged_sentences, merged_counts = _sentences_by_episode(merged_ds)
@@ -408,7 +537,7 @@ def check(run: Path) -> int:
     for task, dataset in source_ds.items():
         source_sentences[task], _ = _sentences_by_episode(dataset)
 
-    problems: list[str] = []
+    problems: list[str] = list(direct_problems)
     expected_ranges = {"lift": [0, 99], "place": [100, 199]}
     if manifest["total_episodes"] != 200 or info["total_episodes"] != 200 or len(episodes) != 200:
         problems.append(
@@ -484,7 +613,10 @@ def check(run: Path) -> int:
         if len(problems) > 20:
             print(f"  ... and {len(problems) - 20} more")
         return 1
-    print(f"PASS: 200 episodes and {len(data)} frames; sentences, held-outs, features, order, and spot checks match")
+    print(
+        f"PASS: 200 episodes and {len(data)} frames; every training-input row, frames per episode, training stats, "
+        "sentences, held-outs, features, order, and spot checks match"
+    )
     return 0
 
 
