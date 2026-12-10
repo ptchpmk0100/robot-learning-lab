@@ -29,26 +29,41 @@ def _simulate(rng, steps=60, q_filter=Q_ACC, drop=()):
     return np.array(errs), np.array(covs), np.array(nis)
 
 
-def _mean_nees(q_filter, runs=200):
-    rng = np.random.default_rng(0)
+def _nees_check(q_filter, rng, runs=200):
+    """The NEES consistency check on `runs` simulated runs: (inside its 95 percent bounds, (lo, mean, hi)). One value per run, at its
+    last step (Bar-Shalom's Monte Carlo test): the runs are independent, the steps of one run are not, so pooling them makes the bounds
+    too narrow."""
     values = []
     for _ in range(runs):
         e, p, _ = _simulate(rng, q_filter=q_filter)
-        values.append([kf.nees(a, b) for a, b in zip(e[5:], p[5:], strict=True)])      # skip the first steps (initial transient)
-    return float(np.mean(values)), np.array(values).size
+        values.append(kf.nees(e[-1], p[-1]))
+    mean = float(np.mean(values))
+    lo, hi = kf.chi2_bounds(6, len(values))
+    return lo < mean < hi, (lo, mean, hi)
 
 
 def test_consistent_filter_has_nees_inside_its_bounds():
-    mean, count = _mean_nees(Q_ACC)
-    lo, hi = kf.chi2_bounds(6, count)
-    assert lo < mean < hi, (lo, mean, hi)
+    inside, detail = _nees_check(Q_ACC, np.random.default_rng(0))
+    assert inside, detail
 
 
 def test_overconfident_filter_is_outside_the_bounds():
     """Negative control: Q 100 times too small makes the filter trust its model; the consistency check must fail."""
-    mean, count = _mean_nees(Q_ACC / 100)
-    lo, hi = kf.chi2_bounds(6, count)
-    assert not lo < mean < hi, (lo, mean, hi)
+    inside, detail = _nees_check(Q_ACC / 100, np.random.default_rng(0))
+    assert not inside, detail
+
+
+NEES_COVERAGE_REPLICATIONS = 100
+NEES_COVERAGE_MAX_MISSES = 10      # Binomial(100, 0.05) exceeds 10 with probability 0.011; fixed from that, not from a run
+
+
+@pytest.mark.slow
+def test_nees_check_misses_a_consistent_filter_about_5_percent_of_the_time():
+    """A 95 percent bound must reject a consistent filter in about 5 percent of independent replications. Pooling the time steps of a run
+    breaks this (they are correlated: the error at step k carries into k+1), so this test replicates the check on fresh rng seeds."""
+    misses = sum(not _nees_check(Q_ACC, np.random.default_rng(1000 + s))[0] for s in range(NEES_COVERAGE_REPLICATIONS))
+    print(f"NEES check outside its 95 percent bounds for a consistent filter: {misses} of {NEES_COVERAGE_REPLICATIONS} replications")
+    assert misses <= NEES_COVERAGE_MAX_MISSES, misses
 
 
 def test_innovations_are_consistent_too():
