@@ -1589,7 +1589,8 @@ Verified (`env -u PYTHONPATH uv run python tools/compare_table.py --diff README.
 (every 100th call for these ACT checkpoints, every 50th for SmolVLA), so the percentiles do not show the time of the model's own pass.
 The `lerobot:` rows ran on the CPU and the `lerobot-cuda:` rows on the GTX 1650, so those two are different hardware. The
 lift 50, lift 25 and place 50 runs shared the CPU with other scoring runs (see [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2)),
-so their times do not compare with the other rows. The SmolVLA run was scored before its noise was seeded. The run folders and checkpoints
+so their times do not compare with the other rows. As measured, those three rows have a p95 above 50 ms and are therefore above bar 4
+of `docs/BARS.md`. The SmolVLA run was scored before its noise was seeded. The run folders and checkpoints
 are under `runs/`, which is not committed, so the command works only on the machine that made them.
 
 ## Policy videos (S1/A7b)
