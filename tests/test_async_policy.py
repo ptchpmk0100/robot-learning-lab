@@ -144,3 +144,35 @@ def test_reset_starts_a_new_episode():
     second = play(policy, 9)
     assert [c[0] for c in first] == [c[0] for c in second] and chunks.calls == 4
 
+
+
+class GuidedChunks(CountingChunks):
+    """Records the previous tail and settings each guided request is given."""
+
+    def __init__(self):
+        super().__init__()
+        self.guided_calls = []
+
+    def guided(self, x, previous, d, s):
+        self.guided_calls.append((np.array(previous), d, s))
+        return self(x)
+
+
+def test_rtc_requests_like_naive_and_hands_the_old_chunk_in_the_new_frame_to_the_guided_sampler():
+    d, s = 2, 5
+    chunks = GuidedChunks()
+    policy = AsyncPolicy(chunks, d, s, "rtc", controller=FakeController())
+    commands = play(policy, 11, pos=lambda t: (0.0, 0.0, float(t)))
+    assert chunks.calls == 3 and len(chunks.guided_calls) == 2          # the first request has nothing to join
+    previous, dd, ss = chunks.guided_calls[0]
+    assert (dd, ss) == (d, s) and previous.shape == (CHUNK - s, 4)
+    # the chunk asked at 0 (z seen 0), re-expressed at the request of step 5 (z seen 5), moves 5.. of it
+    np.testing.assert_allclose(previous[:, 0], np.arange(s, CHUNK))
+    np.testing.assert_allclose(previous[:, 2], -5.0)
+    np.testing.assert_allclose(previous[:, 3], 10.0)                    # the closed logit is handed over unchanged
+    assert commands[7][1] == 1 and commands[7][0] == 2                  # lands at 7, played from move d like naive
+
+
+def test_rtc_needs_a_guided_sampler():
+    with pytest.raises(ValueError):
+        AsyncPolicy(CountingChunks(), 2, 5, "rtc", controller=FakeController())
