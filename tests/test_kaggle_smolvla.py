@@ -626,3 +626,50 @@ def test_a_second_resume_starts_from_the_newest_full_checkpoint(tmp_path):
 
     assert copied.name == "000300"
     assert sorted(path.name for path in copied.parent.iterdir()) == ["000100", "000200", "000300", "last"]
+
+
+FAKE_FRAME_CHECK = '''
+import json, pathlib, sys
+args = sys.argv[1:]
+runs = pathlib.Path(args[args.index("--runs-dir") + 1])
+labels = [args[i + 1].split("=", 1)[0] for i, arg in enumerate(args) if arg == "--checkpoint"]
+ratios = {"s40": (0.9, 0.8), "s80": (0.4, 0.6), "s120": (0.3, 0.45)}
+def task(ratio):
+    return {"real": {"mae": ratio / 10, "hold_ratio": ratio}, "hold": {"mae": 0.1}}
+results = {label: {"tasks": {"lift": task(ratios[label][0]), "place": task(ratios[label][1])}} for label in labels}
+folder = runs / "20261210T000000Z-frame-check"
+folder.mkdir(parents=True)
+(folder / "result.json").write_text(json.dumps({"results": results}))
+'''
+
+
+def run_notebook_cell(tmp_path: Path, heading: str, namespace: dict) -> None:
+    notebook = json.loads((ROOT / "notebooks" / "s1_a6_kaggle_smolvla.ipynb").read_text())
+    cells = notebook["cells"]
+    index = next(i for i, cell in enumerate(cells) if heading in "".join(cell["source"]))
+    source = "".join(cells[index + 1]["source"]).replace('"/kaggle/working"', repr(str(tmp_path)))
+    exec(compile(source, heading, "exec"), namespace)  # noqa: S102 - the test runs the notebook's own cell
+
+
+def test_frame_check_cell_prints_each_ratio_and_judges_the_learning_bar(tmp_path, capfd):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "smolvla_summary.py").write_text("print('PASS')\n")
+    (tools / "frame_check.py").write_text(FAKE_FRAME_CHECK)
+    run_folder = tmp_path / "run"
+    rows = []
+    for step in (10, 20, 30):
+        model = run_folder / f"frozen_100-train/checkpoints/{step:06d}/pretrained_model"
+        model.mkdir(parents=True)
+        rows.append({"step": step, "samples": step * 4, "checkpoint": f"frozen_100-train/checkpoints/{step:06d}/pretrained_model"})
+    (run_folder / "frozen_100.json").write_text(json.dumps({"checkpoints": rows}))
+    namespace = {"MODE": "train", "RUN_NAME": "frozen_100", "RUN_FOLDER": run_folder, "TOOLS": tools, "DATASET": tmp_path}
+
+    run_notebook_cell(tmp_path, "## Cell 5", namespace)
+
+    out = capfd.readouterr().out
+    lines = {line.split()[0]: line for line in out.splitlines() if line.split() and line.split()[0] in {"40", "80", "120"}}
+    assert "0.900" in lines["40"] and "0.800" in lines["40"] and "NOT MET" in lines["40"]
+    assert "0.400" in lines["80"] and "0.600" in lines["80"] and "NOT MET" in lines["80"]
+    assert "0.300" in lines["120"] and "0.450" in lines["120"] and "NOT MET" not in lines["120"] and "MET" in lines["120"]
+    assert "LEARNING BAR MET at samples [120]" in out
