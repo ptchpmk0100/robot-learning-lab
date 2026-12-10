@@ -1415,18 +1415,18 @@ Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy 
 
 ### S1/A4b so far: ACT success against the number of demos (development v2)
 
-Same scoring as above (development v2, seeds 40000-40099, standard scene, paraphrase 0), 20000 training steps each, one training seed. The 50- and 25-demo checkpoints come from `runs/20261209T180707Z-colab-act-small`; `tools/train_summary.py` passes them (exit 0). Place 25, lift 10 and place 10 have not been trained yet (the free Colab allowance ran out; they resume after it resets).
+Same scoring as above (development v2, seeds 40000-40099, standard scene, paraphrase 0), 20000 training steps each, one training seed. The lift 50, lift 25 and place 50 checkpoints come from `runs/20261209T180707Z-colab-act-small`, place 25 from `runs/20261210T123417Z-colab-act-place25`; `tools/train_summary.py` passes them (exit 0). Lift 10 and place 10 have not been trained yet (the free Colab allowance ran out; they resume after it resets).
 
 | Demos | lift success (95% interval) | place success (95% interval) |
 |---|---|---|
 | 100 | 58/100 (0.48-0.67) | 52/100 (0.42-0.62) |
 | 50 | 39/100 (0.30-0.49) | 17/100 (0.11-0.26) |
-| 25 | 36/100 (0.27-0.46) | not trained |
+| 25 | 36/100 (0.27-0.46) | 12/100 (0.07-0.20) |
 | 10 | not trained | not trained |
 
-Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot:<checkpoint> --task <lift|place> --paraphrase 0 --scene standard --seeds dev`, exit 0, one run per row): `runs/20261209T183302Z-policy-harness` (lift 50), `runs/20261209T183415Z-policy-harness` (place 50), `runs/20261209T183340Z-policy-harness` (lift 25); the null checks pass in each (do-nothing 0/100, random 0/100).
+Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot:<checkpoint> --task <lift|place> --paraphrase 0 --scene standard --seeds dev`, exit 0, one run per row): `runs/20261209T183302Z-policy-harness` (lift 50), `runs/20261209T183415Z-policy-harness` (place 50), `runs/20261209T183340Z-policy-harness` (lift 25), `runs/20261210T124316Z-policy-harness` (place 25); the null checks pass in each (do-nothing 0/100, random 0/100).
 
-- Success rises with demos on both tasks. Lift 50 and lift 25 overlap (39 against 36); place falls from 52 to 17 between 100 and 50 demos, a drop the intervals do not cover. With one training seed per point the curve's shape between the points is not established.
+- Success rises with demos on both tasks. Lift 50 and lift 25 overlap (39 against 36); place falls from 52 to 17 between 100 and 50 demos, a drop the intervals do not cover. Place 50 and place 25 overlap (17 against 12). With one training seed per point the curve's shape between the points is not established.
 - The latency columns of these three runs (p95 about 59 ms) were measured with five scoring runs sharing the 12 CPU cores (load average above 50), so they are not comparable with the 17.8 and 15.4 ms of the 100-demo runs above and say nothing about the 50 ms bar.
 
 **What the failures look like** (a first look at four failed seeds per task from the 100-demo policies, clips in `runs/20261209T181419Z-policy-harness/videos` for lift seeds 40001-40004 and `runs/20261209T181927Z-policy-harness/videos` for place seeds 40000, 40001, 40004, 40006; the label of each clip is the simulator's flag, all four are failures at the 300-step limit in each task):
