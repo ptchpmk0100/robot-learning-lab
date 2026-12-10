@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location("check_readme_runs", Path(__file__).parents[1] / "scripts" / "check_readme_runs.py")
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
@@ -20,6 +22,16 @@ def test_a_readme_whose_folders_all_exist_passes(tmp_path):
     readme = tmp_path / "README.md"
     readme.write_text("see `runs/20261120T010142Z-safety-scores`.")
     assert check.main(["--readme", str(readme), "--root", str(tmp_path)]) == 0
+
+
+def test_a_missing_or_binary_readme_fails_loudly(tmp_path, capsys):
+    for readme in (tmp_path / "missing.md", tmp_path / "binary.md"):
+        if readme.name == "binary.md":
+            readme.write_bytes(b"\xff\xfe\x00")
+        assert check.main(["--readme", str(readme), "--root", str(tmp_path)]) == 1
+        output = capsys.readouterr().out
+        assert output.startswith("FAIL:")
+        assert "Traceback" not in output
 
 
 # ---- label rule (K1 retro): below the marker every "verified" names a command and an exit status ------------------------
@@ -42,6 +54,13 @@ def test_a_verified_label_with_a_command_and_exit_below_the_marker_passes(tmp_pa
 def test_a_bare_verified_below_the_marker_fails_and_names_the_line(tmp_path, capsys):
     code, out = run_labels(tmp_path, f"{MARK}\nfirst line\n**Result** (verified, each check exit 0)", capsys)
     assert code == 1 and "README.md:3" in out and "verified" in out
+
+
+@pytest.mark.parametrize("word", ["Verified", "VERIFIED", "vErIfIeD"])
+def test_verified_is_case_insensitive_and_needs_a_command_as_well_as_exit(tmp_path, capsys, word):
+    code, out = run_labels(tmp_path, f"{MARK}\n{word} (exit 0).", capsys)
+    assert code == 1
+    assert "command, exit N" in out
 
 
 def test_a_verified_label_without_an_exit_status_fails(tmp_path, capsys):

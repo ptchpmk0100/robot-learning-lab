@@ -18,8 +18,9 @@ from pathlib import Path
 
 CITED = re.compile(r"runs/\d{8}T\d{6}Z(?:-\d+)?-[A-Za-z0-9_-]+")
 LABEL_MARKER = "<!-- label-check -->"
-_VERIFIED = re.compile(r"\bverified\b(?: \(([^)]*)\))?")
+_VERIFIED = re.compile(r"\bverified\b(?: \(([^)]*)\))?", re.IGNORECASE)
 _EXIT = re.compile(r"\bexit \d+")
+_COMMAND = re.compile(r"`[^`]+`")
 _NOT_KEPT = re.compile(r"\bnot kept\b", re.IGNORECASE)
 
 
@@ -43,7 +44,8 @@ def label_problems(text: str) -> list[str]:
         return number + 1, lines[number].strip()[:100]
 
     for found in _VERIFIED.finditer(below):
-        if found.group(1) is None or not _EXIT.search(found.group(1)):
+        if (found.group(1) is None or not _EXIT.search(found.group(1))
+                or not _COMMAND.search(found.group(1))):
             number, line = line_of(found.start())
             problems.append(f"{number}: 'verified' without (command, exit N): {line}")
     for found in _NOT_KEPT.finditer(below):
@@ -58,11 +60,17 @@ def main(argv=None) -> int:
     parser.add_argument("--root", default=".")
     args = parser.parse_args(argv)
     readme = Path(args.readme)
-    gone = missing(readme, Path(args.root))
+    try:
+        text = readme.read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"FAIL: cannot read {readme}: {error}")
+        return 1
+    cited = sorted(set(CITED.findall(text)))
+    gone = [folder for folder in cited if not (Path(args.root) / folder).is_dir()]
     for folder in gone:
         print(f"missing: {folder}")
     print(f"{len(gone)} cited run folder(s) missing")
-    bad = label_problems(readme.read_text())
+    bad = label_problems(text)
     for problem in bad:
         print(f"{readme.name}:{problem}")
     print(f"{len(bad)} label problem(s) below {LABEL_MARKER}")
