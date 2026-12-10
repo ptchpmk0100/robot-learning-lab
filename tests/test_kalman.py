@@ -98,6 +98,37 @@ def test_update_extremes():
     np.testing.assert_allclose(doubtful.x, 0, atol=1e-6)
 
 
+def _discrete_white_noise_q(dt, q):
+    """Bar-Shalom's piecewise-constant acceleration Q = q G G' per axis, G = (dt^2/2, dt): rank 3 in 6-D, positive semi-definite."""
+    g = np.array([dt ** 2 / 2, dt])
+    Q = np.zeros((6, 6))
+    for axis in range(3):
+        Q[np.ix_([axis, axis + 3], [axis, axis + 3])] = q * np.outer(g, g)
+    return Q
+
+
+def test_rank_deficient_covariances_are_accepted_despite_rounding():
+    """A positive semi-definite matrix of lower rank comes out of eigvalsh with eigenvalues like -2e-19; it must still be accepted."""
+    Q = _discrete_white_noise_q(0.05, 1.0)
+    assert np.linalg.eigvalsh(Q).min() < 0                           # the rounding this test is about
+    f, _ = kf.constant_velocity(0.05, 1.0)
+    filt = kf.KalmanFilter(np.zeros(6), np.eye(6))
+    filt.predict(f, Q)
+    v = np.random.default_rng(3).normal(size=(6, 2))
+    p0 = v @ v.T * 1e-4                                               # random rank-2 PSD
+    assert np.linalg.eigvalsh(p0).min() < 0
+    kf.KalmanFilter(np.zeros(6), p0)
+
+
+def test_a_small_but_real_negative_eigenvalue_is_still_refused():
+    """The tolerance is for rounding only, and relative to the matrix's own scale: -1e-9 of the largest entry is a real error, also for a
+    matrix whose entries are small."""
+    with pytest.raises(ValueError):
+        kf.KalmanFilter(np.zeros(6), np.diag([1.0] * 5 + [-1e-9]))
+    with pytest.raises(ValueError):
+        kf.KalmanFilter(np.zeros(6), np.diag([1e-6] * 5 + [-1e-15]))
+
+
 def test_bad_shapes_and_values_are_refused():
     with pytest.raises(ValueError):
         kf.KalmanFilter(np.zeros(6), np.eye(5))

@@ -19,13 +19,21 @@ class Update(NamedTuple):
     nis: float                       # innovation' S^-1 innovation, chi-square with len(z) degrees of freedom if consistent
 
 
+PSD_TOLERANCE = 1e-12                # relative to the largest entry: eigvalsh rounding is about 1e-16 of it, a real error far larger
+
+
 def _checked_covariance(P, n: int, name: str) -> np.ndarray:
+    """A rank-deficient positive semi-definite matrix (for example the discrete white-noise Q = q G G') comes out of eigvalsh with
+    eigenvalues like -2e-19, so the smallest eigenvalue is compared with a tolerance relative to the matrix's own scale, not with 0."""
     P = np.asarray(P, float)
     if P.shape != (n, n):
         raise ValueError(f"{name} must be {n}x{n}, got {P.shape}")
-    if not np.all(np.isfinite(P)) or not np.allclose(P, P.T, atol=1e-12) or np.linalg.eigvalsh((P + P.T) / 2).min() < 0:
+    if not np.all(np.isfinite(P)) or not np.allclose(P, P.T, atol=1e-12):
         raise ValueError(f"{name} must be finite, symmetric and positive semi-definite")
-    return (P + P.T) / 2
+    sym = (P + P.T) / 2
+    if np.linalg.eigvalsh(sym).min() < -PSD_TOLERANCE * np.abs(sym).max():
+        raise ValueError(f"{name} must be finite, symmetric and positive semi-definite")
+    return sym
 
 
 class KalmanFilter:
