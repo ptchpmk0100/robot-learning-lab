@@ -61,3 +61,19 @@ If it runs out, the plan's drop order applies: the SmolVLA data-efficiency point
    its demonstrations, not that it works; "works" is still bar 2, read from the simulator. A checkpoint above 0.5 is not scored as final.
 
 Compute cap, replacing the 12 hours above: 20 free GPU hours for the project, on free Colab and free Kaggle. No paid compute.
+
+## P5 real-time execution, added 2026-12-10 before any P5 score (approved by Khoi)
+All values are assumed unless marked. Scores use development v2 `40000-40099` except where said. The delay is injected as whole 50 ms control steps.
+
+- P5-a (flow policy): the design gate of C1 unchanged (`rll.design_gate`: at least 90/100 on development v1 `20000-20099`, 80 demos, null checks,
+  ONNX within 1e-4), for training seeds 0, 1 and 2. A seed that fails is reported; at most 3 gate cycles before stopping to ask.
+- Precondition for real-time chunking: on the `push` scene, naive asynchronous execution at 200 ms loses at least 10 lifts of 100 against its own
+  0 ms row. If it loses fewer, the P5-c result is reported as "not discriminating", never as passed.
+- P5-b (asynchronous executor): at 0 ms, naive asynchronous execution gives the same joint command at every step as synchronous execution with
+  the same horizon, exact equality, on 100 seeds.
+- P5-c (real-time chunking): per flow seed, lifts on `push` at 200 ms are at least 0.9 times the synchronous lifts on `push` at 0 ms, and lifts on
+  `standard` at 200 ms are at most 2 below synchronous on `standard` at 0 ms. A sequential comparison with naive asynchronous is reported, not barred.
+- P5-d (C++ latency): full loop p99 at most 50 ms, one intra-op thread, 10000 calls after 100 warm-up calls. A row above it is reported as above it.
+- P5-e (INT8): the same outcome as FP32 on 100/100 `standard` seeds, or the differing seeds are listed and INT8 is not used.
+- Null checks on every scene and seed block scored.
+- Tuning of execution settings: `8000-8099` only. Held-out v3 `50000-50099`: scored once, for one configuration, after the choice.

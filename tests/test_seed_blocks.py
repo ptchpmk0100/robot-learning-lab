@@ -74,3 +74,25 @@ def test_the_reach_training_block_is_1000_training_range_seeds_that_share_nothin
             | set(PLACE_DEMO_SEEDS))
     for other in (used, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
         assert set(REACH_TRAIN_SEEDS).isdisjoint(other)
+
+
+def test_the_blocks_added_on_2026_12_10_are_declared_and_share_nothing_with_any_other_block():
+    from rll import seeds
+    new = {
+        "SAFETY_TUNE_SEEDS": range(7_000, 7_100),
+        "P5_TUNE_SEEDS": range(8_000, 8_100),
+        "STACK_DEMO_SEEDS": range(9_000, 9_100),
+        "MONITOR_TUNE_SEEDS": range(9_100, 9_200),
+        "BARRIER_TUNE_SEEDS": range(9_200, 9_300),
+        "HELD_OUT_V3": range(50_000, 50_100),
+    }
+    for name, block in new.items():
+        assert getattr(seeds, name) == tuple(block), name
+    every_block = [set(v) for k, v in vars(seeds).items() if k.isupper()]
+    every_block += [set(range(2_000)), set(HELD_OUT_SEEDS), set(DEV_SEEDS)]
+    for i, block in enumerate(every_block):
+        for other in every_block[i + 1:]:
+            assert block.isdisjoint(other)
+    for name in new:
+        if name != "HELD_OUT_V3":
+            assert max(getattr(seeds, name)) < 10_000, name   # tuning and demo blocks stay in the training range
