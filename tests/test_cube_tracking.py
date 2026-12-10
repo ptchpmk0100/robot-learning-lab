@@ -86,6 +86,28 @@ def test_run_passes_and_writes_a_new_folder(tmp_path, capsys):
     assert len(list(tmp_path.iterdir())) == 2
 
 
+def test_pass_line_states_how_often_the_controls_exceed_the_budget(tmp_path, capsys, monkeypatch):
+    """The control gate is "more than half the seeds". With the simulator stubbed so the controls exceed the budget on only 51 of 100
+    seeds, the run passes, and the PASS line must give the counts instead of saying the controls exceed it without qualification."""
+    steps = 40
+
+    def fake_scenario(seed, env=None):
+        return ct.Scenario(seed, np.zeros((steps, 3)), np.zeros((steps, 3)), np.ones(steps, bool), slice(10, 30), True)
+
+    def fake_track(sc, mode, seed):
+        over = ct.TRACK_SEEDS.index(seed) < 51
+        err = 0.001 if mode == "fused" else (0.050 if over else 0.002)
+        return ct.Track(np.zeros((steps, 3)), np.full(steps, err), np.full(steps, 3.0))
+
+    monkeypatch.setattr(ct, "Env", lambda: None)
+    monkeypatch.setattr(ct, "lift_scenario", fake_scenario)
+    monkeypatch.setattr(ct, "track", fake_track)
+    assert ct.main(["run", "--runs", str(tmp_path), "--seeds", "100"]) == 0
+    out = capsys.readouterr().out
+    assert "both controls exceed it" not in out
+    assert "camera-only exceeds it on 51 of 100 seeds" in out and "hold on 51 of 100" in out
+
+
 def test_run_fails_when_the_budget_is_unreachable(tmp_path, capsys):
     assert ct.main(["run", "--runs", str(tmp_path), "--seeds", "2", "--budget-m", "1e-6"]) == 1
     assert "FAIL" in capsys.readouterr().out

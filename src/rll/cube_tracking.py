@@ -6,8 +6,8 @@ jaws are commanded closed the cube hangs a known offset below the gripper (forwa
 The filter never reads the true cube pose: the truth places the occlusion window and scores the estimate.
 
 Modes: `fused` (camera and gripper), `camera` (camera only, constant velocity), `hold` (last camera measurement). The check: the fused
-error stays under BUDGET_M at every step of the occlusion on every seed; the other two are controls that exceed it (else the scenario
-would not test fusion). The noise levels, the offset, the process noise and the budget are assumptions fixed in advance in the plan,
+error stays under BUDGET_M at every step of the occlusion on every seed; the other two are controls that must exceed it on more than half
+the seeds (else the scenario would not test fusion), and the PASS line prints on how many each does. The noise levels, the offset, the process noise and the budget are assumptions fixed in advance in the plan,
 not tuned on these seeds; CAMERA_SIGMA is not E1's measured error.
 
     env -u PYTHONPATH uv run python -m rll.cube_tracking run          # writes runs/<stamp>-cube-tracking, prints PASS or FAIL, exit 0 or 1
@@ -164,7 +164,9 @@ def main(argv=None) -> int:
     if problems:
         print("FAIL: " + "; ".join(problems[:10]))
         return 1
-    print(f"PASS: the fused estimate stays under {args.budget_m * 1000:.0f} mm through the occlusion on every seed, and both controls exceed it")
+    over = {mode: sum(e[f"{mode}_max_error_m"] > args.budget_m for e in res) for mode in ("camera", "hold")}
+    print(f"PASS: the fused estimate stays under {args.budget_m * 1000:.0f} mm through the occlusion on every seed; the controls must exceed it "
+          f"on more than half the seeds: camera-only exceeds it on {over['camera']} of {len(res)} seeds, hold on {over['hold']} of {len(res)}")
     return 0
 
 

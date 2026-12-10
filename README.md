@@ -1039,8 +1039,8 @@ estimate does not change). The noise levels, the offset, the process noise and t
 not tuned on these seeds (claim: each constant appears once in the git history, in the commit that added `rll/cube_tracking.py`). The 10 mm held offset
 came from a probe on seed 20000, one of the scored seeds, so it is checked against seeds that are not scored.
 The probe is verified (`env -u PYTHONPATH uv run python scripts/held_offset_probe.py`, exit 0): a mean of -8.7 mm below the gripper (range -10.9 to -6.7 mm) on training seeds 0 to 9,
-and 2.1 mm and 1.3 mm sideways, which the filter treats as noise (its offset noise is 5 mm). The 3 mm camera noise is an assumption, not E1's measured error. Two controls must fail the budget: a
-camera-only constant-velocity filter and holding the last picture.
+and 2.1 mm and 1.3 mm sideways, which the filter treats as noise (its offset noise is 5 mm). The 3 mm camera noise is an assumption, not E1's measured error. Two controls must exceed the budget on more than half of the
+seeds (the PASS line prints on how many each does): a camera-only constant-velocity filter and holding the last picture.
 
 **Result.** The run is verified (`env -u PYTHONPATH uv run python -m rll.cube_tracking run`, exit 0), folder `runs/20261124T112251Z-cube-tracking`.
 The table is verified (`env -u PYTHONPATH uv run python scripts/cube_tracking_summary.py runs/20261124T112251Z-cube-tracking`, exit 0):
