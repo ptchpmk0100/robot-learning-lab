@@ -1,0 +1,8 @@
+so101.urdf in this folder is derived from MuJoCo Menagerie, directory robotstudio_so101 (MJCF description of The Robot Studio
+SO101 robot), https://github.com/google-deepmind/mujoco_menagerie at commit 370c43965323c0944b433b202aac5058b5f907a9.
+
+That source is licensed under the Apache License, Version 2.0 (its robotstudio_so101/LICENSE). A copy of that license is in the
+LICENSE file at the root of this repository.
+
+Changes: converted from MJCF to URDF by scripts/make_so101_urdf.py. It keeps the joints and gripper frame (origins, axes, limits),
+leaves out meshes, masses and collision shapes, and adds a ros2_control block.

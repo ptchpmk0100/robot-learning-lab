@@ -44,7 +44,8 @@ The scripted expert, which reads simulator state, scores 100/100 on both tasks, 
 The run folders under `runs/` are not in the repository, so these commands work only on the machine that made them.
 
 ```
-git clone --recurse-submodules <this repo>
+git clone --recurse-submodules https://github.com/ptchpmk0100/robot-learning-lab.git
+cd robot-learning-lab
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
 env -u PYTHONPATH uv run pytest                  # everything
@@ -85,6 +86,8 @@ Each result and the command that prints it are in the section linked.
 | S1/A4 core | ACT from the camera image, one model per task, 100 demos, scored in the closed loop | lift 58/100, place 52/100; both below the bar of 80; do-nothing and random 0/100 | [ACT closed-loop scores](#s1a4-core-how-the-two-act-policies-score-in-the-closed-loop) |
 | S1/A4b | ACT success against the number of demos | lift 36, 39, 58 and place 12, 17, 52 of 100 at 25, 50, 100 demos; 10 demos not trained | [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2) |
 | S1/A6 | SmolVLA with LoRA: first closed-loop score and a check on its own training frames | lift 1/100, place 0/100; it has not learned its demos | [SmolVLA first result](#s1a6-first-result-smolvla-with-lora-scores-near-zero) |
+| S1/A7 | One table of success and latency per trained policy, task and sentence, built from the harness runs and compared with this README | PASS on development v2: the table below matches seven harness runs (exit 0); it holds no held-out score | [Policy comparison table](#policy-comparison-table-s1a7) |
+| S1/A7b | Clips of the 100-demo ACT policies, one success and one failure per task, with labels checked against the harness | PASS: 4 clip labels match simulator state (exit 0 for each manifest); the check needs the local run folders | [Policy videos](#policy-videos-s1a7b) |
 
 ## Stress suite (A1)
 
@@ -227,7 +230,7 @@ PyTorch. `rll.design_gate` exits 0 only if all three hold, and only if it traine
 seeds (checks added in review; the four runs below satisfy them: `train_episodes` 80 and `n` 100 in each `result.json`).
 
 ```
-D=/home/pmkhoi/webcam-teleop-imitation/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val
+D=<teleop-il checkout>/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val; made in teleop-il, not committed
 env -u PYTHONPATH uv run python -m rll.design_gate --design act --data $D --seed N       # N = 0, 1, 2; exit 0 pass, 1 fail
 env -u PYTHONPATH uv run python -m rll.design_gate --design mlp --data $D --seed 0       # control: the foundation's design
 env -u PYTHONPATH uv run python -m rll.train_design --design act --data DIR --seed N     # training only
@@ -1493,7 +1496,7 @@ Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy 
 The six trained points, with success recomputed from each run's failed seeds: verified (`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness`, exit 0).
 
 - Success rises with demos on both tasks. Lift 50 and lift 25 overlap (39 against 36); place falls from 52 to 17 between 100 and 50 demos, a drop the intervals do not cover. Place 50 and place 25 overlap (17 against 12). With one training seed per point the curve's shape between the points is not established.
-- The latency columns of these three runs (p95 about 59 ms) were measured with five scoring runs sharing the 12 CPU cores (load average above 50), so they are not comparable with the 17.8 and 15.4 ms of the 100-demo runs above and say nothing about the 50 ms bar.
+- The latency columns of these three runs (p95 about 59 ms) were measured with five scoring runs sharing the 12 CPU cores (load average above 50), so they are not comparable with the 17.8 and 15.4 ms of the 100-demo runs above. As measured they are above the 50 ms bar (bar 4 of `docs/BARS.md`); a time taken under that load does not show what the policy needs on an idle machine.
 
 **What the failures look like** (a first look at four failed seeds per task from the 100-demo policies, clips in `runs/20261209T181419Z-policy-harness/videos` for lift seeds 40001-40004 and `runs/20261209T181927Z-policy-harness/videos` for place seeds 40000, 40001, 40004, 40006; the label of each clip is the simulator's flag, all four are failures at the 300-step limit in each task):
 - Lift: the arm reaches the cube and hovers over it or nudges it, and does not close on it and lift it.
@@ -1543,3 +1546,82 @@ As a share of holding still, its error is 0.97 (lift) and 0.90 (place), against 
 **The checkpoint loads correctly.** Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python scripts/smolvla_loss_check.py <merged dataset> <adapter>`, exit 0): on 160 training frames the training loss is 0.321 with the adapter and 1.051 with it switched off; the training log ends at 0.347. So the simulator and the loading are not the cause.
 
 **Leading explanation, not proven: far too little training.** 2000 steps at batch 8 is 16,000 samples, under half of one pass, and the learning rate had decayed to its floor by the end (the schedule was scaled to 2000 steps), so the flat loss does not mean learning had finished. LeRobot's [SmolVLA guide](https://huggingface.co/docs/lerobot/smolvla) fine-tunes for 20,000 steps at batch 64. A second candidate is that this LoRA setting changes only the action expert and the state and action projections, not the part that reads the picture. The other three configurations are on hold.
+
+## Policy comparison table (S1/A7)
+
+Every ACT and SmolVLA policy scored so far, with the do-nothing and random policies of the same run, one row per harness cell:
+development v2 seeds 40000-40099, standard scene, one sentence per task, one training seed per checkpoint. Held-out seeds are not
+in it. `tools/compare_table.py` builds the block from each run's `result.json`, recomputes success from the failed seeds, and fails
+if the block below differs.
+
+<!-- compare-table -->
+| Policy | Task | Sentence | Success | p50 ms | p95 ms | Harness run |
+|---|---|---|---:|---:|---:|---|
+| do-nothing | lift | Pick up the green cube and lift it. | 0/100 | 0.00 | 0.00 | 20261209T162046Z-policy-harness |
+| random | lift | Pick up the green cube and lift it. | 0/100 | 0.03 | 0.06 | 20261209T162046Z-policy-harness |
+| lerobot:runs/20261209T161110Z-colab-act-core/lift_act_100-train/checkpoints/020000/pretrained_model | lift | Pick up the green cube and lift it. | 58/100 | 2.98 | 17.82 | 20261209T162046Z-policy-harness |
+| do-nothing | place | Put the green cube on the blue marker. | 0/100 | 0.00 | 0.00 | 20261209T162151Z-policy-harness |
+| random | place | Put the green cube on the blue marker. | 0/100 | 0.02 | 0.05 | 20261209T162151Z-policy-harness |
+| lerobot:runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model | place | Put the green cube on the blue marker. | 52/100 | 2.45 | 15.39 | 20261209T162151Z-policy-harness |
+| do-nothing | lift | Pick up the green cube and lift it. | 0/100 | 0.00 | 0.00 | 20261209T183302Z-policy-harness |
+| random | lift | Pick up the green cube and lift it. | 0/100 | 0.05 | 0.09 | 20261209T183302Z-policy-harness |
+| lerobot:runs/20261209T180707Z-colab-act-small/lift_act_50-train/checkpoints/020000/pretrained_model | lift | Pick up the green cube and lift it. | 39/100 | 26.34 | 59.99 | 20261209T183302Z-policy-harness |
+| do-nothing | place | Put the green cube on the blue marker. | 0/100 | 0.00 | 0.00 | 20261209T183415Z-policy-harness |
+| random | place | Put the green cube on the blue marker. | 0/100 | 0.05 | 0.09 | 20261209T183415Z-policy-harness |
+| lerobot:runs/20261209T180707Z-colab-act-small/place_act_50-train/checkpoints/020000/pretrained_model | place | Put the green cube on the blue marker. | 17/100 | 24.29 | 58.49 | 20261209T183415Z-policy-harness |
+| do-nothing | lift | Pick up the green cube and lift it. | 0/100 | 0.00 | 0.00 | 20261209T183340Z-policy-harness |
+| random | lift | Pick up the green cube and lift it. | 0/100 | 0.05 | 0.09 | 20261209T183340Z-policy-harness |
+| lerobot:runs/20261209T180707Z-colab-act-small/lift_act_25-train/checkpoints/020000/pretrained_model | lift | Pick up the green cube and lift it. | 36/100 | 25.86 | 59.99 | 20261209T183340Z-policy-harness |
+| do-nothing | place | Put the green cube on the blue marker. | 0/100 | 0.00 | 0.00 | 20261210T124316Z-policy-harness |
+| random | place | Put the green cube on the blue marker. | 0/100 | 0.02 | 0.03 | 20261210T124316Z-policy-harness |
+| lerobot:runs/20261210T123417Z-colab-act-place25/place_act_25-train/checkpoints/020000/pretrained_model | place | Put the green cube on the blue marker. | 12/100 | 1.88 | 3.14 | 20261210T124316Z-policy-harness |
+| do-nothing | lift | Pick up the green cube and lift it. | 0/100 | 0.00 | 0.00 | 20261209T235625Z-policy-harness |
+| do-nothing | place | Put the green cube on the blue marker. | 0/100 | 0.00 | 0.00 | 20261209T235625Z-policy-harness |
+| random | lift | Pick up the green cube and lift it. | 0/100 | 0.02 | 0.02 | 20261209T235625Z-policy-harness |
+| random | place | Put the green cube on the blue marker. | 0/100 | 0.02 | 0.02 | 20261209T235625Z-policy-harness |
+| lerobot-cuda:runs/20261209T211717Z-s1-a6-lora_100/lora_100-train/checkpoints/002000/pretrained_model | lift | Pick up the green cube and lift it. | 1/100 | 5.74 | 9.08 | 20261209T235625Z-policy-harness |
+| lerobot-cuda:runs/20261209T211717Z-s1-a6-lora_100/lora_100-train/checkpoints/002000/pretrained_model | place | Put the green cube on the blue marker. | 0/100 | 6.80 | 9.67 | 20261209T235625Z-policy-harness |
+<!-- /compare-table -->
+
+Verified (`env -u PYTHONPATH uv run python tools/compare_table.py --diff README.md runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness runs/20261209T235625Z-policy-harness`, exit 0).
+
+**Read the latency columns with care.** They time one call to the policy per control step, and the model itself runs once per chunk
+(every 100th call for these ACT checkpoints, every 50th for SmolVLA), so the percentiles do not show the time of the model's own pass.
+The `lerobot:` rows ran on the CPU and the `lerobot-cuda:` rows on the GTX 1650, so those two are different hardware. The
+lift 50, lift 25 and place 50 runs shared the CPU with other scoring runs (see [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2)),
+so their times do not compare with the other rows. As measured, those three rows have a p95 above 50 ms and are therefore above bar 4
+of `docs/BARS.md`. The SmolVLA run was scored before its noise was seeded. The run folders and checkpoints
+are under `runs/`, which is not committed, so the command works only on the machine that made them.
+
+## Policy videos (S1/A7b)
+
+Four clips of the ACT policies trained on 100 demos, one success and one failure per task. The label of each clip is the success flag
+that the harness read from simulator state for that policy, task and development v2 seed. They are rendered from a viewing camera,
+not from the 96 by 128 image the policy sees. Four chosen clips show what a success and a failure look like, not how often each happens.
+
+| Task | Seed | Result | Clip |
+|---|---|---|---|
+| lift | 40000 | success | [lift_seed40000_success.mp4](docs/media/lift_seed40000_success.mp4) |
+| lift | 40001 | failure | [lift_seed40001_failure.mp4](docs/media/lift_seed40001_failure.mp4) |
+| place | 40002 | success | [place_seed40002_success.mp4](docs/media/place_seed40002_success.mp4) |
+| place | 40000 | failure | [place_seed40000_failure.mp4](docs/media/place_seed40000_failure.mp4) |
+
+Verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-lift.json`, exit 0) and
+verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-place.json`, exit 0). The clips are copies from
+`runs/20261210T145844Z-policy-video`, and so are the manifests except that their paths are rewritten relative to this repository.
+**The check needs the run folders:** each manifest names its harness run under `runs/`, which is not committed, so without that folder
+it prints FAIL and exits 1.
+
+## License
+
+The code in this repository is licensed under the Apache License 2.0 (`LICENSE`). That covers the code only.
+
+- **The demonstration data is not licensed:** no license is granted for it, as the license section of `docs/DATASET.md` also says.
+- **`vendor/teleop-il`** (the submodule) carries no license file of its own, so `LICENSE` here says nothing about it.
+  `ros2/rll_ros2/include/rll_ros2/policy_core.hpp` is a generated copy of part of its C++ rollout, as the file's header says.
+- **`ros2/rll_description/urdf/so101.urdf`** is generated from the SO-101 model of MuJoCo Menagerie, which is Apache-2.0; see the
+  `NOTICE` beside it.
+- **Third-party assets** are otherwise not in this repository; `vendor/teleop-il/scripts/fetch_assets.sh` downloads them. The SO-101 model from
+  `mujoco_menagerie` ships an Apache 2.0 `LICENSE` in its folder, and the ONNX Runtime 1.32.0 release ships an MIT `LICENSE`. The
+  MediaPipe hand model is a single file with no license file beside it; the script's comment calls it Apache-2.0, which was not
+  checked further.

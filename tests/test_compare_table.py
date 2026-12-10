@@ -87,6 +87,21 @@ def test_without_diff_prints_markdown_table(tmp_path, capsys):
     )
 
 
+def test_checkpoint_path_is_printed_from_runs_so_no_home_directory_reaches_the_readme(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    policy = "lerobot-cuda:/home/someone/checkout/runs/20990101T000000Z-train/checkpoints/020000/pretrained_model"
+    result["policies"] = [policy]
+    result["cells"][0]["policy"] = policy
+    _write(harness / "result.json", result)
+
+    assert module.main([str(harness)]) == 0
+    output = capsys.readouterr().out
+    assert "| lerobot-cuda:runs/20990101T000000Z-train/checkpoints/020000/pretrained_model |" in output
+    assert "/home/someone" not in output
+
+
 def test_table_keeps_a_separate_row_for_each_sentence(tmp_path, capsys):
     module = _module()
     harness = _harness(tmp_path)

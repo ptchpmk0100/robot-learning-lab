@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from rll.demo_curve import Bad, read_harness
+from rll.demo_curve import Bad, read_harness, repo_policy
 
 START = "<!-- compare-table -->"
 END = "<!-- /compare-table -->"
@@ -46,7 +46,7 @@ def build_table(folders: list[Path]) -> str:
     ]
     for policy, task, sentence, successes, n, p50, p95, folder in rows:
         lines.append(
-            f"| {_markdown(policy)} | {task} | {_markdown(sentence)} | {successes}/{n} | {p50:.2f} | {p95:.2f} | {folder} |"
+            f"| {_markdown(repo_policy(policy))} | {task} | {_markdown(sentence)} | {successes}/{n} | {p50:.2f} | {p95:.2f} | {folder} |"
         )
     return "\n".join(lines)
 

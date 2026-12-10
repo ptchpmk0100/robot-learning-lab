@@ -1,0 +1,53 @@
+{
+  "harness": "../../runs/20261209T181419Z-policy-harness",
+  "command": [
+    "env",
+    "-u",
+    "PYTHONPATH",
+    "uv",
+    "run",
+    "python",
+    "-m",
+    "rll.policy_video",
+    "--harness",
+    "runs/20261209T181419Z-policy-harness",
+    "--harness",
+    "runs/20261209T181927Z-policy-harness",
+    "--runs-dir",
+    "runs"
+  ],
+  "size": [
+    960,
+    720
+  ],
+  "fps": 20,
+  "camera": {
+    "azimuth": 135.0,
+    "elevation": -25.0,
+    "distance": 0.8,
+    "lookat": [
+      0.2,
+      0.0,
+      0.05
+    ]
+  },
+  "gl": "mujoco.glfw",
+  "clips": [
+    {
+      "file": "lift_seed40000_success.mp4",
+      "policy": "lerobot:runs/20261209T161110Z-colab-act-core/lift_act_100-train/checkpoints/020000/pretrained_model",
+      "task": "lift",
+      "seed": 40000,
+      "label": "success",
+      "steps": 143
+    },
+    {
+      "file": "lift_seed40001_failure.mp4",
+      "policy": "lerobot:runs/20261209T161110Z-colab-act-core/lift_act_100-train/checkpoints/020000/pretrained_model",
+      "task": "lift",
+      "seed": 40001,
+      "label": "failure",
+      "steps": 300
+    }
+  ]
+}

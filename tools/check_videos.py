@@ -5,6 +5,7 @@ to the manifest when not absolute) and a non-empty ``clips`` list.  Every clip
 has ``file`` (relative to the manifest), ``policy``, ``task`` (lift or place),
 ``seed`` (development v2), and ``label`` (success or failure).
 The harness outcome is independently reconstructed from its failed-seed list.
+Checkpoint paths are compared from their ``runs/`` folder, so a committed manifest can name a policy without a home directory.
 
 python tools/check_videos.py <manifest.json>
 """
@@ -18,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rll.demo_curve import DEV_SEEDS, TASKS, Bad, read_harness, usable_text
+from rll.demo_curve import DEV_SEEDS, TASKS, Bad, read_harness, repo_policy, usable_text
 
 
 def _manifest(path: Path) -> dict:
@@ -88,7 +89,7 @@ def check(path: Path) -> int:
     ambiguous = set()
     for cell in cells:
         for seed in DEV_SEEDS:
-            key = (cell["policy"], cell["task"], seed)
+            key = (repo_policy(cell["policy"]), cell["task"], seed)
             value = "failure" if seed in set(cell["failed_seeds"]) else "success"
             if key in outcomes and outcomes[key] != value:
                 ambiguous.add(key)
@@ -105,7 +106,7 @@ def check(path: Path) -> int:
             raise Bad(f"clip {index}: seed must be in development v2 40000-40099")
         if label not in ("success", "failure"):
             raise Bad(f"clip {index}: label must be success or failure")
-        key = (policy, task, seed)
+        key = (repo_policy(policy), task, seed)
         if key in seen:
             raise Bad(f"clip {index}: policy/task/seed is repeated")
         seen.add(key)
