@@ -1616,8 +1616,7 @@ it prints FAIL and exits 1.
 
 The code in this repository is licensed under the Apache License 2.0 (`LICENSE`). That covers the code only.
 
-- **The demonstration data is not licensed:** no license is granted for it. The license line in `docs/DATASET.md` was written before
-  `LICENSE` was added and still holds for the data.
+- **The demonstration data is not licensed:** no license is granted for it, as the license section of `docs/DATASET.md` also says.
 - **`vendor/teleop-il`** (the submodule) carries no license file of its own, so `LICENSE` here says nothing about it.
   `ros2/rll_ros2/include/rll_ros2/policy_core.hpp` is a generated copy of part of its C++ rollout, as the file's header says.
 - **Third-party assets** are not in this repository; `vendor/teleop-il/scripts/fetch_assets.sh` downloads them. The SO-101 model from
