@@ -81,7 +81,8 @@ def test_the_module_runs_as_a_command_without_pythonpath():
     import os
     import subprocess
     import sys
-    done = subprocess.run([sys.executable, "-m", "rll.latency_scores", "--help"], capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-m", "rll.latency_scores", "--help"], check=False, capture_output=True,
+                          text=True,
                           env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert done.returncode == 0 and "--policy" in done.stdout
 
@@ -92,3 +93,35 @@ def test_a_real_policy_folder_scores_through_the_real_delayed_policy(tmp_path):
     (out,) = tmp_path.iterdir()
     policy = json.loads((out / "result.json").read_text())["policies"][0]
     assert code == 0 and policy["delay0_matches_plain"] is True and policy["delays"][0]["successes"] == 2
+
+
+def test_the_scene_option_scores_on_that_condition_and_records_it(tmp_path, monkeypatch):
+    seen = []
+    real = ls.ConditionEnv
+    monkeypatch.setattr(ls, "ConditionEnv", lambda c: seen.append(c.name) or real(c))
+    code = main(["--runs-dir", str(tmp_path), "--policy", "p", "--scene", "push"], seeds=FEW, levels_ms=(0,),
+                policy_factory=expert_until(0), plain_factory=lambda path: ExpertPolicy())
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 0 and result["condition"] == "push" and set(seen) == {"push"}
+    assert "--scene" in result["command"]
+
+
+def test_the_default_scene_is_standard_and_an_unknown_scene_is_refused(tmp_path):
+    _, (folder,) = run(tmp_path, expert_until(0), levels=(0,))
+    assert json.loads((folder / "result.json").read_text())["condition"] == "standard"
+    with pytest.raises(SystemExit):
+        main(["--runs-dir", str(tmp_path), "--policy", "p", "--scene", "conveyor"], seeds=FEW, levels_ms=(0,),
+             policy_factory=expert_until(0), plain_factory=lambda path: ExpertPolicy())
+
+
+def test_the_delay_option_chooses_the_levels_and_they_must_start_at_zero(tmp_path):
+    code = main(["--runs-dir", str(tmp_path), "--policy", "p", "--delay-ms", "0", "--delay-ms", "200"], seeds=FEW,
+                policy_factory=expert_until(100), plain_factory=lambda path: ExpertPolicy())
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 0 and result["levels_ms"] == [0, 200]
+    assert [d["successes"] for d in result["policies"][0]["delays"]] == [3, 0]
+    with pytest.raises(ValueError):
+        main(["--runs-dir", str(tmp_path / "x"), "--policy", "p", "--delay-ms", "100"], seeds=FEW,
+             policy_factory=expert_until(100), plain_factory=lambda path: ExpertPolicy())

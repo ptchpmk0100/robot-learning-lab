@@ -1,5 +1,5 @@
-"""`python -m rll.latency_scores --policy DIR`: each policy scored on the standard task with its chunks arriving 0 to 300 ms
-late (simulated time, whole 50 ms control steps), over development v2 seeds, with the null checks. Prints one table and
+"""`python -m rll.latency_scores --policy DIR [--scene NAME] [--delay-ms MS ...]`: each policy scored on one scene (default
+the standard task; `push` is the one where reacting matters) with its chunks arriving 0 to 300 ms late (simulated time, whole 50 ms control steps), over development v2 seeds, with the null checks. Prints one table and
 writes a new folder under runs/. Exit 0 only if the null checks pass and the delay-0 row equals the plain policy seed for
 seed; a low score at a long delay is a measurement, not a failure."""
 from __future__ import annotations
@@ -12,13 +12,14 @@ from pathlib import Path
 
 from teleop_il.evaluation import evaluate
 
-from rll.condition import STANDARD
 from rll.condition_env import ConditionEnv
 from rll.delayed_policy import LEVELS_MS, DelayedPolicyV2, delay_steps
 from rll.gate import null_problems
-from rll.policy_scores import load_policy
+from rll.policy_scores import CONDITIONS, load_policy
 from rll.run_folder import new_run_folder
 from rll.seeds import DEV_V2
+
+SCENES = {c.name: c for c in CONDITIONS}
 
 
 def load_delayed_policy(folder, steps: int) -> DelayedPolicyV2:
@@ -43,19 +44,24 @@ def main(argv=None, *, seeds=DEV_V2, levels_ms=LEVELS_MS, policy_factory=load_de
     parser = argparse.ArgumentParser(prog="rll.latency_scores", description=__doc__)
     parser.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     parser.add_argument("--policy", action="append", required=True, help="a policy folder (repeatable)")
+    parser.add_argument("--scene", default="standard", choices=sorted(SCENES), help="the condition scored (default standard)")
+    parser.add_argument("--delay-ms", type=int, action="append", help="a delay level (repeatable; default 0 to 300 by 50)")
     args = parser.parse_args(argv)
     started = time.time()
+    scene = SCENES[args.scene]
+    if args.delay_ms:
+        levels_ms = tuple(args.delay_ms)
     steps_of = [delay_steps(ms) for ms in levels_ms]            # refuses a value between control steps before any run
     if not levels_ms or levels_ms[0] != 0:
         raise ValueError("the levels must start at 0 ms: that row is checked against the plain policy")
 
-    problems = null_problems(ConditionEnv(STANDARD), seeds)      # independent of the policy and of the delay
+    problems = null_problems(ConditionEnv(scene), seeds)      # independent of the policy and of the delay
     ok, policies = not problems, []
     for path in args.policy:
-        plain = evaluate(plain_factory(path), seeds=seeds, env=ConditionEnv(STANDARD))
+        plain = evaluate(plain_factory(path), seeds=seeds, env=ConditionEnv(scene))
         delays = []
         for ms, steps in zip(levels_ms, steps_of):
-            result = evaluate(policy_factory(path, steps), seeds=seeds, env=ConditionEnv(STANDARD))
+            result = evaluate(policy_factory(path, steps), seeds=seeds, env=ConditionEnv(scene))
             delays.append({"delay_ms": ms, "delay_steps": steps, "n": result.n, "successes": result.successes,
                            "ci": [result.ci_low, result.ci_high], "per_seed": list(result.per_seed)})
         matches = delays[0]["per_seed"] == list(plain.per_seed)
@@ -69,7 +75,7 @@ def main(argv=None, *, seeds=DEV_V2, levels_ms=LEVELS_MS, policy_factory=load_de
     (folder / "result.json").write_text(json.dumps(
         {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.latency_scores",
                      *(argv if argv is not None else sys.argv[1:])],
-         "condition": "standard", "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "levels_ms": list(levels_ms),
+         "condition": scene.name, "seeds": [seeds[0], seeds[-1]], "n": len(seeds), "levels_ms": list(levels_ms),
          "seconds": time.time() - started, "null_problems": problems, "policies": policies, "passed": ok},
         indent=2) + "\n")
     print(table)
