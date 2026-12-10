@@ -40,10 +40,11 @@ def test_check_env_has_lerobot_0_7_0_on_dataset_v3_and_old_numpy():
     assert tuple(int(x) for x in got["numpy"].split(".")[:2]) < (2, 3)
 
 
-def test_check_env_uses_cpu_torch():
+def test_check_env_uses_the_cuda_torch_its_project_pins():
+    """CUDA torch since 70244e9: scoring SmolVLA on this CPU would take about 4 hours per cell."""
     run = _in_check_env("import torch; print(torch.__version__)")
     assert run.returncode == 0, run.stderr[-2000:]
-    assert run.stdout.strip().endswith("+cpu")
+    assert run.stdout.strip().endswith("+cu126")
 
 
 def test_lerobot_writer_layout_is_the_one_the_exporter_copies(tmp_path):
