@@ -141,6 +141,18 @@ def test_the_dataset_numbers_are_compared_with_the_known_export(tmp_path, field,
     assert_fails(summary(run))
 
 
+def test_image_shape_is_compared_with_the_export_shape(tmp_path):
+    run = make_run(tmp_path)
+    rewrite(run, "dataset_load.json", image_shape=[1, 2, 3])
+    assert_fails(summary(run))
+
+
+def test_usage_error_starts_with_fail():
+    result = subprocess.run([sys.executable, str(SUMMARY)], check=False, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert result.stdout.startswith("FAIL:")
+
+
 def test_a_failed_training_row_with_its_reason_is_a_finding_not_a_failure(tmp_path):
     run = make_run(tmp_path)
     failed = {"policy": "smolvla_full", "peak_vram_gb": None, "step_s": None, "exit": 1,

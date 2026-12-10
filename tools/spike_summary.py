@@ -9,7 +9,8 @@ Rules for a policy row:
 - exit 0: `peak_vram_gb` and `step_s` are real positive numbers (not null, not a string, not a boolean, not NaN/inf).
 - exit not 0: the run failed. That is a finding, not a broken file: `failure` must hold the reason as text, and the row
   is printed as FAILED. A failed row with no reason fails the check.
-The dataset numbers are compared with the known export (100 episodes, 16075 frames: README N1), not with the file itself.
+The dataset numbers and channel-first image shape are compared with the known export (100 episodes, 16075 frames,
+3x96x128: README N1 and the export's info.json), not with the file itself.
 The environment and measurement fields have no second source (they are readings from the Colab machine), so they are
 checked for presence and type only.
 
@@ -24,6 +25,7 @@ from pathlib import Path
 POLICIES = ("act", "smolvla_full", "smolvla_lora", "diffusion_smoke")
 EXPECTED_EPISODES = 100   # README N1: 100 lift demos
 EXPECTED_FRAMES = 16075   # README N1: 16075 frames
+EXPECTED_IMAGE_SHAPE = [3, 96, 128]  # export info.json is HWC; LeRobot samples are CHW
 ENV_TEXT = ("python", "torch", "lerobot", "gpu_name")
 
 
@@ -69,8 +71,8 @@ def check_dataset(run: Path) -> dict:
         if not is_int(value) or value != expected:
             raise Bad(f"dataset_load.json: {field} is {value!r}, the export has {expected}")
     shape = data.get("image_shape")
-    if not (isinstance(shape, list) and len(shape) == 3 and all(is_int(n) and n > 0 for n in shape)):
-        raise Bad("dataset_load.json: image_shape must be three positive integers")
+    if shape != EXPECTED_IMAGE_SHAPE:
+        raise Bad(f"dataset_load.json: image_shape is {shape!r}, the export produces {EXPECTED_IMAGE_SHAPE}")
     return data
 
 
@@ -98,8 +100,8 @@ def check_row(run: Path, policy: str) -> dict:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1:
-        print("usage: python tools/spike_summary.py runs/<stamp>-colab-spike")
-        return 2
+        print("FAIL: usage: python tools/spike_summary.py runs/<stamp>-colab-spike")
+        return 1
     run = Path(argv[0])
     try:
         if not run.is_dir():
