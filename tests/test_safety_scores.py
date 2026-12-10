@@ -1,19 +1,21 @@
 """J1 seam S4: the safety_scores command: each policy scored unfiltered and filtered under the limit monitor, with null
 checks through the filter. Exit 0 only if the filtered runs break no limit, the nulls pass, the score is not lower, and
 every limit was broken somewhere by the unfiltered run (a limit nobody tried to break has not been checked)."""
+import inspect
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
+import pytest
 from teleop_il.evaluation import HoldPolicy
 from teleop_il.expert import ExpertPolicy
 
 import rll.safety_scores as ss
-from rll.condition import STANDARD
+from rll.condition import PUSH, STANDARD
 from rll.limits import Limits
 from rll.safety_filter import SafetyFilter
-from rll.safety_scores import main
-from rll.seeds import DEV_V2
+from rll.safety_scores import filter_limits, main
+from rll.seeds import DEV_V2, SAFETY_TUNE_SEEDS
 
 FEW = DEV_V2[:3]
 LIMITS = replace(Limits.default(), joint_tolerance=0.01)      # the stand-in slams 16 mrad past a range unfiltered, 8 mrad filtered
@@ -123,8 +125,6 @@ def test_null_checks_go_through_the_filter_and_a_failing_one_fails_the_command(t
 
 
 def test_the_scoring_seeds_are_development_v2_and_overlap_no_other_block():
-    import inspect
-
     import teleop_il.evaluation as foundation
 
     import rll.seeds as ours
@@ -146,3 +146,60 @@ def test_a_trial_run_uses_the_first_seeds_marks_itself_and_always_exits_1(tmp_pa
 def test_a_full_run_records_that_it_is_not_a_trial(tmp_path):
     _, (folder,) = run(tmp_path)
     assert result_of(folder)["trial"] is None
+
+
+TUNE = SAFETY_TUNE_SEEDS[:2]
+
+
+def run_args(tmp_path, *extra, conditions=(STANDARD,), faults=(), filter_factory=SafetyFilter):
+    code = main(["--runs-dir", str(tmp_path), "--policy", "some/policy", *extra], seeds=FEW, tune_seeds=TUNE,
+                conditions=conditions, faults=faults, policy_factory=reckless, filter_factory=filter_factory, limits=LIMITS)
+    (folder,) = sorted(tmp_path.iterdir())
+    return code, folder, result_of(folder)
+
+
+def test_a_tuning_run_uses_the_safety_tuning_seeds_marks_itself_and_cannot_pass(tmp_path, capsys):
+    code, _, result = run_args(tmp_path, "--seeds", "tune")
+    assert code == 1 and result["passed"] is False and result["seed_set"] == "tune"
+    assert result["seeds"] == [TUNE[0], TUNE[-1]] and result["n"] == 2
+    assert all(result["checks"].values())                              # every check passed; it still exits 1
+    assert "TUNE" in capsys.readouterr().out
+    assert inspect.signature(main).parameters["tune_seeds"].default is SAFETY_TUNE_SEEDS
+
+
+def test_a_run_on_the_scoring_seeds_says_so(tmp_path):
+    _, _, result = run_args(tmp_path)
+    assert result["seed_set"] == "dev" and result["only"] is None and result["filter_variant"] == "current"
+
+
+def test_a_filter_variant_changes_the_filters_limits_and_never_the_monitors(tmp_path):
+    seen = []
+
+    def recording(policy, limits):
+        seen.append(limits)
+        return SafetyFilter(policy, limits)
+
+    for variant in ("current", "wide-box", "joint-tolerance"):
+        seen.clear()
+        _, _, result = run_args(tmp_path / variant, "--filter-variant", variant, filter_factory=recording)
+        assert result["filter_variant"] == variant
+        assert result["limits"] == json.loads(json.dumps(asdict(LIMITS)))             # what the monitor judged
+        assert all(json.loads(json.dumps(asdict(s))) == result["filter_limits"] for s in seen) and seen
+    assert filter_limits(LIMITS, "current") == LIMITS
+    assert filter_limits(LIMITS, "wide-box") == replace(LIMITS, box_slack=(0.005, 0.005, 0.005))
+    assert filter_limits(LIMITS, "joint-tolerance") == replace(LIMITS, inset=-0.01)
+    assert -filter_limits(LIMITS, "joint-tolerance").inset < Limits.default().joint_tolerance
+
+
+def test_only_scores_the_named_rows_and_such_a_run_cannot_pass(tmp_path):
+    code, _, result = run_args(tmp_path, "--only", "push", "--only", "fault:gain", conditions=(STANDARD, PUSH),
+                               faults=("gain", "noise"))
+    assert [r["name"] for r in result["policies"][0]["rows"]] == ["push", "fault:gain"]
+    assert code == 1 and result["passed"] is False and result["only"] == ["push", "fault:gain"]
+    assert list(result["null_problems"]) == ["push"]
+
+
+def test_only_with_a_row_that_does_not_exist_is_an_error(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["--runs-dir", str(tmp_path), "--policy", "p", "--only", "nonsense"], seeds=FEW, conditions=(STANDARD,),
+             faults=(), policy_factory=reckless, limits=LIMITS)
