@@ -153,7 +153,9 @@ def score_cell(policy, task: str, paraphrase: int, scene: str, seeds, *, env=Non
     for seed in seeds:
         record = video is not None and seed in video.seeds
         obs = env.reset(seed)
-        if hasattr(policy, "reset"):
+        if isinstance(policy, PipePolicy):
+            policy.reset(seed)
+        elif hasattr(policy, "reset"):
             policy.reset()
         frames, steps = [], 0
         for _ in range(max_steps):

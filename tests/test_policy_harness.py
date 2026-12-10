@@ -66,6 +66,22 @@ def test_the_policy_is_shown_the_sentence_of_the_chosen_paraphrase_and_is_reset_
     assert lift.seen[0]["sentence"] == "Lift the green cube off the table."
 
 
+def test_a_pipe_policy_is_reset_with_each_environment_seed():
+    class SeedRecordingPipe(h.PipePolicy):
+        def __init__(self):
+            self.seeds = []
+
+        def reset(self, episode_seed=None):
+            self.seeds.append(episode_seed)
+
+        def __call__(self, obs):
+            return obs["joint_pos"]
+
+    policy = SeedRecordingPipe()
+    h.score_cell(policy, "lift", 0, "standard", FEW, max_steps=1)
+    assert policy.seeds == list(FEW)
+
+
 def test_a_paraphrase_that_does_not_exist_is_refused_by_name():
     with pytest.raises(h.HarnessError, match="paraphrase 3"):
         h.score_cell(Recorder(), "lift", 3, "standard", FEW)
