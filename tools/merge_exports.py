@@ -1,9 +1,10 @@
 """Merge lift/place LeRobot v3 exports and independently verify the result.
 
-The checker compares every state, action and environment-state row with the two source exports, checks frames per episode,
-and recomputes the min, max, mean, standard deviation and count used for training normalization. It does not recompute the
-q01..q99 fields because LeRobot stores bounds aggregated from per-episode quantiles rather than global quantiles. Scalar
-index-feature statistics are copied by the merger and are not training inputs, so they are parsed but not recomputed here.
+The checker compares every state, action, environment-state and camera-image row with the two source exports, checks frames
+per episode, and recomputes the min, max, mean, standard deviation and count used for training normalization. It does not
+recompute the q01..q99 fields because LeRobot stores bounds aggregated from per-episode quantiles rather than global
+quantiles. Scalar index-feature statistics are copied by the merger and are not training inputs, so they are parsed but not
+recomputed here.
 """
 
 from __future__ import annotations
@@ -394,6 +395,38 @@ def _numeric_table(root: Path, label: str) -> pa.Table:
     )
 
 
+def _image_rows(root: Path, label: str):
+    """Yield stored image records in dataset order without decoding or retaining the full image column."""
+    row = 0
+    for path in _parquet_files(root, "data", label):
+        try:
+            parquet = pq.ParquetFile(path)
+            for batch in parquet.iter_batches(batch_size=64, columns=[IMAGE]):
+                for value in batch.column(0):
+                    yield row, value.as_py()
+                    row += 1
+        except Exception as error:
+            raise Fail(f"cannot read {label} image row {row} from {path}: {type(error).__name__}: {error}") from error
+
+
+def _stored_image(record: object, root: Path, label: str, row: int) -> bytes:
+    if not isinstance(record, dict):
+        raise Fail(f"{label} image row {row} is not a bytes/path record")
+    stored = record.get("bytes")
+    if isinstance(stored, bytes):
+        return stored
+    relative = record.get("path")
+    if not isinstance(relative, str):
+        raise Fail(f"{label} image row {row} has neither stored bytes nor a file path")
+    path = Path(relative)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise Fail(f"cannot read {label} image row {row} file {path}: {error}") from error
+
+
 def _direct_data_problems(root: Path, sources: dict[str, Source], stats: dict) -> list[str]:
     """Compare all training-input rows and training stats without trusting merger metadata or LeRobot."""
     problems: list[str] = []
@@ -404,6 +437,7 @@ def _direct_data_problems(root: Path, sources: dict[str, Source], stats: dict) -
         problems.append(f"merged data has {merged.num_rows} rows, source exports have {expected_rows}")
     row_offset = 0
     episode_offset = 0
+    merged_images = iter(_image_rows(root, "merged data"))
     for task in ("lift", "place"):
         source = source_tables[task]
         source_episodes = np.asarray(source.column("episode_index").to_pylist())
@@ -430,6 +464,18 @@ def _direct_data_problems(root: Path, sources: dict[str, Source], stats: dict) -
                 problems.append(
                     f"{feature}: {task} row {row} differs between source and merged data"
                 )
+        image_problem = False
+        for source_row, source_image in _image_rows(sources[task].root, f"source {task} data"):
+            try:
+                merged_row, merged_image = next(merged_images)
+            except StopIteration:
+                problems.append(f"{IMAGE}: merged data ends before {task} row {source_row}")
+                break
+            if not image_problem and _stored_image(
+                source_image, sources[task].root, f"source {task}", source_row
+            ) != _stored_image(merged_image, root, "merged", merged_row):
+                problems.append(f"{IMAGE}: {task} row {source_row} differs between source and merged data")
+                image_problem = True
         row_offset += source.num_rows
         episode_offset += len(set(source_episodes.tolist()))
 
@@ -615,7 +661,7 @@ def check(run: Path) -> int:
         return 1
     print(
         f"PASS: 200 episodes and {len(data)} frames; every training-input row, frames per episode, training stats, "
-        "sentences, held-outs, features, order, and spot checks match"
+        "sentences, held-outs, features, order, and stored image bytes match"
     )
     return 0
 
