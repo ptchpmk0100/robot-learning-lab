@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import statistics
@@ -207,15 +208,10 @@ def run_training(
     learnable, total = parse_parameter_counts(text)
     checkpoint_rows = []
     checkpoints_dir = train_dir / "checkpoints"
-    saved_steps = sorted(
-        int(path.name)
-        for path in checkpoints_dir.iterdir()
-        if (
-            path.is_dir() and path.name.isdigit()
-            and (path / "pretrained_model/train_config.json").is_file()
-            and (path / "training_state/training_step.json").is_file()
-        )
-    ) if checkpoints_dir.is_dir() else []
+    saved_steps = [
+        step for step in complete_steps(checkpoints_dir)
+        if (checkpoints_dir / f"{step:06d}/pretrained_model/train_config.json").is_file()
+    ]
     for step in saved_steps:
         checkpoint_rows.append({
             "step": step,
@@ -256,21 +252,48 @@ def run_training(
     return 0
 
 
+def _last_step(link: Path) -> int | None:
+    """The step checkpoints/last names, as a link or as a folder an output copy made of it."""
+    try:
+        if link.is_symlink():
+            name = Path(os.readlink(link)).name
+            return int(name) if name.isdigit() else None
+        if link.is_dir():
+            step = _read_json_object(link / "training_state/training_step.json").get("step")
+            return step if isinstance(step, int) and not isinstance(step, bool) else None
+    except (Bad, OSError):
+        return None
+    return None
+
+
+def complete_steps(checkpoints: Path) -> list[int]:
+    """Steps whose save finished. LeRobot 0.7.0 writes training_step.json before the optimizer state and
+    moves checkpoints/last only after the whole save, so a save finished if last names it or a later step.
+    Without a readable last, a save finished only if a later save started (saves run one after another)."""
+    if not checkpoints.is_dir():
+        return []
+    numbered = sorted(
+        int(path.name) for path in checkpoints.iterdir()
+        if path.name.isdigit() and path.is_dir() and not path.is_symlink()
+    )
+    limit = _last_step(checkpoints / "last")
+    if limit is None:
+        limit = numbered[-2] if len(numbered) > 1 else -1
+    return [step for step in numbered if step <= limit]
+
+
 def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target_steps: int) -> Path:
     checkpoints = previous_train_dir / "checkpoints"
     if not checkpoints.is_dir():
         raise Bad(f"resume folder {previous_train_dir} has no checkpoints folder")
-    candidates = []
-    for path in checkpoints.iterdir():
-        if (
-            path.is_dir() and path.name.isdigit()
-            and (path / "pretrained_model/train_config.json").is_file()
-            and (path / "training_state/training_step.json").is_file()
-        ):
-            candidates.append(path)
+    candidates = [
+        checkpoints / f"{step:06d}" for step in complete_steps(checkpoints)
+        if (checkpoints / f"{step:06d}/pretrained_model/train_config.json").is_file()
+        and (checkpoints / f"{step:06d}/training_state/training_step.json").is_file()
+    ]
     if not candidates:
         raise Bad(f"resume folder {previous_train_dir} has no complete saved checkpoint")
-    source = max(candidates, key=lambda path: int(path.name))
+    source = candidates[-1]
     step = int(source.name)
     _read_json_object(source / "pretrained_model/train_config.json")
     training_state = _read_json_object(source / "training_state/training_step.json")
@@ -281,6 +304,8 @@ def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
     destination = train_dir / "checkpoints" / source.name
     shutil.copytree(source, destination)
+    # the copy is complete: say so the way LeRobot does, in case this session ends before its first save
+    (train_dir / "checkpoints/last").symlink_to(source.name)
     return destination
 
 
