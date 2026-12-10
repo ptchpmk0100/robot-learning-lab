@@ -88,6 +88,19 @@ def test_a_required_part_missing_from_the_diagram_fails(repo, key, concept):
     assert r.returncode == 1 and concept in r.stdout.lower()
 
 
+def test_a_required_concept_must_be_a_whole_phrase_not_a_substring(repo):
+    nodes = {**NODES, "Q": "Statement, six numbers"}
+    r = run(repo, diagram(nodes))
+    assert r.returncode == 1
+    assert "state" in r.stdout.lower()
+
+
+def test_usage_error_starts_with_fail():
+    r = subprocess.run([sys.executable, str(TOOL)], check=False, capture_output=True, text=True)
+    assert r.returncode == 1
+    assert r.stdout.startswith("FAIL:")
+
+
 def test_an_edge_to_a_node_that_is_not_declared_fails(repo):
     r = run(repo, diagram(edges=[*EDGES, "R --> Z"]))
     assert r.returncode == 1 and "Z" in r.stdout
