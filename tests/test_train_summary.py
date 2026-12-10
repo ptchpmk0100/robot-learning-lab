@@ -48,7 +48,12 @@ def make_run(tmp_path, rows=(('lift', 10),)):
         checkpoint = run / row["checkpoint"]
         checkpoint.mkdir(parents=True)
         (checkpoint / "config.json").write_text(json.dumps(GOOD_CONFIG))
-        (checkpoint / "model.safetensors").write_bytes(b"weights")
+        with (checkpoint / "model.safetensors").open("wb") as model:
+            model.truncate(1_000_001)
+        (checkpoint / "train_config.json").write_text(json.dumps({
+            "dataset": {"episodes": list(range(demos))},
+            "seed": row["seed"], "batch_size": row["batch_size"], "steps": row["steps_requested"],
+        }))
     return run
 
 
@@ -210,6 +215,39 @@ def test_training_fields_must_agree_with_recorded_command(tmp_path, field, value
         old.rename(new)
     path.write_text(json.dumps(row))
     assert_fails(summary(run))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("seed", 7), ("batch_size", 64), ("steps", 5), ("episodes", [0]),
+])
+def test_training_fields_must_agree_with_checkpoint_train_config(tmp_path, field, value):
+    run = make_run(tmp_path)
+    path = run / good_row()["checkpoint"] / "train_config.json"
+    config = json.loads(path.read_text())
+    if field == "episodes":
+        config["dataset"][field] = value
+    else:
+        config[field] = value
+    path.write_text(json.dumps(config))
+    assert_fails(summary(run))
+
+
+def test_an_implausibly_small_model_file_fails(tmp_path):
+    run = make_run(tmp_path)
+    (run / good_row()["checkpoint"] / "model.safetensors").write_bytes(b"x" * 1024)
+    assert_fails(summary(run))
+
+
+def test_a_malformed_checkpoint_train_config_fails_without_traceback(tmp_path):
+    run = make_run(tmp_path)
+    (run / good_row()["checkpoint"] / "train_config.json").write_bytes(b"\xff\xfe\x00")
+    assert_fails(summary(run))
+
+
+def test_usage_error_starts_with_fail():
+    result = subprocess.run([sys.executable, str(SUMMARY)], check=False, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert result.stdout.startswith("FAIL:")
 
 
 def test_checkpoint_path_must_match_run_name_and_final_step(tmp_path):
