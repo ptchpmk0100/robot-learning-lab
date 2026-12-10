@@ -138,7 +138,10 @@ def test_kaggle_notebook_is_clean_compiles_and_has_the_complete_workflow():
     ):
         assert required in code
     assert 'followlinks=True' in code
-    assert 'lerobot[training]==0.7.0' in code
+    # lerobot-train imports every policy's config, so transformers must be the version LeRobot pins, not Kaggle's own,
+    # and the import check must load what training loads.
+    assert 'lerobot[training,transformers-dep]==0.7.0' in code
+    assert '"lerobot.scripts.lerobot_train", "--help"' in code
     assert '"torchao"' in code
     assert "RESTART NEEDED" in code
     assert "if not DATA_ROOT.exists()" in code
