@@ -98,7 +98,11 @@ def nees(error, P) -> float:
 
 def chi2_bounds(dof: int, count: int, level: float = 0.95) -> tuple[float, float]:
     """The central `level` interval of the mean of `count` independent chi-square(dof) values. Wilson-Hilferty approximation of
-    the chi-square quantile with dof*count degrees of freedom (a test compares it with scipy)."""
+    the chi-square quantile with dof*count degrees of freedom (a test compares it with scipy).
+
+    The values must be independent across the count, or the interval is too narrow. That holds for the NIS of one run over time (the
+    innovations of a consistent filter are white) and for one NEES value per independent run; it does not hold for the NEES of one run
+    over time, whose errors carry from step to step."""
     if dof < 1 or count < 1 or not 0 < level < 1:
         raise ValueError("dof and count must be at least 1 and level in (0, 1)")
     k = dof * count

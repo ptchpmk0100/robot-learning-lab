@@ -1055,8 +1055,12 @@ The fused filter's mean normalised error (NEES, 3 degrees of freedom, ideal abou
 cautious, not overconfident. That number is printed, not gated, because the lift is not exactly the filter's constant-velocity model.
 
 **Consistency tools and their negative control.** verified (`env -u PYTHONPATH uv run pytest tests/test_kalman.py tests/test_cube_tracking.py -q`, exit 0).
-On generated linear-Gaussian data a matching filter's mean NEES and innovation statistic fall inside their 95 percent chi-square
-bounds; a filter whose process noise is 100 times too small falls outside them, so the check can fail. A wrong held offset (6 cm instead of 1 cm)
+On generated linear-Gaussian data a matching filter's mean NEES (one value per run, at its last step, over 200 independent runs) and mean
+innovation statistic (NIS, over time) fall inside their 95 percent chi-square bounds; a filter whose process noise is 100 times too small falls
+outside them, so the check can fail. The bounds assume independent values: true for NIS over time and for NEES across runs, not for NEES over the
+steps of one run, whose errors carry from step to step (pooling those steps, as this test did before, made the interval too narrow).
+A slow test replicates the NEES check with numpy random seeds 1000-1099 (generated data, not simulator seeds) and allows at most 10
+misses of 100, which a true 5 percent rate exceeds with probability about 1 percent (binomial); verified (`env -u PYTHONPATH uv run pytest tests/test_kalman.py -q -s -k 5_percent`, exit 0): 6 of 100. A wrong held offset (6 cm instead of 1 cm)
 breaks the budget in the tracking test, and `--budget-m 1e-6` makes the command exit 1. The chi-square bounds use the Wilson-Hilferty
 approximation (no scipy dependency) and a test compares them with scipy within 0.2 percent.
 
