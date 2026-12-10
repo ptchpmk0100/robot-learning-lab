@@ -12,4 +12,5 @@ P5_TUNE_SEEDS: tuple[int, ...] = tuple(range(8_000, 8_100))         # P5: execut
 STACK_DEMO_SEEDS: tuple[int, ...] = tuple(range(9_000, 9_100))      # G2: stack expert tuning and demos
 MONITOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_100, 9_200))    # J2: where the failure-monitor threshold is chosen
 BARRIER_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_200, 9_300))    # J4: where the barrier gain is chosen
+ACT_HORIZON_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_300, 9_400))   # S1: where ACT's actions per prediction is chosen
 HELD_OUT_V3: tuple[int, ...] = tuple(range(50_000, 50_100))         # P5 checkpoint, one configuration, once

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -103,7 +104,25 @@ def check_adapter_files(folder: Path) -> None:
         raise SystemExit(f"{folder} has adapter_model.safetensors but no adapter_config.json: not a loadable LoRA adapter")
 
 
-def load(checkpoint: str, camera_key: str | None, device: str = "cpu"):
+def execution_overrides(chunk_size: int, n_action_steps: int | None, temporal_ensemble: float | None) -> dict:
+    """Config fields that change how many predicted actions are executed, without retraining (default: none, the checkpoint's
+    own). `n_action_steps` runs that many actions of each predicted chunk before predicting again (1..chunk_size); a temporal
+    ensemble coefficient predicts every step and averages the overlapping chunks (ACT), so it needs n_action_steps 1."""
+    if n_action_steps is not None and temporal_ensemble is not None:
+        raise SystemExit("--n-action-steps and --temporal-ensemble cannot be used together (an ensemble executes 1 step)")
+    if n_action_steps is not None:
+        if not 1 <= n_action_steps <= chunk_size:
+            raise SystemExit(f"--n-action-steps {n_action_steps} is outside 1..{chunk_size} (the checkpoint's chunk_size)")
+        return {"n_action_steps": n_action_steps}
+    if temporal_ensemble is not None:
+        if not math.isfinite(temporal_ensemble):
+            raise SystemExit("--temporal-ensemble must be a finite number")
+        return {"temporal_ensemble_coeff": temporal_ensemble, "n_action_steps": 1}
+    return {}
+
+
+def load(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_steps: int | None = None,
+         temporal_ensemble: float | None = None):
     import torch
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import get_policy_class, make_pre_post_processors
@@ -116,6 +135,11 @@ def load(checkpoint: str, camera_key: str | None, device: str = "cpu"):
     check_adapter_files(folder)
     cfg = PreTrainedConfig.from_pretrained(str(folder))
     cfg.device = device
+    overrides = execution_overrides(getattr(cfg, "chunk_size", 0), n_action_steps, temporal_ensemble)
+    for name, value in overrides.items():
+        if not hasattr(cfg, name):
+            raise SystemExit(f"the {cfg.type} policy has no {name}: this execution option does not apply to it")
+        setattr(cfg, name, value)
     if (folder / "adapter_config.json").is_file():
         # A LoRA run saves only the adapter. The base policy is built from the model it was trained on, then the adapter is
         # applied and left UNMERGED, as LeRobot itself runs one (a merge differs only by float rounding, but nothing needs it).
@@ -137,11 +161,12 @@ def load(checkpoint: str, camera_key: str | None, device: str = "cpu"):
     return torch, policy, pre, post, camera_key, state_keys[0]
 
 
-def serve(checkpoint: str, camera_key: str | None, device: str = "cpu") -> int:
+def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_steps: int | None = None,
+          temporal_ensemble: float | None = None) -> int:
     import numpy as np
 
     stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
-    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device)
+    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device, n_action_steps, temporal_ensemble)
     stdin = sys.stdin.buffer
     episode_seed, action_position = None, 0
     while True:
@@ -186,8 +211,12 @@ def main() -> int:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--camera-key", default=None)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--n-action-steps", type=int, default=None,
+                        help="actions executed per prediction (default: the checkpoint's own)")
+    parser.add_argument("--temporal-ensemble", type=float, default=None,
+                        help="temporal ensemble coefficient (ACT); executes one action per prediction")
     args = parser.parse_args()
-    return serve(args.checkpoint, args.camera_key, args.device)
+    return serve(args.checkpoint, args.camera_key, args.device, args.n_action_steps, args.temporal_ensemble)
 
 
 if __name__ == "__main__":
