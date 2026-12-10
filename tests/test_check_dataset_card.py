@@ -4,6 +4,7 @@ The exports under runs/ are gitignored, so each test builds a tiny export in a t
 exporter writes: parquet data, info.json, tasks.parquet, rll_episodes.json, and the K1 tasks.json the sidecar names)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -66,9 +67,23 @@ def make_export(root: Path, name="20260101T000000Z-lerobot-export", *, task="lif
     seed_list = [seeds[0] + i * (seeds[1] - seeds[0]) // max(episodes - 1, 1) for i in range(episodes)]
     tasks_json = root / f"{name}-tasks.json"
     tasks_json.write_text(json.dumps({"episodes": [{"seed": s, "task": task} for s in seed_list]}))
+    source_folder = root / f"{name}-source"
+    source_folder.mkdir()
+    manifest = source_folder / "manifest.json"
+    manifest.write_text(json.dumps({
+        "task": task,
+        "episodes": [{"file": f"episode_{i:05d}.npz", "seed": s, "source": source}
+                     for i, s in enumerate(seed_list)],
+    }))
     (folder / "dataset" / "meta" / "rll_episodes.json").write_text(json.dumps({
-        "source": {"tasks_json": str(tasks_json)},
-        "episodes": [{"episode_index": i, "seed": s, "source": source, "task": task, "sentence": sentences[i % len(sentences)]}
+        "source": {
+            "folder": str(source_folder),
+            "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            "tasks_json": str(tasks_json),
+            "tasks_json_sha256": hashlib.sha256(tasks_json.read_bytes()).hexdigest(),
+        },
+        "episodes": [{"episode_index": i, "file": f"episode_{i:05d}.npz", "seed": s, "source": source,
+                      "task": task, "sentence": sentences[i % len(sentences)]}
                      for i, s in enumerate(seed_list)]}))
     return folder
 
@@ -264,6 +279,65 @@ def test_undecodable_image_bytes(tmp_path):
                    pa.struct([("bytes", pa.binary()), ("path", pa.string())]))
     idx = t.schema.get_field_index("observation.images.policy")
     pq.write_table(t.set_column(idx, "observation.images.policy", bad), path)
+    _assert_fails_cleanly(run(make_card(tmp_path / "DATASET.md", folder), folder))
+
+
+def test_reported_malformed_cases_fail_cleanly(tmp_path):
+    cases = ("tasks_index_text", "k1_empty_episodes", "first_state_null", "empty_data")
+    for case in cases:
+        folder = make_export(tmp_path / case)
+        card = make_card(tmp_path / case / "DATASET.md", folder)
+        if case == "tasks_index_text":
+            path = folder / "dataset/meta/tasks.parquet"
+            tasks = pd.read_parquet(path)
+            tasks["task_index"] = tasks["task_index"].astype(str) + "x"
+            tasks.to_parquet(path)
+        elif case == "k1_empty_episodes":
+            (tmp_path / case / f"{folder.name}-tasks.json").write_text('{"episodes": []}')
+        else:
+            path = folder / "dataset/data/chunk-000/file-000.parquet"
+            table = pq.read_table(path)
+            if case == "first_state_null":
+                index = table.schema.get_field_index("observation.state")
+                values = table.column(index).to_pylist()
+                values[0] = None
+                table = table.set_column(index, table.schema.field(index), pa.array(values, type=table.schema.field(index).type))
+            else:
+                table = table.slice(0, 0)
+            pq.write_table(table, path)
+        _assert_fails_cleanly(run(card, folder))
+
+
+def test_provenance_and_task_are_checked_against_the_source_manifest(tmp_path):
+    folder = make_export(tmp_path)
+    sidecar_path = folder / "dataset/meta/rll_episodes.json"
+    sidecar = json.loads(sidecar_path.read_text())
+    for episode in sidecar["episodes"]:
+        episode["source"] = "expert"
+        episode["task"] = "place"
+    sidecar_path.write_text(json.dumps(sidecar))
+    card = make_card(tmp_path / "DATASET.md", folder, provenance="expert", task="place", sentences=SENTENCES)
+    _assert_fails_cleanly(run(card, folder))
+
+
+@pytest.mark.parametrize("which", ["tasks_json", "manifest"])
+def test_stored_source_hashes_are_checked(tmp_path, which):
+    folder = make_export(tmp_path)
+    sidecar = json.loads((folder / "dataset/meta/rll_episodes.json").read_text())
+    path = Path(sidecar["source"]["tasks_json"]) if which == "tasks_json" else Path(sidecar["source"]["folder"]) / "manifest.json"
+    path.write_text(path.read_text() + "\n")
+    _assert_fails_cleanly(run(make_card(tmp_path / "DATASET.md", folder), folder))
+
+
+def test_a_non_text_task_in_the_source_manifest_fails_cleanly(tmp_path):
+    folder = make_export(tmp_path)
+    sidecar = json.loads((folder / "dataset/meta/rll_episodes.json").read_text())
+    manifest_path = Path(sidecar["source"]["folder"]) / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["task"] = 7
+    manifest_path.write_text(json.dumps(manifest))
+    sidecar["source"]["manifest_sha256"] = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    (folder / "dataset/meta/rll_episodes.json").write_text(json.dumps(sidecar))
     _assert_fails_cleanly(run(make_card(tmp_path / "DATASET.md", folder), folder))
 
 
