@@ -1,4 +1,4 @@
-"""`python -m rll.design_gate --design {mlp,act} --data EXPERT_DEMOS --seed N`: the expert-clone gate. Trains the design
+"""`python -m rll.design_gate --design {mlp,act,flow} --data EXPERT_DEMOS --seed N`: the expert-clone gate. Trains the design
 on the 80 training demos of the scripted-expert data, scores it on the development seeds 20000-20099 with the foundation's
 harness, runs the null checks, and compares the exported ONNX with PyTorch on recorded observations. Exit 0 only if it
 lifts at least 90 of 100 (exactly 100 seeds, trained on exactly 80 demos), the null checks pass and ONNX agrees within 1e-4; a new folder under runs/ either way."""
@@ -21,9 +21,9 @@ ONNX_TOLERANCE = 1e-4
 TRAIN_EPISODES = 80           # the gate is defined on 80 demos; fewer or more is not this gate
 
 
-def default_scorer(onnx, seeds, m, execute):
+def default_scorer(onnx, seeds, m, execute, workers=None):
     from teleop_il.train_v2 import score
-    return score(onnx, list(seeds), m, execute, workers=max(1, min(10, (os.cpu_count() or 2) - 1)))
+    return score(onnx, list(seeds), m, execute, workers=workers or max(1, min(10, (os.cpu_count() or 2) - 1)))
 
 
 def default_null_checks():
@@ -51,6 +51,7 @@ def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks) -
     ap.add_argument("--width", type=int, default=None)
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--workers", type=int, default=None, help="scoring processes (default: up to 10); 1 on a shared machine")
     ap.add_argument("--runs-dir", default="runs")
     args = ap.parse_args(argv)
     from teleop_il.evaluation import DEV_SEEDS, wilson_interval
@@ -64,7 +65,8 @@ def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks) -
     policy, model, run = train_design.train_folder(train_design.parser().parse_args(train_argv), train_argv)
 
     seeds = list(DEV_SEEDS)
-    outcomes = scorer(str(policy / "policy.onnx"), seeds, run["m"], run["execute"])
+    outcomes = scorer(str(policy / "policy.onnx"), seeds, run["m"], run["execute"],
+                      **({"workers": args.workers} if args.workers else {}))
     k, n = int(sum(outcomes)), len(outcomes)
     low, high = wilson_interval(k, n)
     problems = null_checks()
@@ -77,7 +79,7 @@ def main(argv=None, *, scorer=default_scorer, null_checks=default_null_checks) -
               "train_episodes": run["train_episodes"], "required_train_episodes": TRAIN_EPISODES, "parameters": run["parameters"], "seeds": [seeds[0], seeds[-1]],
               "n": n, "successes": k, "ci": [low, high], "per_seed": [bool(o) for o in outcomes],
               "required": REQUIRED, "null_problems": problems, "onnx_max_abs_diff": diff,
-              "onnx_tolerance": ONNX_TOLERANCE, "training_seconds": run["seconds"],
+              "onnx_tolerance": ONNX_TOLERANCE, "workers": args.workers, "training_seconds": run["seconds"],
               "seconds": time.time() - started, "passed": passed}
     table = (f"{args.design} seed {args.seed}: {k}/{n} lifts (95% CI {low:.2f}-{high:.2f}), required {REQUIRED}; "
              f"null checks {'pass' if not problems else 'FAIL: ' + '; '.join(problems)}; "

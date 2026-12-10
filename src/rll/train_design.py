@@ -43,10 +43,16 @@ def parser() -> argparse.ArgumentParser:
     return parser
 
 
+def threads() -> int:
+    """Training threads: OMP_NUM_THREADS when it is a positive whole number (a shared machine asks for fewer), else 4."""
+    value = os.environ.get("OMP_NUM_THREADS", "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else 4
+
+
 def train_folder(args, argv=None):
     """Train as `args` say and write the folder; returns (folder, trained model, run dict)."""
     import torch
-    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "4")))     # 4 unless the shell asks for fewer
+    torch.set_num_threads(threads())
     from teleop_il import policy_v2 as pv
     from teleop_il.dataset import MANIFEST
 
@@ -70,11 +76,11 @@ def train_folder(args, argv=None):
                        *(argv if argv is not None else sys.argv[1:])],
            "design": args.design, "data": str(args.data),
            "data_manifest_sha256": hashlib.sha256((Path(args.data) / MANIFEST).read_bytes()).hexdigest(),
-           "train_episodes": n_demos, "rows": int(len(x)), "seed": args.seed, "epochs": args.epochs,
+           "train_episodes": n_demos, "rows": len(x), "seed": args.seed, "epochs": args.epochs,
            "batch_size": args.batch_size, "lr": args.lr, "width": args.width, "chunk": pv.CHUNK,
            "m": pv.ENSEMBLE_M, "execute": "ensemble",
            "parameters": int(sum(p.numel() for p in result.model.parameters())),
-           "seconds": seconds, "losses": result.losses}
+           "threads": torch.get_num_threads(), "seconds": seconds, "losses": result.losses}
     if extra is not None:
         run[args.design] = extra
     (folder / "run.json").write_text(json.dumps(run, indent=2) + "\n")

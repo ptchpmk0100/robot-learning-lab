@@ -50,3 +50,11 @@ def test_training_prints_a_progress_line_every_10_epochs(tmp_path, capsys):
     main(args)
     lines = [l for l in capsys.readouterr().err.splitlines() if l.startswith("epoch ")]
     assert [l.split()[1] for l in lines] == ["10/20", "20/20"] and all("loss" in l and " s" in l for l in lines)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("2", 2), ("", 4), ("lots", 4), ("0", 4)])
+def test_the_thread_count_comes_from_omp_num_threads_when_usable_and_is_recorded(tmp_path, monkeypatch, value, expected):
+    monkeypatch.setenv("OMP_NUM_THREADS", value)
+    assert main(_args(tmp_path, "mlp")) == 0
+    (folder,) = (tmp_path / "runs").iterdir()
+    assert json.loads((folder / "run.json").read_text())["threads"] == expected

@@ -4,8 +4,8 @@ action tokens plus a time embedding, trained on the rectified-flow (linear) path
 Flow space: normalised moves (by the model's `y_mean`/`y_std`) and the closed flag as -1/+1. A training example draws
 t ~ U(0, 1) and noise e ~ N(0, 1) and sets a_t = (1 - t) e + t a. The network predicts the clean chunk a_hat (L1 loss,
 as ACT's), and the velocity is (a_hat - a_t) / (1 - t), the rectified-flow velocity a - e when a_hat = a. Why not regress
-a - e directly: on the 3-demo overfit check (`scripts/flow_overfit_drift.py`, 40 epochs) that version's moves had 1.044
-of the mean predictor's error, worse than ignoring the input; the step budget of the gate is the same order.
+a - e directly: that version was tried first on the 3-demo overfit check (`scripts/flow_overfit_drift.py`, 40 epochs)
+and fitted worse than this one; it is not kept in the code, so its number is not quoted here.
 Inference (`forward`, what `policy.onnx` holds): `STEPS` Euler steps from t = 0 to 1, starting from one fixed noise chunk
 drawn once from a generator with seed `NOISE_SEED` and stored as a buffer, so the graph takes the observation alone and
 is deterministic (contract v2). The closed logit is `CLOSED_SCALE` times the closed channel. Every episode therefore

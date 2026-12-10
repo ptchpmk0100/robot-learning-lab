@@ -40,7 +40,7 @@ def test_a_failed_null_check_fails_the_gate_even_at_100_of_100(tmp_path):
 
 @pytest.mark.slow
 def test_the_result_records_the_design_the_onnx_agreement_and_the_policy_folder(tmp_path):
-    code, folder, result = _run(tmp_path, 100, design="act")
+    _code, folder, result = _run(tmp_path, 100, design="act")
     assert result["design"] == "act" and result["onnx_max_abs_diff"] < 1e-4 and result["seeds"] == [20000, 20099]
     assert (folder / result["policy_folder"] / "policy.onnx").exists()
     assert result["command"][:6] == ["env", "-u", "PYTHONPATH", "uv", "run", "python"]
@@ -54,7 +54,7 @@ def test_the_gate_seeds_are_the_development_block_and_overlap_no_training_or_hel
 
 def test_a_scorer_that_returns_fewer_than_100_outcomes_fails_the_gate(tmp_path):
     args = ["--design", "mlp", "--data", DEMOS, "--seed", "0", "--epochs", "1", "--runs-dir", str(tmp_path / "runs")]
-    code = main(args, scorer=lambda onnx, seeds, m, execute: [True] * 10, null_checks=lambda: [])
+    code = main(args, scorer=lambda onnx, seeds, m, execute: [True] * 10, null_checks=list)
     (folder,) = (tmp_path / "runs").iterdir()
     assert code == 1 and not json.loads((folder / "result.json").read_text())["passed"]
 
@@ -74,3 +74,17 @@ def test_training_on_fewer_than_80_demos_fails_the_gate_even_at_100_of_100(tmp_p
 def test_the_real_null_checks_find_nothing_wrong_with_the_harness():
     from rll.design_gate import default_null_checks
     assert default_null_checks() == []
+
+
+def test_workers_reach_the_scorer_and_the_result_when_given(tmp_path):
+    seen = []
+
+    def scorer(onnx, seeds, m, execute, workers=None):
+        seen.append(workers)
+        return [True] * len(seeds)
+
+    args = ["--design", "mlp", "--data", DEMOS, "--seed", "0", "--epochs", "1", "--workers", "1",
+            "--runs-dir", str(tmp_path / "runs")]
+    assert main(args, scorer=scorer, null_checks=list) == 0
+    (folder,) = (tmp_path / "runs").iterdir()
+    assert seen == [1] and json.loads((folder / "result.json").read_text())["workers"] == 1

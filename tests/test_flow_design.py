@@ -41,10 +41,54 @@ def test_the_baked_noise_is_drawn_from_generator_seed_0_and_is_not_zeros(model):
     assert float(model.noise.abs().sum()) > 0
 
 
-def test_the_policy_is_deterministic_and_keeps_the_batch_dimension(model, xy):
+def test_two_exports_of_one_model_give_the_same_output(model, xy, tmp_path):
     x, _ = xy
-    first, second = pv.torch_actions(model, x[:20]), pv.torch_actions(model, x[:20])
+    first = pv.OnnxPolicyV2(pv.export_onnx(model, tmp_path / "a.onnx")).actions(x[:20])
+    second = pv.OnnxPolicyV2(pv.export_onnx(model, tmp_path / "b.onnx")).actions(x[:20])
     np.testing.assert_array_equal(first, second)
+
+
+def _small_net():
+    return flow_design.Flow.build(np.zeros(6), np.ones(6), np.zeros(3), np.ones(3), pv.CHUNK, 32)
+
+
+def test_the_euler_loop_ends_on_the_predicted_clean_chunk():
+    """With the network stubbed to predict a constant clean chunk c, the velocity (c - a) / (1 - t) must carry the noise
+    to c; a sign flip in the velocity or the step would not."""
+    net = _small_net()
+    c = torch.linspace(-2.0, 3.0, pv.CHUNK * pv.ACTION_SIZE).reshape(1, pv.CHUNK, pv.ACTION_SIZE)
+    net.denoise = lambda obs, a, t: c.expand(len(obs), -1, -1)
+    with torch.no_grad():
+        out = net.sample(torch.zeros(3, 6))
+    torch.testing.assert_close(out, c.expand(3, -1, -1), rtol=0, atol=1e-5)
+
+
+def test_the_loss_feeds_the_linear_path_from_noise_at_t_0_to_the_chunk_at_t_1():
+    """The stub records what the loss feeds it and returns the target, so the loss is 0; the input a_t must be
+    (1 - t) e + t a with e standard normal, so (a_t - t a) / (1 - t) has mean 0 and spread 1 (reversed t would not)."""
+    net = _small_net()
+    seen = {}
+
+    def stub(obs, a_t, t):
+        seen["a_t"], seen["t"] = a_t, t
+        return target
+
+    net.denoise = stub
+    y = np.zeros((256, pv.CHUNK, pv.ACTION_SIZE), np.float32)
+    y[..., :3], y[..., 3] = 5.0, 1.0
+    target = torch.as_tensor(np.concatenate([y[..., :3], 2 * y[..., 3:] - 1], axis=-1))
+    torch.manual_seed(0)
+    loss = flow_design.Flow.loss(net, torch.zeros(256, 6), torch.as_tensor(y))
+    assert float(loss) < 1e-6
+    t = seen["t"][:, None, None]
+    keep = seen["t"] < 0.95                                     # (1 - t) near 0 would amplify float error
+    e = ((seen["a_t"] - t * target) / (1 - t))[keep]
+    assert abs(float(e.mean())) < 0.05 and abs(float(e.std()) - 1.0) < 0.05
+
+
+def test_the_policy_keeps_the_batch_dimension(model, xy):
+    x, _ = xy
+    first = pv.torch_actions(model, x[:20])
     one = pv.torch_actions(model, x[3:4])
     np.testing.assert_allclose(one[0], first[3], atol=1e-5, rtol=0)     # a row does not depend on the others in its batch
 
