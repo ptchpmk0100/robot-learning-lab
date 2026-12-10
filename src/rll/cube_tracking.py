@@ -7,8 +7,11 @@ The filter never reads the true cube pose: the truth places the occlusion window
 
 Modes: `fused` (camera and gripper), `camera` (camera only, constant velocity), `hold` (last camera measurement). The check: the fused
 error stays under BUDGET_M at every step of the occlusion on every seed; the other two are controls that must exceed it on more than half
-the seeds (else the scenario would not test fusion), and the PASS line prints on how many each does. The noise levels, the offset, the process noise and the budget are assumptions fixed in advance in the plan,
-not tuned on these seeds; CAMERA_SIGMA is not E1's measured error.
+the seeds (else the scenario would not test fusion), and the PASS line prints on how many each does.
+
+The noise levels, the offset, the process noise and the budget were fixed in the plan before the first scored run and not changed after it.
+That does not mean no scored seed informed them: the held offset came from a probe on seed 20000, one of the scored seeds, and was later
+checked on training seeds 0-9 (`scripts/held_offset_probe.py`: mean 8.7 mm below the gripper, range 6.7 to 10.9). CAMERA_SIGMA is not E1's measured error.
 
     env -u PYTHONPATH uv run python -m rll.cube_tracking run          # writes runs/<stamp>-cube-tracking, prints PASS or FAIL, exit 0 or 1
 """
@@ -32,7 +35,8 @@ from rll.run_folder import new_run_folder
 
 TRACK_SEEDS = tuple(DEV_SEEDS)
 CAMERA_SIGMA = 0.003                         # m per axis, assumed
-PROPRIO_SIGMA = 0.005                        # m per axis: the held offset varied 7-12 mm in a probe, plus forward-kinematics error
+PROPRIO_SIGMA = 0.005                        # m per axis: the held offset varied 7-12 mm in the seed-20000 probe (plan), 6.7-10.9 mm below
+                                             # the gripper on training seeds 0-9 (scripts/held_offset_probe.py), plus forward-kinematics error
 HELD_OFFSET = np.array([0.0, 0.0, -0.010])   # held cube's centre relative to the gripper frame
 PROCESS_Q = 1.0                              # m^2/s^3 white-noise-acceleration density of the constant-velocity model
 VELOCITY_SIGMA0 = 0.05                       # m/s: the cube starts at rest
