@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -116,6 +117,9 @@ def test_five_checkpoints_set_save_frequency_and_are_listed(tmp_path):
         " (checkpoint / 'pretrained_model/train_config.json').write_text('{}')\n"
         " (checkpoint / 'training_state').mkdir()\n"
         " (checkpoint / 'training_state/training_step.json').write_text('{}')\n"
+        " last = out / 'checkpoints/last'\n"
+        " last.unlink(missing_ok=True)\n"
+        " last.symlink_to(checkpoint.name)\n"
         "print('step:100 loss:1.0 step_s:2.0 mem_gb:4.0')\n"
         "print('Training: 500/500 [done]')\n"
     )
@@ -200,6 +204,7 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
         (checkpoint / "pretrained_model/train_config.json").write_text("{}")
         (checkpoint / "training_state").mkdir()
         (checkpoint / "training_state/training_step.json").write_text(json.dumps({"step": step}))
+    (previous / "checkpoints/last").symlink_to("000200")
     fake = tmp_path / "fake_resume.py"
     fake.write_text(
         "import pathlib, sys\n"
@@ -209,6 +214,8 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
         "(checkpoint / 'pretrained_model/train_config.json').write_text('{}')\n"
         "(checkpoint / 'training_state').mkdir()\n"
         "(checkpoint / 'training_state/training_step.json').write_text('{}')\n"
+        "(out / 'checkpoints/last').unlink()\n"
+        "(out / 'checkpoints/last').symlink_to('000300')\n"
         "print('step:300 loss:1 step_s:2 mem_gb:4')\n"
         # LeRobot 0.7.0's bar counts only the steps left after the resume point (seen on a real local resume: 4/4 for 4 to 8)
         "print('Training: 100%|##########| 100/100 [00:25<00:00,  6.37s/step]')\n"
@@ -239,6 +246,7 @@ def test_resume_rejects_malformed_training_state_before_copying(tmp_path):
     (checkpoint / "pretrained_model/train_config.json").write_text("{}")
     (checkpoint / "training_state").mkdir()
     (checkpoint / "training_state/training_step.json").write_text('{"step": 199}')
+    (previous / "checkpoints/last").symlink_to("000200")
     train_dir = tmp_path / "new-train"
 
     with pytest.raises(module.Bad, match="does not match folder step 200"):
@@ -496,3 +504,73 @@ def test_resume_rejects_deep_or_non_integer_training_step(tmp_path, contents):
     with pytest.raises(module.Bad):
         module._copy_resume_checkpoint(previous, train_dir, target_steps=5)
     assert not train_dir.exists()
+
+
+def save_like_lerobot(train_dir: Path, step: int, *, finished: bool = True, last: str = "link") -> Path:
+    """LeRobot 0.7.0 writes pretrained_model, then training_step.json, then the optimizer state, and
+    moves checkpoints/last only after the whole save (lerobot/common/train_utils.py, scripts/lerobot_train.py)."""
+    checkpoint = train_dir / "checkpoints" / f"{step:06d}"
+    (checkpoint / "pretrained_model").mkdir(parents=True)
+    (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+    (checkpoint / "pretrained_model/model.safetensors").write_bytes(b"weights")
+    (checkpoint / "training_state").mkdir()
+    (checkpoint / "training_state/training_step.json").write_text(json.dumps({"step": step}))
+    if finished:
+        (checkpoint / "training_state/optimizer_state.safetensors").write_bytes(b"optimizer")
+        link = train_dir / "checkpoints/last"
+        if link.is_symlink():
+            link.unlink()
+        elif link.is_dir():
+            shutil.rmtree(link)
+        if last == "link":
+            link.symlink_to(checkpoint.name)
+        elif last == "copy":  # an output copy that follows links
+            shutil.copytree(checkpoint, link)
+    return checkpoint
+
+
+@pytest.mark.parametrize("last", ["link", "copy", "none"])
+def test_resume_skips_a_checkpoint_whose_save_did_not_finish(tmp_path, last):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    for step in (100, 200):
+        save_like_lerobot(previous, step, last=last)
+    save_like_lerobot(previous, 300, finished=False)  # killed between training_step.json and the optimizer state
+    train_dir = tmp_path / "new-train"
+
+    copied = module._copy_resume_checkpoint(previous, train_dir, target_steps=500)
+
+    assert copied.name == "000200"
+    assert (copied / "training_state/optimizer_state.safetensors").is_file()
+    assert not (train_dir / "checkpoints/000300").exists()
+    assert (train_dir / "checkpoints/last").resolve() == copied.resolve()
+
+
+def test_resume_without_last_and_one_checkpoint_refuses_it(tmp_path):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    save_like_lerobot(previous, 100, last="none")
+    with pytest.raises(module.Bad, match="no complete saved checkpoint"):
+        module._copy_resume_checkpoint(previous, tmp_path / "new-train", target_steps=500)
+
+
+def test_result_omits_a_checkpoint_after_last(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "fake_killed.py"
+    fake.write_text(
+        "import pathlib, sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "from test_kaggle_smolvla import save_like_lerobot\n"
+        "out = pathlib.Path(next(x for x in sys.argv if x.startswith('--output_dir=')).split('=', 1)[1])\n"
+        "save_like_lerobot(out, 100)\n"
+        "save_like_lerobot(out, 200, finished=False)\n"
+        "print('step:200 loss:1 step_s:2 mem_gb:3')\n"
+        "sys.exit(137)\n"
+    )
+    module.run_training(
+        "frozen_100", dataset, out, steps=500, checkpoints=5, trainer=[sys.executable, str(fake)]
+    )
+    assert [saved["step"] for saved in json.loads((out / "frozen_100.json").read_text())["checkpoints"]] == [100]
