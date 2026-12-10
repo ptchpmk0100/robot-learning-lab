@@ -198,6 +198,12 @@ def run_training(
     text = "".join(lines)
     log_path.write_text(text)
     parsed = parse_log(text)
+    if resume_checkpoint is not None:
+        # a resumed trainer's progress bar counts only the steps left, so add the resume point back
+        start = int(resume_checkpoint.name)
+        bar = re.findall(r"Training:[^\r\n]*?(\d+)/(\d+) \[", text)
+        if bar and int(bar[-1][1]) == steps - start:
+            parsed["steps_done"] = start + int(bar[-1][0])
     learnable, total = parse_parameter_counts(text)
     checkpoint_rows = []
     checkpoints_dir = train_dir / "checkpoints"

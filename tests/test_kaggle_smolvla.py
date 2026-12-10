@@ -210,7 +210,8 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
         "(checkpoint / 'training_state').mkdir()\n"
         "(checkpoint / 'training_state/training_step.json').write_text('{}')\n"
         "print('step:300 loss:1 step_s:2 mem_gb:4')\n"
-        "print('Training: 300/300 [done]')\n"
+        # LeRobot 0.7.0's bar counts only the steps left after the resume point (seen on a real local resume: 4/4 for 4 to 8)
+        "print('Training: 100%|##########| 100/100 [00:25<00:00,  6.37s/step]')\n"
     )
 
     assert module.run_training(
@@ -221,6 +222,7 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
     assert (copied / "pretrained_model/train_config.json").is_file()
     assert (copied / "training_state/training_step.json").is_file()
     row = json.loads((out / "frozen_100.json").read_text())
+    assert row["steps_done"] == 300
     assert "--resume=true" in row["command"]
     assert f"--config_path={copied / 'pretrained_model'}" in row["command"]
     assert f"--dataset.root={dataset}" in row["command"]
