@@ -131,7 +131,7 @@ def _tail(text: str) -> str:
 def _read_json_object(path: Path) -> dict:
     try:
         value = json.loads(path.read_text())
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise Bad(f"{path.name} is not valid JSON ({type(error).__name__})") from None
     if not isinstance(value, dict):
         raise Bad(f"{path.name} is not valid JSON (expected an object)")
@@ -274,7 +274,8 @@ def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target
     step = int(source.name)
     _read_json_object(source / "pretrained_model/train_config.json")
     training_state = _read_json_object(source / "training_state/training_step.json")
-    if training_state.get("step") != step:
+    saved_step = training_state.get("step")
+    if not isinstance(saved_step, int) or isinstance(saved_step, bool) or saved_step != step:
         raise Bad(f"training_step.json step {training_state.get('step')!r} does not match folder step {step}")
     if step >= target_steps:
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")

@@ -71,7 +71,7 @@ def read_object(path: Path) -> dict:
         raise Bad(f"{path.name} is missing")
     try:
         value = json.loads(path.read_text())
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:
         raise Bad(f"{path.name} is not valid JSON ({type(error).__name__})") from None
     if not isinstance(value, dict):
         raise Bad(f"{path.name} must hold a JSON object, not {type(value).__name__}")

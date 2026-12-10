@@ -456,3 +456,43 @@ def test_runner_imports_only_the_standard_library_and_bundled_parser():
         if isinstance(node, ast.ImportFrom) and node.module and node.module != "__future__"
     )
     assert roots <= sys.stdlib_module_names | {"colab_train"}
+
+
+DEEP_JSON = "[" * 100_000 + "]" * 100_000
+
+
+@pytest.mark.parametrize("mode", ["speed", "run", "bundle"])
+def test_deeply_nested_json_fails_with_one_line_not_a_traceback(tmp_path, mode):
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    if mode == "bundle":
+        merge = tmp_path / "merge"
+        (merge / "dataset/meta").mkdir(parents=True)
+        (merge / "dataset/meta/info.json").write_text("{}")
+        (merge / "merge.json").write_text(DEEP_JSON)
+        args = ["bundle", "--merge", str(merge), "--out", str(tmp_path / "bundle.zip")]
+    else:
+        (dataset / "meta/info.json").write_text(DEEP_JSON)
+        args = [mode, "--name", "frozen_100", "--data", str(dataset), "--out", str(out)]
+    result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert result.stdout.strip().splitlines()[-1].startswith("FAIL:")
+    assert "Traceback" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("contents", [DEEP_JSON, '{"step": true}', '{"step": 1.0}'])
+def test_resume_rejects_deep_or_non_integer_training_step(tmp_path, contents):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    checkpoint = previous / "checkpoints/000001"
+    (checkpoint / "pretrained_model").mkdir(parents=True)
+    (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+    (checkpoint / "training_state").mkdir()
+    (checkpoint / "training_state/training_step.json").write_text(contents)
+    (previous / "checkpoints/last").symlink_to("000001")
+    train_dir = tmp_path / "new-train"
+
+    with pytest.raises(module.Bad):
+        module._copy_resume_checkpoint(previous, train_dir, target_steps=5)
+    assert not train_dir.exists()

@@ -135,7 +135,7 @@ def test_complete_returned_folder_passes_and_prints_table(tmp_path):
     assert "PASS" in result.stdout
 
 
-@pytest.mark.parametrize("contents", [None, "{bad", "[]", "null"])
+@pytest.mark.parametrize("contents", [None, "{bad", "[]", "null", "[" * 100_000 + "]" * 100_000])
 def test_missing_or_malformed_result_json_fails_without_traceback(tmp_path, contents):
     run = make_run(tmp_path)
     path = run / "lora_25.json"
