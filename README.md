@@ -1619,7 +1619,9 @@ The code in this repository is licensed under the Apache License 2.0 (`LICENSE`)
 - **The demonstration data is not licensed:** no license is granted for it, as the license section of `docs/DATASET.md` also says.
 - **`vendor/teleop-il`** (the submodule) carries no license file of its own, so `LICENSE` here says nothing about it.
   `ros2/rll_ros2/include/rll_ros2/policy_core.hpp` is a generated copy of part of its C++ rollout, as the file's header says.
-- **Third-party assets** are not in this repository; `vendor/teleop-il/scripts/fetch_assets.sh` downloads them. The SO-101 model from
+- **`ros2/rll_description/urdf/so101.urdf`** is generated from the SO-101 model of MuJoCo Menagerie, which is Apache-2.0; see the
+  `NOTICE` beside it.
+- **Third-party assets** are otherwise not in this repository; `vendor/teleop-il/scripts/fetch_assets.sh` downloads them. The SO-101 model from
   `mujoco_menagerie` ships an Apache 2.0 `LICENSE` in its folder, and the ONNX Runtime 1.32.0 release ships an MIT `LICENSE`. The
   MediaPipe hand model is a single file with no license file beside it; the script's comment calls it Apache-2.0, which was not
   checked further.
