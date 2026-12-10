@@ -164,6 +164,28 @@ def test_a_result_file_of_another_kind_is_not_a_scoring_folder(repo):
     assert run(repo, path).returncode == 0
 
 
+def test_an_older_policy_scores_result_lists_policies_without_cells_and_passes(repo):
+    path = commit_bars(repo)
+    folder = repo / "runs" / "20261116T172821Z-policy-scores"
+    folder.mkdir()
+    (folder / "result.json").write_text(json.dumps({"policies": [{"path": "models/x", "conditions": []}]}))
+    assert run(repo, path).returncode == 0
+
+
+def test_a_harness_result_without_cells_fails(repo):
+    path = commit_bars(repo)
+    folder = repo / "runs" / "20261209T090000Z-policy-harness"
+    folder.mkdir()
+    (folder / "result.json").write_text(json.dumps({"policies": ["lerobot:/x"]}))
+    _clean_fail(run(repo, path))
+
+
+def test_usage_error_starts_with_fail():
+    result = subprocess.run([sys.executable, str(TOOL)], check=False, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert result.stdout.startswith("FAIL:")
+
+
 def test_a_result_folder_whose_name_has_no_timestamp_fails(repo):
     path = commit_bars(repo)
     folder = repo / "runs" / "scratch-policy-harness"

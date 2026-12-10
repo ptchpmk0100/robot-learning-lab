@@ -31,6 +31,11 @@ class BarsError(Exception):
     """A file or the repository cannot be read; the message says why."""
 
 
+class FailParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise BarsError(f"usage: {self.prog} BARS [--repo REPO] [--runs-dir RUNS_DIR]: {message}")
+
+
 def _git(repo: Path, *args: str) -> str:
     try:
         r = subprocess.run(["git", "-C", str(repo), *args], check=False, capture_output=True, text=True)
@@ -77,7 +82,9 @@ def trained_policies(result: Path) -> list[str]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise BarsError(f"cannot read {result}: {e}") from e
     if isinstance(data, dict) and "cells" not in data:
-        return []       # another kind of result (stress scores, a gate): it scores no policy through the harness
+        if result.parent.name.endswith("-policy-harness"):
+            raise BarsError(f"{result}: a policy-harness result must have a 'cells' list")
+        return []       # another kind of result (stress scores, policy scores, a gate): not scored through the harness
     cells = data.get("cells") if isinstance(data, dict) else None
     if not isinstance(cells, list) or not all(isinstance(c, dict) and isinstance(c.get("policy"), str) for c in cells):
         raise BarsError(f"{result}: 'cells' must be a list of objects that each name a policy")
@@ -111,12 +118,12 @@ def check(bars: Path, repo: Path, runs_dir: Path):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="check_bars_first", description=__doc__)
+    parser = FailParser(prog="check_bars_first", description=__doc__)
     parser.add_argument("bars", type=Path)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--runs-dir", type=Path, default=Path("runs"))
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         declared, scored, problems = check(args.bars, args.repo, args.runs_dir)
     except BarsError as e:
         print(f"FAIL: {e}")
