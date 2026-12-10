@@ -369,3 +369,62 @@ def test_default_expectation_is_all_four_runs(tmp_path):
 @pytest.mark.parametrize("expect", ["", "unknown", "lora_25,lora_25", "lora_25,"])
 def test_expect_rejects_empty_unknown_or_repeated_names(tmp_path, expect):
     assert_fails(summary(make_run(tmp_path), expect))
+
+
+def resumed_log(resume_step: int = 1200, logged_step: int | None = None) -> str:
+    # Lines as LeRobot 0.7.0 printed them on a real local resume from step 4 to 8 (bar "4/4", carriage returns
+    # between bar updates), scaled to a resume from 1200 to 2000; the trainer prints its config with checkpoint_path.
+    logged_step = resume_step if logged_step is None else logged_step
+    left = 2000 - resume_step
+    return (
+        f" 'checkpoint_path': '/kaggle/working/runs/x/lora_25-train/checkpoints/{logged_step:06d}',\n"
+        "num_learnable_params=742656 (743K)\n"
+        "num_total_params=450788832 (451M)\n"
+        f"Training:   0%|          | 0/{left} [00:00<?, ?step/s]INFO Start offline training\n"
+        f"Training:  50%|#####     | {left // 2}/{left} [00:18<00:15,  7.68s/step]\r"
+        f"Training: 100%|##########| {left}/{left} [00:19<00:00,  3.08s/step]INFO Checkpoint policy after step 2000\n"
+        "step:2K loss:0.231 step_s:3.197 mem_gb:3.10\n"
+        f"Training: 100%|##########| {left}/{left} [00:25<00:00,  6.37s/step]\n"
+    )
+
+
+def make_resumed_run(tmp_path: Path, resume_step: int = 1200, logged_step: int | None = None, command_step=None) -> Path:
+    run = make_run(tmp_path)
+    path = run / "lora_25.json"
+    row = json.loads(path.read_text())
+    command_step = resume_step if command_step is None else command_step
+    row["command"] += [
+        "--resume=true",
+        f"--config_path=/kaggle/working/runs/x/lora_25-train/checkpoints/{command_step:06d}/pretrained_model",
+    ]
+    path.write_text(json.dumps(row))
+    (run / "lora_25.log").write_text(resumed_log(resume_step, logged_step))
+    return run
+
+
+def test_resumed_run_counts_the_bar_from_the_resume_point(tmp_path):
+    result = summary(make_resumed_run(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS" in result.stdout
+    assert "NOTE" not in result.stdout
+
+
+def test_resumed_bar_without_a_resume_command_fails(tmp_path):
+    run = make_run(tmp_path)
+    (run / "lora_25.log").write_text(resumed_log())
+    assert_fails(summary(run))
+
+
+@pytest.mark.parametrize(
+    ("logged_step", "command_step"),
+    [(800, None), (None, 800)],
+)
+def test_resume_point_must_agree_between_command_and_log(tmp_path, logged_step, command_step):
+    assert_fails(summary(make_resumed_run(tmp_path, logged_step=logged_step, command_step=command_step)))
+
+
+def test_resumed_log_without_its_checkpoint_path_fails(tmp_path):
+    run = make_resumed_run(tmp_path)
+    path = run / "lora_25.log"
+    path.write_text("\n".join(path.read_text().splitlines()[1:]) + "\n")
+    assert_fails(summary(run))

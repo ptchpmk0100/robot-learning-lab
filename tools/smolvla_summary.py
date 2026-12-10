@@ -43,6 +43,7 @@ CAMERA_INPUTS = {
 EXPECTED_RENAME = {"observation.images.policy": "observation.images.camera1"}
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
 _LOSS = re.compile(r"\bstep:\S+.*?\bloss:(\S+)")
+_LOGGED_CHECKPOINT = re.compile(r"'checkpoint_path': '([^']*)'")
 
 
 class Bad(Exception):
@@ -77,7 +78,18 @@ def read_object(path: Path) -> dict:
     return value
 
 
-def read_log(run: Path, name: str, steps_requested: int) -> tuple[int, float]:
+def resume_step(filename: str, command: list[str]) -> int:
+    """The step a resumed run started from, read from its --config_path; 0 for a fresh run."""
+    if "--resume=true" not in command:
+        return 0
+    paths = [part.split("=", 1)[1] for part in command if part.startswith("--config_path=")]
+    folder = Path(paths[-1]).parent.name if paths else ""
+    if not folder.isdigit():
+        raise Bad(f"{filename}: a resumed run's command must name its checkpoint step in --config_path")
+    return int(folder)
+
+
+def read_log(run: Path, name: str, steps_requested: int, start: int = 0) -> tuple[int, float]:
     filename = f"{name}.log"
     path = run / filename
     if not path.is_file():
@@ -86,13 +98,19 @@ def read_log(run: Path, name: str, steps_requested: int) -> tuple[int, float]:
         text = path.read_text(errors="replace")
     except OSError as error:
         raise Bad(f"{filename} cannot be read ({type(error).__name__})") from None
+    if start:
+        # LeRobot 0.7.0 prints the resumed checkpoint in its config, and its bar counts only the steps left
+        logged = _LOGGED_CHECKPOINT.findall(text)
+        logged_name = Path(logged[-1]).name if logged else None
+        if logged_name != f"{start:06d}":
+            raise Bad(f"{filename}: the log resumes from {logged_name!r}, the command from step {start}")
     counters = [
-        int(done)
+        start + int(done)
         for done, total in _PROGRESS.findall(text)
-        if int(total) == steps_requested
+        if int(total) == steps_requested - start
     ]
     if not counters:
-        raise Bad(f"{filename}: no progress counter for {steps_requested} steps")
+        raise Bad(f"{filename}: no progress counter for {steps_requested - start} steps after step {start}")
     losses = _LOSS.findall(text)
     try:
         loss = float(losses[-1])
@@ -224,7 +242,10 @@ def check_row(run: Path, name: str) -> dict:
     if spec["config"] == "lora" and learnable / total >= 0.05:
         raise Bad(f"{filename}: LoRA learnable parameters must be below 5% of total parameters")
 
-    done, loss = read_log(run, name, row["steps_requested"])
+    start = resume_step(filename, row["command"])
+    if start >= row["steps_requested"]:
+        raise Bad(f"{filename}: resume step {start} is not below steps_requested")
+    done, loss = read_log(run, name, row["steps_requested"], start)
     if done != row["steps_requested"]:
         raise Bad(f"{filename}: the log shows {done} of {row['steps_requested']} steps")
     row["notes"] = []
