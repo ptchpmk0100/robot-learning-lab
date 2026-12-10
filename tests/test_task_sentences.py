@@ -218,6 +218,15 @@ def test_check_fails_on_an_unknown_task_name_or_a_broken_sidecar(lift_data, tmp_
     assert task_sentences.main(["check", str(tmp_path / "missing.json")]) == 1
 
 
+def test_check_fails_loudly_on_a_binary_sidecar(tmp_path, capsys):
+    sidecar = tmp_path / "tasks.json"
+    sidecar.write_bytes(b"\xff\xfe\x00")
+    assert task_sentences.main(["check", str(sidecar)]) == 1
+    output = capsys.readouterr().out
+    assert output.startswith("FAIL:")
+    assert "Traceback" not in output
+
+
 def test_check_fails_on_one_episode_that_does_not_perform_the_task_among_good_ones(tmp_path):
     """Five lifts and one place episode, all labelled lift by hand: the single wrong one is enough to fail."""
     mixed = tmp_path / "mixed"
