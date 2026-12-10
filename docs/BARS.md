@@ -51,3 +51,13 @@ so this rule does.)
 Free Colab only. Arithmetic from the measured step times (assumed step counts): ACT 0.093 s per step, 20000 steps is about 0.5 h, eight ACT runs (4 points, 2 tasks) about 4 h;
 SmolVLA LoRA 3.197 s per step, 2000 steps is about 1.8 h, three SmolVLA runs about 5.3 h. Total about 9.4 GPU hours. Proposed cap: 12 GPU hours for the project.
 If it runs out, the plan's drop order applies: the SmolVLA data-efficiency points first, then the third parameter-study row.
+
+## Added 2026-12-10, after the first SmolVLA score and before any further SmolVLA training (approved by Khoi)
+`lora_100` scored lift 1/100, place 0/100 and its error on its own training frames was 0.97 (lift) and 0.90 (place) of holding still
+(`runs/20261210T134131Z-frame-check`; ACT on the same frames: 0.34 and 0.13). The bars above are unchanged. Two additions:
+
+6. Learning bar for a new SmolVLA checkpoint (assumed value): in `tools/frame_check.py` with its default sampling (10 episodes per task,
+   5 frames each, 50 actions), the `real` error divided by the `hold` error is below 0.5 on both lift and place. It says the model copies
+   its demonstrations, not that it works; "works" is still bar 2, read from the simulator. A checkpoint above 0.5 is not scored as final.
+
+Compute cap, replacing the 12 hours above: 20 free GPU hours for the project, on free Colab and free Kaggle. No paid compute.
