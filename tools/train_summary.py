@@ -13,6 +13,7 @@ PLAN = (("lift", 100), ("place", 100), ("lift", 50), ("place", 50),
 REQUIRED = ("task", "policy", "demos", "episodes", "steps_requested", "steps_done",
             "batch_size", "seed", "command", "exit", "step_s", "peak_vram_gb",
             "final_loss", "checkpoint", "seconds")
+MIN_MODEL_BYTES = 1_000_000
 
 
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
@@ -21,6 +22,11 @@ _LOSS = re.compile(r"\bstep:\S+.*?\bloss:(\S+)")
 
 class Bad(Exception):
     pass
+
+
+class FailParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Bad(f"usage: {self.prog} RUN_DIR [--expect TASK:DEMOS,...]: {message}")
 
 
 def _is_int(value) -> bool:
@@ -135,8 +141,28 @@ def check_row(run: Path, task: str, demos: int) -> dict:
     weights = checkpoint / "model.safetensors"
     if not config.is_file():
         raise Bad(f"{name}: checkpoint config.json is missing")
-    if not weights.is_file() or weights.stat().st_size == 0:
-        raise Bad(f"{name}: checkpoint model.safetensors is missing or empty")
+    if not weights.is_file() or weights.stat().st_size < MIN_MODEL_BYTES:
+        size = weights.stat().st_size if weights.is_file() else 0
+        raise Bad(f"{name}: checkpoint model.safetensors is missing or implausibly small ({size} bytes)")
+    train_config = read_object(checkpoint / "train_config.json")
+    dataset_config = train_config.get("dataset")
+    if not isinstance(dataset_config, dict):
+        raise Bad(f"{name}: checkpoint train_config.json has no dataset object")
+    expected_config = {
+        "seed": row["seed"],
+        "batch_size": row["batch_size"],
+        "steps": row["steps_requested"],
+    }
+    for field, expected in expected_config.items():
+        if train_config.get(field) != expected:
+            raise Bad(
+                f"{name}: checkpoint train_config.json {field} is {train_config.get(field)!r}, expected {expected!r}"
+            )
+    if dataset_config.get("episodes") != row["episodes"]:
+        raise Bad(
+            f"{name}: checkpoint train_config.json episodes are {dataset_config.get('episodes')!r}, "
+            f"expected {row['episodes']!r}"
+        )
     try:
         saved = json.loads(config.read_text())
     except (OSError, UnicodeDecodeError, ValueError) as error:
@@ -165,10 +191,14 @@ def parse_expect(text: str) -> list[tuple[str, int]]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="train_summary.py")
+    parser = FailParser(prog="train_summary.py")
     parser.add_argument("run_dir")
     parser.add_argument("--expect", type=parse_expect, default=list(PLAN))
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except Bad as problem:
+        print(f"FAIL: {problem}")
+        return 1
     run = Path(args.run_dir)
     if not run.is_dir():
         print(f"FAIL: {run} is not a folder")
