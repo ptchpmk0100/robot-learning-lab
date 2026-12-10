@@ -12,11 +12,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 DEV_SEEDS = set(range(40000, 40100))
 BUILT_INS = {"do-nothing", "random", "expert"}
+# Tuples, not sets: a list or object read from a file must compare unequal, not raise as unhashable.
+TASKS = ("lift", "place")
 
 
 class Bad(Exception):
@@ -24,7 +27,7 @@ class Bad(Exception):
 
 
 def read_object(path: Path) -> dict:
-    if not path.is_file():
+    if not os.path.isfile(path):
         raise Bad(f"{path} is missing")
     try:
         value = json.loads(path.read_text())
@@ -35,8 +38,24 @@ def read_object(path: Path) -> dict:
     return value
 
 
-def _finite(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def finite(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a JSON integer too large for a float
+        return False
+
+
+def usable_text(value: object) -> bool:
+    """A non-empty string that can be printed and used in a path."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # a lone surrogate, which JSON allows
+        return False
+    return True
 
 
 def checked_cell(cell: object, source: Path) -> dict:
@@ -46,9 +65,9 @@ def checked_cell(cell: object, source: Path) -> dict:
     missing = next((field for field in required if field not in cell), None)
     if missing:
         raise Bad(f"{source}: cell field {missing} is missing")
-    if not all(isinstance(cell[field], str) and cell[field] for field in ("policy", "task", "sentence", "scene")):
-        raise Bad(f"{source}: policy, task, sentence, and scene must be non-empty strings")
-    if cell["task"] not in {"lift", "place"}:
+    if not all(usable_text(cell[field]) for field in ("policy", "task", "sentence", "scene")):
+        raise Bad(f"{source}: policy, task, sentence, and scene must be non-empty printable strings")
+    if cell["task"] not in TASKS:
         raise Bad(f"{source}: unknown task {cell['task']!r}")
     if cell["scene"] != "standard":
         raise Bad(f"{source}: comparison cells must use the standard scene")
@@ -69,7 +88,7 @@ def checked_cell(cell: object, source: Path) -> dict:
     if cell["successes"] != computed:
         raise Bad(f"{source}: successes is {cell['successes']}, but failed_seeds independently gives {computed}")
     latency = cell["latency_ms"]
-    if not isinstance(latency, dict) or not all(_finite(latency.get(field)) for field in ("p50", "p95")):
+    if not isinstance(latency, dict) or not all(finite(latency.get(field)) for field in ("p50", "p95")):
         raise Bad(f"{source}: latency_ms needs finite p50 and p95 values")
     if latency["p50"] < 0 or latency["p95"] < latency["p50"]:
         raise Bad(f"{source}: latency percentiles are invalid")
@@ -77,7 +96,7 @@ def checked_cell(cell: object, source: Path) -> dict:
 
 
 def read_harness(folder: Path) -> tuple[dict, list[dict]]:
-    if not folder.is_dir():
+    if not os.path.isdir(folder):
         raise Bad(f"named harness folder {folder} is missing")
     source = folder / "result.json"
     data = read_object(source)
@@ -97,7 +116,7 @@ def read_harness(folder: Path) -> tuple[dict, list[dict]]:
         if not isinstance(check, dict):
             raise Bad(f"{source}: null check {index} must be an object")
         if (
-            check.get("task") not in {"lift", "place"}
+            check.get("task") not in TASKS
             or check.get("scene") != "standard"
             or check.get("n") != 100
             or isinstance(check.get("do_nothing"), bool)
@@ -135,7 +154,7 @@ def training_row(checkpoint: Path, task: str) -> tuple[dict, Path, Path]:
     stem = checkpoint.parents[2].name.removesuffix("-train")
     source = train_folder / f"{stem}.json"
     row = read_object(source)
-    if not checkpoint.is_dir():
+    if not os.path.isdir(checkpoint):
         raise Bad(f"checkpoint folder {checkpoint} is missing")
     try:
         relative = str(checkpoint.relative_to(train_folder))
@@ -147,12 +166,17 @@ def training_row(checkpoint: Path, task: str) -> tuple[dict, Path, Path]:
     if isinstance(demos, bool) or not isinstance(demos, int) or demos < 1:
         raise Bad(f"{source}: demo count must be a positive integer")
     policy = row.get("policy", "smolvla" if "config" in row else None)
-    if policy not in {"act", "smolvla"}:
+    if policy not in ("act", "smolvla"):
         raise Bad(f"{source}: policy type is missing or unknown")
     if policy == "act" and row.get("task") != task:
         raise Bad(f"{source}: task does not match the harness cell")
-    expected_episodes = list(range(demos)) if policy == "act" else [*range(demos), *range(100, 100 + demos)]
-    if row.get("episodes") != expected_episodes:
+    episodes = row.get("episodes")
+    # Length first, so that a huge demo count never builds a huge list.
+    if (
+        not isinstance(episodes, list)
+        or len(episodes) != (demos if policy == "act" else 2 * demos)
+        or episodes != (list(range(demos)) if policy == "act" else [*range(demos), *range(100, 100 + demos)])
+    ):
         raise Bad(f"{source}: episodes do not independently agree with the demo count")
     return row, source, train_folder
 
