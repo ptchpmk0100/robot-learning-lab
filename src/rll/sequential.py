@@ -8,6 +8,11 @@ e-process (Ville's inequality makes it valid however often you look): with w win
 alpha / THRESHOLD_FACTOR, so a wrong declaration of either kind has probability at most alpha. If the seeds run out first the answer is
 "undecided". alpha, the lambda grid and the factor are fixed here, not tuned.
 
+One row of `check` cannot fail: equal policies at 0.99. Only about 2 of 100 pairs are discordant there (2 x 0.99 x 0.01), while any
+decision needs at least 9 one-sided wins (8 give evidence (1.25^8 + 1.5^8 + 1.75^8) / 3 = 39.85, under 40), so that row reads about 0
+whatever the test does, unless the threshold is so low that a handful of wins decide. It is a sanity row, not evidence that the error rate
+holds. The check as a whole can fail: `tests/test_sequential.py` shows that a threshold of 1/alpha makes it exit 1.
+
     env -u PYTHONPATH uv run python -m rll.sequential check                          # the error rates over 10 000 simulated comparisons per case
     env -u PYTHONPATH uv run python -m rll.sequential compare RUN_FOLDER A B         # two policies of a rll.progress_metrics run
 """
@@ -117,7 +122,7 @@ def compare_policies(a_success, b_success, alpha: float = ALPHA) -> dict:
 
 # --- the check: error rates on simulated comparisons ---------------------------------------------------------------------------
 
-EQUAL_CASES = (0.5, 0.9, 0.99)                      # both policies lift with this probability
+EQUAL_CASES = (0.5, 0.9, 0.99)                      # both policies lift with this probability; 0.99 cannot fail (module docstring)
 BETTER_CASES = ((0.9, 0.7), (0.95, 0.5), (0.6, 0.5))   # A truly better than B; the last is near the boundary, so the wrong-winner rate can be non-zero
 PAIRS = 100
 

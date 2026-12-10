@@ -1190,10 +1190,14 @@ declaration has probability at most 0.05, however often you look. If the seeds r
 |---|---|---|
 | both lift with probability 0.5: a winner declared | 0.0276 | 0.05 |
 | both lift with probability 0.9: a winner declared | 0.0138 | 0.05 |
-| both lift with probability 0.99: a winner declared | 0.0000 | 0.05 |
+| both lift with probability 0.99: a winner declared (a sanity row that cannot fail, see below) | 0.0000 | 0.05 |
 | A at 0.9, B at 0.7: the wrong winner declared | 0.0000 | 0.05 |
 | A at 0.95, B at 0.5: the wrong winner declared | 0.0000 | 0.05 |
 | A at 0.6, B at 0.5 (near the boundary): the wrong winner declared | 0.0007 | 0.05 |
+
+The 0.99 row cannot fail, so it is not evidence: only about 2 of 100 pairs are discordant there (2 x 0.99 x 0.01), while any decision needs at least
+9 one-sided wins (8 give (1.25^8 + 1.5^8 + 1.75^8) / 3 = 39.85, under 40), so it reads about 0 whatever the test does unless the threshold is so low
+that a handful of wins decide. The check as a whole can fail: a test shows it exits 1 for a threshold of 1/alpha.
 
 For power, the same run prints that the right winner is declared in 0.818 of comparisons for 0.9 against 0.7 (mean 51.8 pairs when decided) and in 1.000 for 0.95 against 0.5 (mean 21.2 pairs), and in 0.133 for 0.6 against 0.5 (mean 53.2 pairs): a small difference is mostly left undecided in 100 seeds.
 Power is printed, not gated. On the recorded A2 results, verified (`env -u PYTHONPATH uv run python -m rll.sequential compare runs/20261124T141901Z-progress-metrics policy_v2 random`, exit 0): policy v2 is
