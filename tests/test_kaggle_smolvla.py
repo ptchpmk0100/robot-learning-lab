@@ -5,6 +5,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,203 @@ def test_overrides_are_carried_to_the_command(tmp_path):
     assert "--log_freq=100" in args
 
 
+def test_five_checkpoints_set_save_frequency_and_are_listed(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "fake_trainer.py"
+    fake.write_text(
+        "import pathlib, sys\n"
+        "out = pathlib.Path(next(x for x in sys.argv if x.startswith('--output_dir=')).split('=', 1)[1])\n"
+        "for step in (100, 200, 300, 400, 500):\n"
+        " checkpoint = out / 'checkpoints' / f'{step:06d}'\n"
+        " (checkpoint / 'pretrained_model').mkdir(parents=True)\n"
+        " (checkpoint / 'pretrained_model/train_config.json').write_text('{}')\n"
+        " (checkpoint / 'training_state').mkdir()\n"
+        " (checkpoint / 'training_state/training_step.json').write_text('{}')\n"
+        "print('step:100 loss:1.0 step_s:2.0 mem_gb:4.0')\n"
+        "print('Training: 500/500 [done]')\n"
+    )
+
+    assert module.run_training(
+        "frozen_100", dataset, out, steps=500, batch_size=32, checkpoints=5,
+        trainer=[sys.executable, str(fake)]
+    ) == 0
+    row = json.loads((out / "frozen_100.json").read_text())
+    assert "--save_checkpoint=true" in row["command"]
+    assert "--save_freq=100" in row["command"]
+    assert row["checkpoints"] == [
+        {
+            "step": step,
+            "samples": step * 32,
+            "checkpoint": f"frozen_100-train/checkpoints/{step:06d}/pretrained_model",
+        }
+        for step in (100, 200, 300, 400, 500)
+    ]
+    assert row["checkpoint"] == row["checkpoints"][-1]["checkpoint"]
+
+
+def test_speed_continues_after_failure_and_recommends_fastest_batch(tmp_path, capsys):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "fake_speed.py"
+    fake.write_text(
+        "import sys\n"
+        "batch = int(next(x for x in sys.argv if x.startswith('--batch_size=')).split('=')[1])\n"
+        "print('step:10 loss:2 step_s:99 mem_gb:2')\n"
+        "if batch == 32:\n"
+        " print('CUDA out of memory'); raise SystemExit(7)\n"
+        "print(f'step:20 loss:1 step_s:{2 if batch == 8 else 4} mem_gb:{3 if batch == 8 else 7}')\n"
+        "print('Training: 25/25 [done]')\n"
+    )
+
+    assert module.run_speed(
+        "frozen_100", dataset, out, batches=[8, 32, 64], steps=25, hours=1,
+        trainer=[sys.executable, str(fake)]
+    ) == 0
+    speed = json.loads((out / "speed.json").read_text())
+    assert [row["exit"] for row in speed["batches"]] == [0, 7, 0]
+    assert speed["batches"][0]["step_s"] == 2.0  # first logged interval is warm-up
+    assert speed["batches"][2]["samples_per_second"] == 16.0
+    assert speed["recommendation"] == {"batch": 64, "steps": 765, "samples": 48960}
+    assert (out / "speed-b8").is_dir()
+    assert (out / "speed-b32").is_dir()
+    assert (out / "speed-b64").is_dir()
+    assert capsys.readouterr().out.splitlines()[-1] == "RECOMMEND: batch=64 steps=765 samples=48960"
+
+
+def test_speed_rejects_an_incomplete_zero_exit_training(tmp_path, capsys):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "fake_incomplete.py"
+    fake.write_text("print('step:10 loss:1 step_s:2 mem_gb:3')\nprint('Training: 10/25 [stopped]')\n")
+
+    assert module.run_speed(
+        "frozen_100", dataset, out, batches=[8], steps=25, hours=1,
+        trainer=[sys.executable, str(fake)]
+    ) == 1
+    row = json.loads((out / "speed.json").read_text())["batches"][0]
+    assert row["steps_done"] == 10
+    assert row["samples_per_second"] is None
+    assert "completed 10/25" in row["failure"]
+    assert capsys.readouterr().out.splitlines()[-1] == "FAIL: no batch size completed successfully"
+
+
+def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    previous = tmp_path / "previous-train"
+    for step in (100, 200):
+        checkpoint = previous / "checkpoints" / f"{step:06d}"
+        (checkpoint / "pretrained_model").mkdir(parents=True)
+        (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+        (checkpoint / "training_state").mkdir()
+        (checkpoint / "training_state/training_step.json").write_text(json.dumps({"step": step}))
+    fake = tmp_path / "fake_resume.py"
+    fake.write_text(
+        "import pathlib, sys\n"
+        "out = pathlib.Path(next(x for x in sys.argv if x.startswith('--output_dir=')).split('=', 1)[1])\n"
+        "checkpoint = out / 'checkpoints/000300'\n"
+        "(checkpoint / 'pretrained_model').mkdir(parents=True)\n"
+        "(checkpoint / 'pretrained_model/train_config.json').write_text('{}')\n"
+        "(checkpoint / 'training_state').mkdir()\n"
+        "(checkpoint / 'training_state/training_step.json').write_text('{}')\n"
+        "print('step:300 loss:1 step_s:2 mem_gb:4')\n"
+        "print('Training: 300/300 [done]')\n"
+    )
+
+    assert module.run_training(
+        "frozen_100", dataset, out, steps=300, checkpoints=1,
+        resume_from=previous, trainer=[sys.executable, str(fake)]
+    ) == 0
+    copied = out / "frozen_100-train/checkpoints/000200"
+    assert (copied / "pretrained_model/train_config.json").is_file()
+    assert (copied / "training_state/training_step.json").is_file()
+    row = json.loads((out / "frozen_100.json").read_text())
+    assert "--resume=true" in row["command"]
+    assert f"--config_path={copied / 'pretrained_model'}" in row["command"]
+    assert f"--dataset.root={dataset}" in row["command"]
+    assert f"--output_dir={out / 'frozen_100-train'}" in row["command"]
+    assert not any(part.startswith("--policy.path=") for part in row["command"])
+    assert [saved["step"] for saved in row["checkpoints"]] == [200, 300]
+
+
+def test_resume_rejects_malformed_training_state_before_copying(tmp_path):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    checkpoint = previous / "checkpoints/000200"
+    (checkpoint / "pretrained_model").mkdir(parents=True)
+    (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+    (checkpoint / "training_state").mkdir()
+    (checkpoint / "training_state/training_step.json").write_text('{"step": 199}')
+    train_dir = tmp_path / "new-train"
+
+    with pytest.raises(module.Bad, match="does not match folder step 200"):
+        module._copy_resume_checkpoint(previous, train_dir, target_steps=300)
+    assert not train_dir.exists()
+
+
+def test_result_omits_a_partially_written_checkpoint(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    fake = tmp_path / "fake_partial.py"
+    fake.write_text(
+        "import pathlib, sys\n"
+        "out = pathlib.Path(next(x for x in sys.argv if x.startswith('--output_dir=')).split('=', 1)[1])\n"
+        "(out / 'checkpoints/000100/pretrained_model').mkdir(parents=True)\n"
+        "print('step:100 loss:1 step_s:2 mem_gb:3')\n"
+        "print('Training: 100/100 [done]')\n"
+    )
+
+    module.run_training(
+        "frozen_100", dataset, out, steps=100, trainer=[sys.executable, str(fake)]
+    )
+    assert json.loads((out / "frozen_100.json").read_text())["checkpoints"] == []
+
+
+def test_bundle_contains_only_the_portable_runtime_layout(tmp_path):
+    module = load_module()
+    merge = tmp_path / "merge"
+    (merge / "dataset/meta").mkdir(parents=True)
+    (merge / "dataset/meta/info.json").write_text("{}")
+    (merge / "merge.json").write_text("{}")
+    out = tmp_path / "bundle.zip"
+
+    assert module.bundle(merge, out, root=ROOT) == 0
+    with zipfile.ZipFile(out) as archive:
+        names = set(archive.namelist())
+    assert {"dataset/meta/info.json", "merge.json"} <= names
+    assert {
+        "tools/kaggle_smolvla.py", "tools/colab_train.py", "tools/smolvla_summary.py",
+        "tools/frame_check.py", "tools/lerobot_policy_server.py",
+        "src/rll/run_folder.py", "src/rll/policy_wire.py",
+    } <= names
+    with pytest.raises(module.Bad, match="already exists"):
+        module.bundle(merge, out, root=ROOT)
+
+
+def test_bundle_refuses_malformed_metadata_before_creating_zip(tmp_path):
+    module = load_module()
+    merge = tmp_path / "merge"
+    (merge / "dataset/meta").mkdir(parents=True)
+    (merge / "dataset/meta/info.json").write_text("{}")
+    (merge / "merge.json").write_text("[not-an-object]")
+    out = tmp_path / "bundle.zip"
+
+    with pytest.raises(module.Bad, match="merge.json is not valid JSON"):
+        module.bundle(merge, out, root=ROOT)
+    assert not out.exists()
+
+
 def test_parameter_counts_are_read_as_unrounded_integers():
     module = load_module()
     text = "INFO num_learnable_params=742656 (743K)\nINFO num_total_params=450788832 (451M)\n"
@@ -173,6 +371,21 @@ def test_cli_refuses_unknown_names_and_bad_numbers(args):
     assert "Traceback" not in result.stdout + result.stderr
 
 
+def test_cli_refuses_non_divisible_checkpoint_count_with_one_fail_line(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "run", "--name", "frozen_100", "--data",
+         str(make_dataset(tmp_path)), "--out", str(out), "--steps", "101", "--checkpoints", "5"],
+        check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        "FAIL: checkpoints must be positive and steps must be a multiple of checkpoints"
+    ]
+    assert result.stderr == ""
+
+
 def test_plan_prints_the_four_runs_in_order():
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "plan"], check=False, capture_output=True, text=True
@@ -195,7 +408,8 @@ def test_kaggle_notebook_is_clean_and_every_code_cell_compiles():
         compile("".join(cell["source"]), f"cell-{index}", "exec")
     text = notebook_path.read_text()
     assert "lerobot[training,smolvla,peft-dep]==0.7.0" in text
-    assert 'RUN_NAME = \\"lora_100\\"' in text
+    assert 'MODE = \\"speed\\"' in text
+    assert 'RUN_NAME = \\"frozen_100\\"' in text
     assert "CUDA_VISIBLE_DEVICES" in text
     assert "huggingface.co" in text
     assert "token=" not in text.lower()
@@ -206,9 +420,21 @@ def test_kaggle_notebook_is_clean_and_every_code_cell_compiles():
         "tools/kaggle_smolvla.py",
         "tools/colab_train.py",
         "tools/smolvla_summary.py",
+        "tools/frame_check.py",
+        "tools/lerobot_policy_server.py",
+        "src/rll/run_folder.py",
+        "src/rll/policy_wire.py",
     ):
         assert required in code
     assert '"--expect", RUN_NAME' in code
+    assert '"--checkpoints", "5"' in code
+    assert '"--device", "cuda"' in code
+    assert '"--checkpoint"' in code
+    assert "result.json" in code
+    assert "lift error/hold" in code and "place error/hold" in code
+    assert "ZIP_DEFLATED" in code
+    assert "model.safetensors" in code
+    assert "adapter_model.safetensors" in code
     assert "push_to_hub" not in code
     assert "huggingface_hub" not in code
     assert "HF_TOKEN" not in code

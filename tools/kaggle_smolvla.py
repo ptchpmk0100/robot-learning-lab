@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
+import shutil
+import statistics
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -32,6 +36,17 @@ POLICY_INPUT_FEATURES = {
     "observation.images.empty_camera_1": {"type": "VISUAL", "shape": [3, 480, 640]},
 }
 _PARAMETER = re.compile(r"\b(num_learnable_params|num_total_params)=(\d+)\b")
+_SPEED = re.compile(r"\bstep_s:([-+0-9.eE]+)")
+_MEMORY = re.compile(r"\bmem_gb:([-+0-9.eE]+)")
+
+
+class Bad(Exception):
+    pass
+
+
+class FailParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Bad(message)
 
 
 def episodes_for(demos: int) -> list[int]:
@@ -46,31 +61,43 @@ def build_command(
     steps: int = 2_000,
     batch_size: int | None = None,
     seed: int = 0,
+    checkpoints: int = 1,
+    save_checkpoint: bool = True,
+    log_freq: int = 100,
+    train_dir: Path | None = None,
+    resume_checkpoint: Path | None = None,
 ) -> list[str]:
     if name not in RUNS:
         raise ValueError(f"unknown run name: {name}")
     spec = RUNS[name]
     batch_size = spec["batch_size"] if batch_size is None else batch_size
     episodes = ",".join(map(str, episodes_for(spec["demos"])))
-    train_dir = Path(out_dir) / f"{name}-train"
+    train_dir = Path(out_dir) / f"{name}-train" if train_dir is None else Path(train_dir)
+    save_freq = steps // checkpoints
     args = [
         "--dataset.repo_id=local/s1_both_images",
         f"--dataset.root={Path(data_root)}",
         f"--dataset.episodes=[{episodes}]",
-        "--policy.path=lerobot/smolvla_base",
-        f"--policy.input_features={json.dumps(POLICY_INPUT_FEATURES, separators=(',', ':'))}",
-        "--policy.empty_cameras=2",
-        f"--rename_map={json.dumps(RENAME_MAP, separators=(',', ':'))}",
-        "--policy.push_to_hub=false",
         f"--steps={steps}",
         f"--batch_size={batch_size}",
         f"--seed={seed}",
-        f"--save_freq={steps}",
+        f"--save_checkpoint={'true' if save_checkpoint else 'false'}",
+        f"--save_freq={save_freq}",
         "--num_workers=2",
-        "--log_freq=100",
+        f"--log_freq={log_freq}",
         f"--output_dir={train_dir}",
         "--policy.device=cuda",
     ]
+    if resume_checkpoint is None:
+        args[3:3] = [
+            "--policy.path=lerobot/smolvla_base",
+            f"--policy.input_features={json.dumps(POLICY_INPUT_FEATURES, separators=(',', ':'))}",
+            "--policy.empty_cameras=2",
+            f"--rename_map={json.dumps(RENAME_MAP, separators=(',', ':'))}",
+            "--policy.push_to_hub=false",
+        ]
+    else:
+        args.extend(["--resume=true", f"--config_path={resume_checkpoint / 'pretrained_model'}"])
     if spec["config"] == "lora":
         args.extend(
             [
@@ -101,6 +128,16 @@ def _tail(text: str) -> str:
     return " | ".join(lines[-8:])[-1500:] or "(trainer printed nothing)"
 
 
+def _read_json_object(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise Bad(f"{path.name} is not valid JSON ({type(error).__name__})") from None
+    if not isinstance(value, dict):
+        raise Bad(f"{path.name} is not valid JSON (expected an object)")
+    return value
+
+
 def run_training(
     name: str,
     data_root: Path,
@@ -110,6 +147,8 @@ def run_training(
     batch_size: int | None = None,
     seed: int = 0,
     trainer: list[str] | None = None,
+    checkpoints: int = 1,
+    resume_from: Path | None = None,
 ) -> int:
     if name not in RUNS:
         raise SystemExit(f"unknown run name: {name}")
@@ -123,6 +162,9 @@ def run_training(
     if existing is not None:
         raise SystemExit(f"{existing} already exists; results are never overwritten")
 
+    resume_checkpoint = None
+    if resume_from is not None:
+        resume_checkpoint = _copy_resume_checkpoint(Path(resume_from), train_dir, target_steps=steps)
     args = build_command(
         name,
         Path(data_root),
@@ -130,6 +172,8 @@ def run_training(
         steps=steps,
         batch_size=actual_batch_size,
         seed=seed,
+        checkpoints=checkpoints,
+        resume_checkpoint=resume_checkpoint,
     )
     command = [*(trainer or TRAINER), *args]
     started = time.time()
@@ -155,6 +199,23 @@ def run_training(
     log_path.write_text(text)
     parsed = parse_log(text)
     learnable, total = parse_parameter_counts(text)
+    checkpoint_rows = []
+    checkpoints_dir = train_dir / "checkpoints"
+    saved_steps = sorted(
+        int(path.name)
+        for path in checkpoints_dir.iterdir()
+        if (
+            path.is_dir() and path.name.isdigit()
+            and (path / "pretrained_model/train_config.json").is_file()
+            and (path / "training_state/training_step.json").is_file()
+        )
+    ) if checkpoints_dir.is_dir() else []
+    for step in saved_steps:
+        checkpoint_rows.append({
+            "step": step,
+            "samples": step * actual_batch_size,
+            "checkpoint": f"{name}-train/checkpoints/{step:06d}/pretrained_model",
+        })
     checkpoint = Path(f"{name}-train/checkpoints/{steps:06d}/pretrained_model")
     failure = launch_failure
     if code != 0 and failure is None:
@@ -176,6 +237,7 @@ def run_training(
         "command": command,
         "exit": code,
         "checkpoint": checkpoint.as_posix(),
+        "checkpoints": checkpoint_rows,
         "seconds": seconds,
     }
     if failure is not None:
@@ -188,9 +250,151 @@ def run_training(
     return 0
 
 
+def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target_steps: int) -> Path:
+    checkpoints = previous_train_dir / "checkpoints"
+    if not checkpoints.is_dir():
+        raise Bad(f"resume folder {previous_train_dir} has no checkpoints folder")
+    candidates = []
+    for path in checkpoints.iterdir():
+        if (
+            path.is_dir() and path.name.isdigit()
+            and (path / "pretrained_model/train_config.json").is_file()
+            and (path / "training_state/training_step.json").is_file()
+        ):
+            candidates.append(path)
+    if not candidates:
+        raise Bad(f"resume folder {previous_train_dir} has no complete saved checkpoint")
+    source = max(candidates, key=lambda path: int(path.name))
+    step = int(source.name)
+    _read_json_object(source / "pretrained_model/train_config.json")
+    training_state = _read_json_object(source / "training_state/training_step.json")
+    if training_state.get("step") != step:
+        raise Bad(f"training_step.json step {training_state.get('step')!r} does not match folder step {step}")
+    if step >= target_steps:
+        raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
+    destination = train_dir / "checkpoints" / source.name
+    shutil.copytree(source, destination)
+    return destination
+
+
+def _speed_metrics(text: str) -> tuple[float | None, float | None]:
+    times = [float(value) for value in _SPEED.findall(text)]
+    memories = [float(value) for value in _MEMORY.findall(text)]
+    timed = times[1:] if len(times) > 1 else times
+    return (statistics.median(timed) if timed else None, max(memories) if memories else None)
+
+
+def run_speed(
+    name: str,
+    data_root: Path,
+    out_dir: Path,
+    *,
+    batches: list[int],
+    steps: int,
+    hours: float,
+    trainer: list[str] | None = None,
+) -> int:
+    out_dir = Path(out_dir)
+    result_path = out_dir / "speed.json"
+    if result_path.exists():
+        raise Bad(f"{result_path} already exists; results are never overwritten")
+    rows = []
+    for batch in batches:
+        folder = out_dir / f"speed-b{batch}"
+        folder.mkdir()
+        command = [
+            *(trainer or TRAINER),
+            *build_command(
+                name, data_root, out_dir, steps=steps, batch_size=batch,
+                checkpoints=1, save_checkpoint=False, log_freq=max(1, min(10, steps)),
+                train_dir=folder / "train",
+            ),
+        ]
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, check=False)
+            exit_code = completed.returncode
+            text = completed.stdout + completed.stderr
+        except OSError as error:
+            exit_code = 1
+            text = f"could not start trainer: {error}\n"
+        (folder / "train.log").write_text(text)
+        step_s, peak = _speed_metrics(text)
+        steps_done = parse_log(text)["steps_done"]
+        completed_all_steps = exit_code == 0 and steps_done == steps
+        samples_s = None if not completed_all_steps or step_s is None or step_s <= 0 else batch / step_s
+        row = {
+            "batch": batch,
+            "exit": exit_code,
+            "steps_done": steps_done,
+            "step_s": step_s,
+            "samples_per_second": samples_s,
+            "peak_vram_gb": peak,
+            "command": command,
+        }
+        if exit_code:
+            row["failure"] = _tail(text)
+        elif steps_done != steps:
+            row["failure"] = f"trainer completed {steps_done}/{steps} requested steps"
+        rows.append(row)
+        print(
+            f"SPEED batch={batch}: exit={exit_code} step_s={step_s} "
+            f"samples/s={samples_s} peak_vram_gb={peak}"
+        )
+    working = [row for row in rows if row["samples_per_second"] is not None]
+    if not working:
+        result_path.write_text(json.dumps({"name": name, "batches": rows}, indent=2) + "\n")
+        print("FAIL: no batch size completed successfully")
+        return 1
+    best = max(working, key=lambda row: row["samples_per_second"])
+    recommended_steps = math.floor(hours * 3600 * 0.85 / best["step_s"] / 5) * 5
+    recommendation = {
+        "batch": best["batch"],
+        "steps": recommended_steps,
+        "samples": recommended_steps * best["batch"],
+    }
+    result_path.write_text(json.dumps({
+        "name": name, "steps_per_test": steps, "hours": hours,
+        "batches": rows, "recommendation": recommendation,
+    }, indent=2) + "\n")
+    print(
+        f"RECOMMEND: batch={recommendation['batch']} steps={recommendation['steps']} "
+        f"samples={recommendation['samples']}"
+    )
+    return 0
+
+
+def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None) -> int:
+    merge_folder, out_zip = Path(merge_folder), Path(out_zip)
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    if out_zip.exists():
+        raise Bad(f"{out_zip} already exists; bundles are never overwritten")
+    if not (merge_folder / "dataset/meta/info.json").is_file() or not (merge_folder / "merge.json").is_file():
+        raise Bad(f"{merge_folder} must contain dataset/meta/info.json and merge.json")
+    _read_json_object(merge_folder / "merge.json")
+    _read_json_object(merge_folder / "dataset/meta/info.json")
+    tool_names = (
+        "kaggle_smolvla.py", "colab_train.py", "smolvla_summary.py",
+        "frame_check.py", "lerobot_policy_server.py",
+    )
+    sources = [(root / "tools" / name, Path("tools") / name) for name in tool_names]
+    sources.extend((root / "src/rll" / name, Path("src/rll") / name) for name in ("run_folder.py", "policy_wire.py"))
+    missing = next((source for source, _ in sources if not source.is_file()), None)
+    if missing is not None:
+        raise Bad(f"required bundle file is missing: {missing}")
+    with zipfile.ZipFile(out_zip, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(merge_folder / "merge.json", "merge.json")
+        for path in sorted((merge_folder / "dataset").rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(merge_folder).as_posix())
+        for source, target in sources:
+            archive.write(source, target.as_posix())
+    print(f"BUNDLE: {out_zip}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="kaggle_smolvla.py")
-    subparsers = parser.add_subparsers(dest="mode", required=True)
+    parser = FailParser(prog="kaggle_smolvla.py")
+    subparsers = parser.add_subparsers(dest="mode", required=True, parser_class=FailParser)
     subparsers.add_parser("plan")
     run = subparsers.add_parser("run")
     run.add_argument("--name", required=True, choices=tuple(RUNS))
@@ -199,30 +403,57 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--steps", type=int, default=2_000)
     run.add_argument("--batch-size", type=int)
     run.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args(argv)
-    if args.mode == "plan":
-        print("\n".join(RUNS))
-        return 0
-    out = Path(args.out)
-    if not out.is_dir():
-        print(f"FAIL: output folder {out} does not exist")
+    run.add_argument("--checkpoints", type=int, default=1)
+    run.add_argument("--resume-from")
+    speed = subparsers.add_parser("speed")
+    speed.add_argument("--name", required=True, choices=tuple(RUNS))
+    speed.add_argument("--data", required=True)
+    speed.add_argument("--out", required=True)
+    speed.add_argument("--batches", default="8,32,64")
+    speed.add_argument("--steps", type=int, default=100)
+    speed.add_argument("--hours", type=float, default=8)
+    pack = subparsers.add_parser("bundle")
+    pack.add_argument("--merge", required=True)
+    pack.add_argument("--out", required=True)
+    try:
+        args = parser.parse_args(argv)
+        if args.mode == "plan":
+            print("\n".join(RUNS))
+            return 0
+        if args.mode == "bundle":
+            return bundle(Path(args.merge), Path(args.out))
+        out = Path(args.out)
+        if not out.is_dir():
+            raise Bad(f"output folder {out} does not exist")
+        data = Path(args.data)
+        if not (data / "meta" / "info.json").is_file():
+            raise Bad(f"{data} is not a LeRobot dataset (no meta/info.json)")
+        _read_json_object(data / "meta/info.json")
+        if args.mode == "speed":
+            try:
+                batches = [int(value) for value in args.batches.split(",")]
+            except ValueError:
+                raise Bad("batches must be comma-separated positive integers") from None
+            if not batches or len(set(batches)) != len(batches) or any(value < 1 for value in batches):
+                raise Bad("batches must be distinct comma-separated positive integers")
+            if args.steps < 1 or not math.isfinite(args.hours) or args.hours <= 0:
+                raise Bad("steps and hours must be positive")
+            return run_speed(args.name, data, out, batches=batches, steps=args.steps, hours=args.hours)
+        batch_size = RUNS[args.name]["batch_size"] if args.batch_size is None else args.batch_size
+        if args.steps < 1 or batch_size < 1 or not 0 <= args.seed < 10_000:
+            raise Bad("steps and batch size must be positive; seed must be from 0 to 9999")
+        if args.checkpoints < 1 or args.steps % args.checkpoints:
+            raise Bad("checkpoints must be positive and steps must be a multiple of checkpoints")
+        resume_from = Path(args.resume_from) if args.resume_from else None
+        if resume_from is not None and not resume_from.is_dir():
+            raise Bad(f"resume folder {resume_from} does not exist")
+        return run_training(
+            args.name, data, out, steps=args.steps, batch_size=batch_size, seed=args.seed,
+            checkpoints=args.checkpoints, resume_from=resume_from,
+        )
+    except (Bad, OSError, ValueError) as problem:
+        print(f"FAIL: {problem}")
         return 1
-    data = Path(args.data)
-    if not (data / "meta" / "info.json").is_file():
-        print(f"FAIL: {data} is not a LeRobot dataset (no meta/info.json)")
-        return 1
-    batch_size = RUNS[args.name]["batch_size"] if args.batch_size is None else args.batch_size
-    if args.steps < 1 or batch_size < 1 or not 0 <= args.seed < 10_000:
-        print("FAIL: steps and batch size must be positive; seed must be from 0 to 9999")
-        return 1
-    return run_training(
-        args.name,
-        data,
-        out,
-        steps=args.steps,
-        batch_size=batch_size,
-        seed=args.seed,
-    )
 
 
 if __name__ == "__main__":
