@@ -70,13 +70,18 @@ class Condition:
 
     def halved(self) -> Condition:
         """Every range at half its distance from the default (the fixed rule that makes a condition easier)."""
+        return self.scaled(0.5)
+
+    def scaled(self, strength: float) -> Condition:
+        """Every range at `strength` times its distance from the default (the rule of `halved` at any strength); an
+        axis marked as not halving (a timing) keeps its range."""
         changes = {}
         for f in fields(self):
             if f.name == "name" or not f.metadata.get("halves", True):
                 continue
             default = f.default[0]
             lo, hi = getattr(self, f.name)
-            changes[f.name] = (default + (lo - default) / 2, default + (hi - default) / 2)
+            changes[f.name] = (default + (lo - default) * strength, default + (hi - default) * strength)
         return replace(self, **changes)
 
     def raised(self, factor: float) -> Condition:
