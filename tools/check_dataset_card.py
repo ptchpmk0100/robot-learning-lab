@@ -13,15 +13,20 @@ with itself fails even when the card matches one of its files:
   fps        info.json fps, the spacing of the parquet timestamps
   state/action size   info.json shape, the length of the first parquet row
   image      info.json shape, the decoded first image ("none" when the export has no image column)
-  seeds      rll_episodes.json, and the K1 tasks.json that sidecar names (written by another command)
-  provenance rll_episodes.json source (human+assist, transformed or expert)
+  seeds      rll_episodes.json, K1 tasks.json, and the source dataset manifest
+  provenance rll_episodes.json and the source dataset manifest
   sentences  tasks.parquet, the task_index values the parquet uses, rll_episodes.json
+
+The source manifest independently checks each episode's file, seed and provenance. It checks task when the manifest has a
+top-level task; the older lift manifest has no task field, so that task can only be cross-checked through sentences and export
+metadata. The stored SHA-256 values bind both the K1 tasks file and source manifest to the files used during export.
 
 Demo seeds must be below 10000 (a demo dataset never touches the held-out or development blocks).
 Prints the fields matched and PASS (exit 0), or FAIL with each problem (exit 1). A malformed or missing file is a FAIL line,
 never a traceback."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -96,9 +101,25 @@ def _json(path: Path, kind=dict):
 
 def _episode_seeds(path: Path, what: str) -> list[int]:
     episodes = _json(path).get("episodes")
-    if not isinstance(episodes, list) or not all(isinstance(e, dict) and type(e.get("seed")) is int for e in episodes):
-        raise CardError(f"{what} {path}: 'episodes' must be a list of objects that each have an integer seed")
+    if (not isinstance(episodes, list) or not episodes
+            or not all(isinstance(e, dict) and type(e.get("seed")) is int for e in episodes)):
+        raise CardError(f"{what} {path}: 'episodes' must be a non-empty list of objects with integer seeds")
     return [e["seed"] for e in episodes]
+
+
+def _sha256(path: Path, label: str) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise CardError(f"cannot read {label} {path}: {error}") from error
+
+
+def _check_stored_hash(source: dict, key: str, path: Path, label: str) -> None:
+    expected = source.get(key)
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise CardError(f"rll_episodes.json: source.{key} must be a lowercase SHA-256")
+    if _sha256(path, label) != expected:
+        raise CardError(f"{label} {path}: SHA-256 differs from rll_episodes.json")
 
 
 @dataclass
@@ -137,6 +158,8 @@ def read_export(folder: Path) -> Facts:
             raise CardError(f"the data parquet has no {column} column")
     if "task_index" not in tasks.columns:
         raise CardError("tasks.parquet has no task_index column")
+    if table.num_rows == 0:
+        raise CardError("the data parquet has no rows")
     sidecar = _json(root / "meta" / "rll_episodes.json")
     episodes = sidecar.get("episodes")
     if not isinstance(episodes, list) or not all(isinstance(e, dict) for e in episodes):
@@ -145,6 +168,33 @@ def read_export(folder: Path) -> Facts:
     k1 = source.get("tasks_json") if isinstance(source, dict) else None
     if not isinstance(k1, str):
         raise CardError("rll_episodes.json: source.tasks_json must name the K1 tasks file")
+    source_folder = source.get("folder")
+    if not isinstance(source_folder, str):
+        raise CardError("rll_episodes.json: source.folder must name the source dataset")
+    k1_path = Path(k1)
+    manifest_path = Path(source_folder) / "manifest.json"
+    _check_stored_hash(source, "tasks_json_sha256", k1_path, "K1 tasks.json")
+    _check_stored_hash(source, "manifest_sha256", manifest_path, "source manifest")
+    manifest = _json(manifest_path)
+    manifest_episodes = manifest.get("episodes")
+    if (not isinstance(manifest_episodes, list) or not manifest_episodes
+            or not all(isinstance(entry, dict) for entry in manifest_episodes)):
+        raise CardError(f"source manifest {manifest_path}: episodes must be a non-empty list of objects")
+    sidecar_by_file = {entry.get("file"): entry for entry in episodes if isinstance(entry.get("file"), str)}
+    manifest_by_file = {
+        entry.get("file"): entry for entry in manifest_episodes if isinstance(entry.get("file"), str)
+    }
+    if len(sidecar_by_file) != len(episodes) or len(manifest_by_file) != len(manifest_episodes):
+        raise CardError("source manifest and rll_episodes.json must give every episode a unique text file name")
+    if set(sidecar_by_file) != set(manifest_by_file):
+        raise CardError("source manifest and rll_episodes.json list different episode files")
+    for file, entry in sidecar_by_file.items():
+        original = manifest_by_file[file]
+        for field_name in ("seed", "source"):
+            if entry.get(field_name) != original.get(field_name):
+                raise CardError(
+                    f"{file}: {field_name} differs between rll_episodes.json and the source manifest"
+                )
 
     df = table.select(["episode_index", "timestamp", "task_index"]).to_pandas()
     facts.add("episodes", "info.json", info["total_episodes"])
@@ -162,7 +212,10 @@ def read_export(folder: Path) -> Facts:
         if not (isinstance(shape, list) and len(shape) == 1 and type(shape[0]) is int):
             raise CardError(f"info.json has no one-dimensional shape for {column}")
         facts.add(key, "info.json", shape[0])
-        facts.add(key, "parquet", len(table.column(column)[0].as_py()))
+        value = table.column(column)[0].as_py()
+        if not isinstance(value, list):
+            raise CardError(f"the first parquet row has no {column} vector")
+        facts.add(key, "parquet", len(value))
     feature = info["features"].get(IMAGE_COLUMN)
     if feature is None and IMAGE_COLUMN not in table.column_names:
         facts.add("image", "info.json", "none")
@@ -184,8 +237,13 @@ def read_export(folder: Path) -> Facts:
     seeds = [e.get("seed") for e in episodes]
     if not all(type(s) is int for s in seeds) or not seeds:
         raise CardError("rll_episodes.json: every episode needs an integer seed")
-    k1_seeds = _episode_seeds(Path(k1), "the K1 tasks file")
-    for label, values in (("rll_episodes.json", seeds), ("K1 tasks.json", k1_seeds)):
+    k1_seeds = _episode_seeds(k1_path, "the K1 tasks file")
+    manifest_seeds = [entry.get("seed") for entry in manifest_episodes]
+    if not all(type(seed) is int for seed in manifest_seeds):
+        raise CardError("source manifest: every episode needs an integer seed")
+    for label, values in (
+        ("rll_episodes.json", seeds), ("K1 tasks.json", k1_seeds), ("source manifest", manifest_seeds)
+    ):
         facts.add("seeds", label, f"{min(values)}-{max(values)}")
         facts.add("seed count", label, len(values))
     facts.add("seed max", "rll_episodes.json", max(seeds))
@@ -194,13 +252,21 @@ def read_export(folder: Path) -> Facts:
         if not all(isinstance(v, str) for v in values):
             raise CardError(f"rll_episodes.json: every episode needs a text {name}")
         facts.add(key, "rll_episodes.json", ",".join(sorted(values)))
+    manifest_sources = {entry.get("source") for entry in manifest_episodes}
+    if not all(isinstance(value, str) for value in manifest_sources):
+        raise CardError("source manifest: every episode needs text provenance")
+    facts.add("provenance", "source manifest", ",".join(sorted(manifest_sources)))
+    if "task" in manifest:
+        if not isinstance(manifest["task"], str):
+            raise CardError("source manifest: task must be text when present")
+        facts.add("task", "source manifest", manifest["task"])
 
     names = list(tasks.index.astype(str))
-    index_to_sentence = {int(i): s for s, i in zip(names, tasks["task_index"], strict=True)}
     try:
+        index_to_sentence = {int(i): s for s, i in zip(names, tasks["task_index"], strict=True)}
         used = {index_to_sentence[int(i)] for i in df["task_index"].unique()}
-    except KeyError as e:
-        raise CardError(f"the data parquet uses task_index {e}, which tasks.parquet does not have") from e
+    except (KeyError, TypeError, ValueError) as e:
+        raise CardError(f"tasks.parquet or the data parquet has an invalid task_index: {e}") from e
     facts.add("sentences", "tasks.parquet", sorted(names))
     facts.add("sentences", "parquet task_index", sorted(used))
     facts.add("sentences", "rll_episodes.json", sorted({str(e.get("sentence")) for e in episodes}))
@@ -274,6 +340,9 @@ def main(argv=None) -> int:
         matched, problems = check(Path(argv[0]), [Path(a) for a in argv[1:]])
     except CardError as e:
         print(f"FAIL: {e}")
+        return 1
+    except Exception as e:  # noqa: BLE001 - malformed input must fail loudly without a traceback
+        print(f"FAIL: the check could not read its inputs: {type(e).__name__}: {e}")
         return 1
     for line in matched:
         print(line)
