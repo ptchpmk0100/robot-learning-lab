@@ -183,3 +183,41 @@ def test_no_wrong_value_in_a_read_file_raises(tmp_path, capsys):
     module = _module()
     harness = _harness(tmp_path)
     _sweep(harness / "result.json", lambda: module.main([str(harness)]), capsys)
+
+
+def _with_execution(harness, execution, flags):
+    path = harness / "result.json"
+    data = json.loads(path.read_text())
+    if execution is not None:
+        data["execution"] = execution
+    data["command"] = ["python", "-m", "rll.policy_harness", "score", *flags]
+    _write(path, data)
+
+
+@pytest.mark.parametrize(("execution", "flags", "label"), [
+    ({"n_action_steps": 20}, ["--n-action-steps", "20"], "n_action_steps=20"),
+    ({"temporal_ensemble": 0.01}, ["--temporal-ensemble", "0.01"], "temporal_ensemble=0.01"),
+    ({"n_action_steps": 20}, ["--n-action-steps=20"], "n_action_steps=20"),
+])
+def test_a_run_with_an_execution_option_is_labelled_as_such(tmp_path, capsys, execution, flags, label):
+    harness = _harness(tmp_path)
+    _with_execution(harness, execution, flags)
+    assert _module().main([str(harness)]) == 0
+    assert f"| lerobot:/checkpoint ({label}) | lift |" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("execution", "flags"), [
+    (None, ["--n-action-steps", "20"]),                      # the key was dropped but the command says otherwise
+    ({"n_action_steps": 20}, []),
+    ({"n_action_steps": 20}, ["--n-action-steps", "10"]),
+    ({"n_action_steps": "20"}, ["--n-action-steps", "20"]),
+    ({"n_action_steps": 0}, ["--n-action-steps", "0"]),
+    ({}, []),
+    ([1], []),
+    (None, ["--n-action-steps"]),
+])
+def test_an_execution_record_that_does_not_match_the_command_fails_loudly(tmp_path, capsys, execution, flags):
+    harness = _harness(tmp_path)
+    _with_execution(harness, execution, flags)
+    assert _module().main([str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL:")

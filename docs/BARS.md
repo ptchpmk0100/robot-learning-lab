@@ -77,3 +77,12 @@ All values are assumed unless marked. Scores use development v2 `40000-40099` ex
 - P5-e (INT8): the same outcome as FP32 on 100/100 `standard` seeds, or the differing seeds are listed and INT8 is not used.
 - Null checks on every scene and seed block scored.
 - Tuning of execution settings: `8000-8099` only. Held-out v3 `50000-50099`: scored once, for one configuration, after the choice.
+
+## Added 2026-12-10, before any execution-horizon score: choosing how many actions ACT executes per prediction
+The ACT checkpoints execute their whole predicted chunk (100 actions) before looking again. The harness can override that without
+retraining (`--n-action-steps`, `--temporal-ensemble`). The bars above are unchanged, and so are the scores already reported.
+- Candidates, fixed here: the checkpoint's own 100; `--n-action-steps` 50, 20 and 10; `--temporal-ensemble` 0.01.
+- Chosen per task on seeds `9300-9399` (`--seeds horizon-tune`), a block that reports nothing else: the most successes of 100;
+  on a tie, the candidate that executes more actions per prediction (cheapest to run).
+- The chosen option is then scored once on development v2 and reported beside the 100-action score, whatever the result.
+- Only the 100-demo checkpoints. The demo-count curve keeps the checkpoint's own execution.

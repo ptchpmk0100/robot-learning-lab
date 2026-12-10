@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shlex
 import shutil
@@ -45,13 +46,13 @@ from rll.pipe_policy import PipePolicy, PolicyServerError
 from rll.place import PlaceEnv
 from rll.place_expert import PlaceExpert
 from rll.run_folder import new_run_folder
-from rll.seeds import DEV_V2, HELD_OUT_V2
+from rll.seeds import ACT_HORIZON_TUNE_SEEDS, DEV_V2, HELD_OUT_V2
 from rll.tasks import TASKS
 
 os.environ.setdefault("MUJOCO_GL", "egl")               # images are rendered offscreen
 
 REPO = Path(__file__).resolve().parents[2]
-SEED_BLOCKS = {"dev": DEV_V2, "held-out": HELD_OUT_V2}
+SEED_BLOCKS = {"dev": DEV_V2, "held-out": HELD_OUT_V2, "horizon-tune": ACT_HORIZON_TUNE_SEEDS}
 SCENES = {c.name: c for c in (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH, NOISE, DELAY)}
 BUILT_IN = ("do-nothing", "random", "expert")
 VIDEO_SCALE = 3
@@ -206,20 +207,27 @@ def parse_policy(spec: str) -> tuple[str, str]:
                        "lerobot-cuda:CHECKPOINT_DIR or pipe:COMMAND")
 
 
-def _server_command(kind: str, rest: str) -> list[str]:
+def _server_command(kind: str, rest: str, *, n_action_steps: int | None = None,
+                    temporal_ensemble: float | None = None) -> list[str]:
     if kind == "pipe":
         return shlex.split(rest)
     device = "cuda" if kind == "lerobot-cuda" else "cpu"
-    return ["env", "-u", "PYTHONPATH", "uv", "run", "--project", str(REPO / "tools" / "lerobot_check"), "python",
-            str(REPO / "tools" / "lerobot_policy_server.py"), "--checkpoint", str(Path(rest).resolve()),
-            "--device", device]
+    command = ["env", "-u", "PYTHONPATH", "uv", "run", "--project", str(REPO / "tools" / "lerobot_check"), "python",
+               str(REPO / "tools" / "lerobot_policy_server.py"), "--checkpoint", str(Path(rest).resolve()),
+               "--device", device]
+    if n_action_steps is not None:
+        command += ["--n-action-steps", str(n_action_steps)]
+    if temporal_ensemble is not None:
+        command += ["--temporal-ensemble", repr(temporal_ensemble)]
+    return command
 
 
 class _Policies:
     """The policies of a run, by the name given on the command line. A server is started once and shared by its cells."""
 
-    def __init__(self) -> None:
+    def __init__(self, execution: dict | None = None) -> None:
         self._servers: dict[str, PipePolicy] = {}
+        self._execution = execution or {}
 
     def get(self, spec: str, task: str, env):
         kind, rest = parse_policy(spec)
@@ -230,7 +238,7 @@ class _Policies:
         if kind == "expert":
             return PlaceExpert() if task == "place" else ExpertPolicy()
         if spec not in self._servers:
-            self._servers[spec] = PipePolicy(_server_command(kind, rest))
+            self._servers[spec] = PipePolicy(_server_command(kind, rest, **self._execution))
         return self._servers[spec]
 
     def close(self) -> None:
@@ -250,16 +258,20 @@ def _table(rows: list[CellResult], null_checks: list[dict], problems: list[str])
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rll.policy_harness", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    score = sub.add_parser("score", help="score policies on tasks, sentences and scenes")
+    score = sub.add_parser("score", help="score policies on tasks, sentences and scenes", allow_abbrev=False)
     score.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     score.add_argument("--policy", action="append", default=[],
                        help="repeatable: do-nothing, random, expert, lerobot:DIR, lerobot-cuda:DIR, pipe:COMMAND")
     score.add_argument("--task", action="append", default=[], help="lift or place, repeatable (default: both)")
     score.add_argument("--paraphrase", action="append", default=[], help="0, 1, 2 or all, repeatable (default: 0)")
     score.add_argument("--scene", action="append", default=[], help="a stress condition, repeatable (default: standard)")
-    score.add_argument("--seeds", default="dev", help="dev (default) or held-out")
+    score.add_argument("--seeds", default="dev", help="dev (default), held-out, or horizon-tune (choosing execution options only)")
     score.add_argument("--checkpoint", default=None, help="the name of the checkpoint a held-out score belongs to")
     score.add_argument("--video", default="", help="comma-separated seeds to record for every cell")
+    score.add_argument("--n-action-steps", type=int, default=None,
+                       help="lerobot policies only: actions executed per prediction (default: the checkpoint's own)")
+    score.add_argument("--temporal-ensemble", type=float, default=None,
+                       help="lerobot policies only: ACT temporal ensemble coefficient (one action executed per prediction)")
     return parser
 
 
@@ -276,6 +288,7 @@ class Plan:
     cells: list[tuple[str, int, str]]
     seeds: tuple[int, ...]
     video_seeds: frozenset[int]
+    execution: dict | None = None
 
 
 def _plan(args, seed_blocks) -> Plan:
@@ -310,7 +323,19 @@ def _plan(args, seed_blocks) -> Plan:
         raise HarnessError(f"video seed {stray[0]} is not among the scored seeds ({seeds[0]} to {seeds[-1]})")
     if video_seeds and shutil.which("ffmpeg") is None:
         raise HarnessError("ffmpeg is not on PATH, so no video can be written")
-    return Plan(list(args.policy), cells, seeds, video_seeds)
+    execution = {k: v for k, v in (("n_action_steps", args.n_action_steps), ("temporal_ensemble", args.temporal_ensemble))
+                 if v is not None}
+    if len(execution) > 1:
+        raise HarnessError("--n-action-steps and --temporal-ensemble cannot be used together (an ensemble executes 1 step)")
+    if execution:
+        if args.n_action_steps is not None and args.n_action_steps < 1:
+            raise HarnessError("--n-action-steps wants a whole number of at least 1")
+        if args.temporal_ensemble is not None and not math.isfinite(args.temporal_ensemble):
+            raise HarnessError("--temporal-ensemble must be a finite number")
+        other = [spec for spec in args.policy if parse_policy(spec)[0] not in ("lerobot", "lerobot-cuda")]
+        if other:
+            raise HarnessError(f"--n-action-steps and --temporal-ensemble apply to lerobot checkpoints only, not {other[0]!r}")
+    return Plan(list(args.policy), cells, seeds, video_seeds, execution or None)
 
 
 def _run_null_checks(plan: Plan, env_factory) -> tuple[list[dict], list[str]]:
@@ -324,7 +349,7 @@ def _run_null_checks(plan: Plan, env_factory) -> tuple[list[dict], list[str]]:
 
 
 def _score_all(plan: Plan, env_factory, staging: Path) -> list[CellResult]:
-    policies, results = _Policies(), []
+    policies, results = _Policies(plan.execution), []
     try:
         for index, spec in enumerate(plan.policies):
             for task, paraphrase, scene in plan.cells:
@@ -367,7 +392,7 @@ def _run(args, argv, seed_blocks, env_factory) -> int:
         "seed_block": args.seeds, "checkpoint": args.checkpoint, "seeds": [plan.seeds[0], plan.seeds[-1]],
         "n": len(plan.seeds), "seconds": time.time() - started, "policies": plan.policies,
         "cells": [r.as_json() for r in results], "null_checks": null_checks, "null_problems": problems,
-        "passed": passed}, indent=2) + "\n")
+        "passed": passed, **({"execution": plan.execution} if plan.execution else {})}, indent=2) + "\n")
     print(table)
     print(f"{'PASS' if passed else 'FAIL'}: {folder}")
     return 0 if passed else 1

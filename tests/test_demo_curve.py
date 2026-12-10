@@ -202,3 +202,14 @@ def test_no_wrong_value_in_a_read_file_raises(tmp_path, capsys, name):
 
     harness = _fixture(tmp_path)
     _sweep(tmp_path / name, lambda: demo_curve.main(["table", str(harness)]), capsys)
+
+
+def test_a_run_with_an_execution_option_is_not_a_point_of_the_demo_curve(tmp_path, capsys):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    data = json.loads((harness / "result.json").read_text())
+    data.update(execution={"n_action_steps": 20}, command=["score", "--n-action-steps", "20"])
+    _write(harness / "result.json", data)
+    assert demo_curve.main(["table", str(harness)]) == 1
+    assert "execution" in capsys.readouterr().out
