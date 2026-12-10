@@ -1457,4 +1457,19 @@ One of the four planned configurations has trained: `lora_100` (LoRA rank 16, 10
 
 Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot-cuda:<adapter> --seeds dev`, exit 0): folder `runs/20261209T235625Z-policy-harness`, standard scene, paraphrase 0; the null checks pass on both tasks.
 
-**This is not a verdict on SmolVLA.** Why it fails is not known. Open candidates: too little training (2000 steps at batch 8 is under half of one pass over the 36746 frames), a mismatch between the training inputs and what the harness sends (camera or sentence), and the fresh random noise in every action chunk. The first check is whether the model reproduces actions on its own training frames. The other three configurations are on hold until then.
+**This is not a verdict on SmolVLA.** It has not learned its demonstrations. The check below was run before any more training.
+
+**Training-frame check.** 50 frames per task from the training data, the model loaded as for scoring, each predicted chunk (up to 50 actions) compared with the recorded actions. Mean absolute error over the six joints; "hold" is predicting that the arm stays where it is.
+
+| Model (on its own task) | error | hold | error with another episode's picture |
+|---|---|---|---|
+| SmolVLA `lora_100`, lift | 0.186 | 0.192 | 0.196 |
+| SmolVLA `lora_100`, place | 0.201 | 0.223 | 0.208 |
+| ACT lift 100 | 0.065 | 0.192 | 0.236 |
+| ACT place 100 | 0.030 | 0.223 | 0.114 |
+
+Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python tools/frame_check.py --dataset <merged dataset> --checkpoint smolvla=<adapter> --checkpoint act-lift=<ACT lift 100> --checkpoint act-place=<ACT place 100> --device cuda`, exit 0): folder `runs/20261210T134131Z-frame-check`. SmolVLA is barely better than holding still and barely changes when the picture is wrong; giving it the other task's sentence changes little too.
+
+**The checkpoint loads correctly.** Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python scripts/smolvla_loss_check.py <merged dataset> <adapter>`, exit 0): on 160 training frames the training loss is 0.321 with the adapter and 1.051 with it switched off; the training log ends at 0.347. So the simulator and the loading are not the cause.
+
+**Leading explanation, not proven: far too little training.** 2000 steps at batch 8 is 16,000 samples, under half of one pass, and the learning rate had decayed to its floor by the end (the schedule was scaled to 2000 steps), so the flat loss does not mean learning had finished. LeRobot's [SmolVLA guide](https://huggingface.co/docs/lerobot/smolvla) fine-tunes for 20,000 steps at batch 64. A second candidate is that this LoRA setting changes only the action expert and the state and action projections, not the part that reads the picture. The other three configurations are on hold.
