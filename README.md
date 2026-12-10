@@ -6,6 +6,43 @@ a simulated SO-101 arm, demonstrations, and imitation policies that lift a cube 
 This repository builds on that finished project, pinned as a git submodule (`vendor/teleop-il`), and extends it one
 verified step at a time: stress testing, data generation, policy designs, deployment and more. Work in progress.
 
+## Summary (2026-12-10)
+
+An SO-101 arm in the MuJoCo simulator lifts a green cube or puts it on a blue marker. Everything below is simulation; no
+real robot has run these policies. Success is read from the simulator's state, never from the policy.
+
+**What each policy sees** differs, so scores from different groups do not compare:
+- **Privileged simulator state:** the small state policies (B2, C1, D2, J1, I1, O2) read the cube's true pose; the place
+  policy (G1) also reads the true target; the PPO reach policy (H1) reads the joints, the gripper position and the true target.
+- **Camera estimate:** E1 replaces the true cube pose with a geometric estimate from the simulated camera.
+- **Camera image:** the LeRobot ACT and SmolVLA policies below read the simulated camera image and the six joint positions
+  (SmolVLA also reads the task sentence). The ACT-style transformer of C1 is a different model, on simulator state.
+
+**ACT from the camera image** (one model per task, 20000 training steps, one training seed per point; 100 development seeds,
+not held-out):
+
+| training demos | lift | place |
+|---|---|---|
+| 100 | 58/100 | 52/100 |
+| 50 | 39/100 | 17/100 |
+| 25 | 36/100 | 12/100 |
+
+None reaches the bar of 80 declared before scoring, and the 10-demo points are not trained. Lift demos are human webcam
+teleop with grasp assist; place demos come from a scripted expert. The table is verified
+(`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness`, exit 0).
+
+**SmolVLA has not learned its demonstrations.** The one configuration trained (LoRA, 100 demos per task, one model for both
+tasks, 2000 steps) lifts 1/100 and places 0/100, verified (`cat runs/20261209T235625Z-policy-harness/table.txt`, exit 0). On
+its own training frames its action error is 0.97 (lift) and 0.90 (place) of the error from holding still; the ACT models
+score 0.34 and 0.13 on the same frames (lower is better), verified (`cat runs/20261210T134131Z-frame-check/table.txt`, exit 0).
+Too little training is the leading explanation, not a proven one.
+
+**Null-policy checks.** The seven harness runs behind the ACT and SmolVLA scores also score a do-nothing and a random policy,
+which succeed 0/100 on every task scored (the allowance is 0 and at most 2): verified
+(`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
+The scripted expert, which reads simulator state, scores 100/100 on both tasks, verified (`cat runs/20261209T120118Z-policy-harness/table.txt`, exit 0).
+The run folders under `runs/` are not in the repository, so these commands work only on the machine that made them.
+
 ```
 git clone --recurse-submodules <this repo>
 env -u PYTHONPATH uv sync
@@ -23,7 +60,7 @@ Each result and the command that prints it are in the section linked.
 |---|---|---|---|
 | A1 | Named stress conditions, expert gate, null checks | merged | [Stress suite](#stress-suite-a1) |
 | A2 | Progress metrics beyond lift or no lift (closest approach, time to lift, slips, joint-limit hits, smoothness) | PASS: metrics agree with the harness's success flag on every episode (4 policies x 100 seeds); expert and state policy 100 of 100, do-nothing 0, random 0 | [Progress metrics](#progress-metrics-a2) |
-| A3 | Sequential comparison of two policies: stop scoring when the evidence decides, at a fixed error rate | PASS: over 10 000 simulated comparisons per case a winner is declared for equal policies in at most 2.8 percent (bound 5), the wrong winner never; policy v2 beats random after 9 of 100 seeds | [Sequential comparison](#sequential-comparison-a3) |
+| A3 | Sequential comparison of two policies: stop scoring when the evidence decides, at a fixed error rate | PASS: over 10 000 simulated comparisons per case a winner is declared for equal policies in at most 2.8 percent (bound 5), the wrong winner in at most 0.07 percent; policy v2 beats random after 9 of 100 seeds | [Sequential comparison](#sequential-comparison-a3) |
 | B2 | Retraining with condition and recovery copies | PASS: `size` 84.0 to 99.7, `standard` 100.0; the mean fell on noise (96.0 to 91.3) | [Robust state policy](#robust-state-policy-b2) |
 | C1 | Swappable policy designs, ACT-style transformer | gate passed: mlp 100, act 100, 97, 100 of 100 | [Policy designs](#swappable-policy-designs-and-an-act-style-transformer-c1) |
 | D2 | Injected latency, 0 to 300 ms | seven policies scored | [Injected latency](#injected-latency-d2) |
@@ -32,7 +69,7 @@ Each result and the command that prints it are in the section linked.
 | G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
 | H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
 | I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
-| J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on six rows | [Safety filter](#safety-filter-j1) |
+| J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on seven rows | [Safety filter](#safety-filter-j1) |
 | K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
 | L1 | Physics randomisation (timestep, solver, contact softness) as stress conditions | PASS: expert lifts 96 to 100 of 100 on all four; solver and the combined condition needed one halving | [Physics conditions](#physics-conditions-l1) |
 | N1 | LeRobot v3.0 export of the demo datasets, with a round trip through LeRobot's own loader | PASS: 100 lift demos, 798 lift copies and 100 place demos exported and read back (exit 0 each), largest difference 1.2e-07 against a 1e-6 bar | [LeRobot export](#lerobot-export-n1) |
@@ -41,10 +78,13 @@ Each result and the command that prints it are in the section linked.
 | S1/A1 | Colab feasibility spike: do ACT, SmolVLA and Diffusion Policy train on the lift image export on a free T4 | PASS: ACT, SmolVLA with LoRA and Diffusion Policy trained; SmolVLA with every weight trained ran out of memory (exit 1, recorded as a result) | [Colab spike](#colab-feasibility-spike-s1a1) |
 | S1/A2 | Closed-loop harness for policies that see an image, the joints and a sentence (LeRobot policies run in a second environment) | PASS: do-nothing 0/100 and random 0/100 on lift and place; the scripted expert 100/100 on both, over three paraphrases | [Policy harness](#policy-harness-s1a2) |
 | S1/A1c | A dataset card for the lift and place demos, with a check that compares every number in it with the exports | PASS: 50 fields matched in 5 exports (exit 0); a card with one frame count edited fails (exit 1); the place demos are scripted, the lift demos human | [Dataset card](#dataset-card-s1a1c) |
-| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 12 fixes checked (7 seeded from the repo's FIX commits, F8 to F12 from this work) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
+| S1/A7c | A failure and fix log, checked against git: each row names the fix commit, its evidence and the command that checks it again | PASS: 15 fixes checked (7 seeded from the repo's FIX commits, F8 to F15 added since) (exit 0); a wrong hash fails (exit 1) | [Failure and fix log](#failure-and-fix-log-s1a7c) |
 | S1/A3b | An architecture diagram of the closed loop (sentence, image and state in, joint targets out, success read from the simulator), checked against the code | PASS: 22 citations matched (exit 0); a name that is not in its file fails (exit 1) | [Architecture diagram](#architecture-diagram-s1a3b) |
 | S1/A3 | Bars, seeds, data-efficiency points, parameter-study rows and the held-out rule, declared before any trained policy is scored | DECLARED: `docs/BARS.md` committed; `tools/check_bars_first.py` exits 0 and would exit 1 for an older score folder | [Bars first](#bars-first-s1a3) |
-| S1/A4 (prep) | Colab notebook, runner and checker that train ACT per task at 10, 25, 50 and 100 demos; one 8-step run trained, checked and scored locally | READY to run on Colab; local end to end: summary exit 0, harness exit 0 | [ACT training bundle](#act-training-bundle-s1a4) |
+| S1/A4 (prep) | Colab notebook, runner and checker that train ACT per task at 10, 25, 50 and 100 demos; one 8-step run trained, checked and scored locally | local end to end: summary exit 0, harness exit 0; since run on Colab (100, 50 and 25 demos; 10 not yet) | [ACT training bundle](#act-training-bundle-s1a4) |
+| S1/A4 core | ACT from the camera image, one model per task, 100 demos, scored in the closed loop | lift 58/100, place 52/100; both below the bar of 80; do-nothing and random 0/100 | [ACT closed-loop scores](#s1a4-core-how-the-two-act-policies-score-in-the-closed-loop) |
+| S1/A4b | ACT success against the number of demos | lift 36, 39, 58 and place 12, 17, 52 of 100 at 25, 50, 100 demos; 10 demos not trained | [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2) |
+| S1/A6 | SmolVLA with LoRA: first closed-loop score and a check on its own training frames | lift 1/100, place 0/100; it has not learned its demos | [SmolVLA first result](#s1a6-first-result-smolvla-with-lora-scores-near-zero) |
 
 ## Stress suite (A1)
 
@@ -58,7 +98,8 @@ env -u PYTHONPATH uv run python -m rll.sweep             # noise and delay sweep
 ```
 
 Both write a new folder under `runs/` and exit 0 only if every kept gate and null check passes. Seeds: development v2
-40000-40099 for every gate; held-out v2 30000-30099 is declared and not scored yet.
+40000-40099 for every gate; held-out v2 30000-30099 is declared and not scored in this slice (G1 and H1 later scored it for
+place and reach).
 
 **Result** (verified: `stress_scores`, exit 0, `runs/20261116T162305Z-stress-scores`; 100 seeds each, null checks pass in
 every row):
@@ -100,7 +141,7 @@ costs nothing (100/100 each), because the cube is at rest until pushed.
 - **Standard is bit-identical to the frozen environment** (tested on 100 development v1 seeds and on cube-pose traces), so
   the suite cannot change recorded results unnoticed.
 - **Not built yet:** an optional `--policy` argument on the command (ticket 30, once policy loading is defined), and any
-  scoring of held-out v2.
+  scoring of these conditions on held-out v2.
 
 ## Robust state policy (B2)
 
@@ -304,7 +345,7 @@ the exact command is in its `result.json`; 100 development v2 seeds; null checks
 | | lifts of 100 through the camera (95% CI) | same policy on true state |
 |---|---|---|
 | scripted expert | 100 (0.96-1.00) | 100 |
-| B2 robust MLP seed 0 / 1 / 2 | 100 / 96 / 100 | 100 / 100 / 100 |
+| B2 robust MLP seed 0 / 1 / 2 | 100 / 100 / 96 | 100 / 100 / 100 |
 | MLP (C1 control) | 99 | 100 |
 | ACT seed 0 / 1 / 2 | 96 / **85** / **94** | 100 / 100 / 100 |
 
@@ -321,8 +362,8 @@ the exact command is in its `result.json`; 100 development v2 seeds; null checks
 
 **How it got here** (verified: each folder below is a full scoring of the seven policies by `rll.estimator_scores`, exit 1;
 only the last is the final code). A first estimator that kept the first-picture position for the whole episode lifted B2
-seed 1 82 of 100 (`runs/20261118T014058Z-estimator-scores`): that policy knocks the cube along the table and a kept
-position cannot follow. Telling slides from lifts with the gripper's own state fixed that (96) and moved the ACT seeds to
+seed 2 82 of 100 (`runs/20261118T014058Z-estimator-scores`): that policy knocks the cube along the table and a kept
+position cannot follow. Telling slides from lifts with the gripper's own state fixed that (97) and moved the ACT seeds to
 86 and 93 with a jaw threshold of 0.5 (`runs/20261118T023500Z-estimator-scores`); the threshold was too tight for a cube held
 turned (readings up to 0.52) and was moved to 0.65, which gave the table above.
 
@@ -412,8 +453,9 @@ in the repository, so the log is not either):
   lag and error numbers are for that frame rate.
 
 **How it got here** (verified: each folder is one run of the command above on the named log, exit 1).
-`ruler-1` (`runs/20261118T104505Z-teleop-quality`) had only two usable marker pairs, no up-down marker and an `n` press that
-reset the arm. Scoring it showed that a repeat which reached a workspace limit mid-move was counted, because only the frame
+`ruler-1` (`runs/20261118T104505Z-teleop-quality`) gave one usable left-right repeat and no usable up-down repeat (one was
+clipped), had no jitter marker, and had an `n` press that reset the arm (its `table.txt` prints the repeats and the missing
+marker). Scoring it showed that a repeat which reached a workspace limit mid-move was counted, because only the frame
 of the second press was checked; that was fixed (its own commit, with the test written first) and the whole move is now
 checked. `ruler-2` (`runs/20261118T112627Z-teleop-quality`) mixed left-right and up-down repeats under one key pair
 (`121212122121`), so the scorer was changed to one key pair per block (1/2, 3/4, 5/6) and to refuse a pair whose arm moved
@@ -720,7 +762,7 @@ rows is in the `worst` fields of `result.json`):
   (gain fault), under the 0.02 rad allowed, and the largest joint speed 3.06 rad/s, under 3.5.
 - **Unfiltered**, the stress conditions: B2 passes a joint range by more than the allowed 0.02 rad on 8 steps of `start_pose` (peak
   0.027 rad) and nowhere else; ACT does so on 3 steps of `push`. B2 breaks the speed limit once (`push`, 3.90 rad/s);
-  ACT breaks it on 101 to 107 steps per row, about one per episode (peak 4.46 rad/s; the cause is not examined). Neither breaks
+  ACT breaks it on 101 to 107 steps per row, about one per episode (peak 4.76 rad/s, on `start_pose`, verified (`jq -c '.policies[0].rows[] | [.name, .unfiltered.worst.speed]' runs/20261120T011439Z-safety-scores/result.json`, exit 0); the cause is not examined). Neither breaks
   the workspace box.
 - **Unfiltered**, the faults: speed breaks 40 to 2064 steps and workspace breaks 6 to 4824 steps per fault and policy (up to 0.24 m
   outside the box, 9.2 rad/s), so each limit is exercised.
@@ -742,7 +784,9 @@ the margin on `wrist_flex` still costs reach at the far lateral positions.
   seen inside the box (holding it let droop carry it farther out). The sources are in the commit messages of `e7b2859`,
   `1ce5827` and `36b314d` (found with short trials on the first 10 of the scoring seeds that were not kept as scripts, so no number from
   them is quoted here and the scored numbers are not independent of the margins; held-out seeds were not touched).
-- **A fixed joint inset failed.** With 0.04 rad (zero violations on B2) ACT lifted 0 of 100: its controller pins `wrist_flex` at
+- **A fixed joint inset failed.** With 0.04 rad, B2 had no filtered joint or speed break but one filtered workspace step in
+  `fault noise` and one in `fault spike` (verified (`cat runs/20261119T210818Z-safety-scores/table.txt`, exit 0)), and ACT lifted
+  0 of 100 behind the filter on every row except `start_pose` (7): its controller pins `wrist_flex` at
   its limit for the whole reach, and the filter held it 40 mrad short (verified: the `rll.safety_scores` command above for ACT, with the fixed 0.04 rad inset of commit `1ce5827`, exit 1, `runs/20261119T213325Z-safety-scores`).
 - **Joint-range tolerance 0.02 rad (Khoi's decision).** MuJoCo's joint limits are soft: the unfiltered B2 policy passes a joint range by 10 to 15 mrad
   in every stress row but `start_pose` (27 mrad), verified by `scripts/safety_lost_seeds.py` above. Speed and workspace keep zero tolerance.
@@ -894,7 +938,8 @@ A malformed export prints FAIL and exits 1, never a traceback.
 
 The frame counts equal the sources' manifest totals. The differences are float32 rounding, the cost of storing float32, and sit
 well under the 1e-6 bar. The bar is absolute: a float32 step is 1.9e-6 above about 16, so a dataset with values that large would fail on
-rounding alone. The joints here stay under 2 and the cube pose under 1.
+rounding alone. The joint values here stay under 2 in the two 100-episode sets and under 2.87 in the 798 copies (`wrist_roll`),
+and no cube pose value is above 1 in size: verified (`jq -c '.["observation.state"], .["observation.environment_state"] | .min, .max' runs/20261123T220035Z-lerobot-export/dataset/meta/stats.json runs/20261123T220050Z-lerobot-export/dataset/meta/stats.json runs/20261123T220107Z-lerobot-export/dataset/meta/stats.json`, exit 0).
 
 **Negative cases.** The check fails on a corrupted export, each clause with its own copy, and the exporter refuses a source that
 does not hold: verified (`env -u PYTHONPATH uv run pytest tests/test_lerobot_env.py tests/test_lerobot_export.py tests/test_lerobot_export_command.py tests/test_lerobot_roundtrip.py -q`,
@@ -1202,7 +1247,8 @@ the dataset opened with LeRobot's own loader as 100 episodes, 16075 frames, imag
 The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_spike_summary.py -q`, exit 0, 77 passed).
 
 What this does not say: that any of these policies learns the task (the losses in the logs are not an evaluation), how the policies compare in success on held-out
-seeds (that is S1/A2 onward), or anything about a longer run. Place demos have no image export yet, so only lift was used.
+seeds (that is S1/A2 onward), or anything about a longer run. Place demos had no image export at the time, so only lift was used;
+they were rendered later ([S1/A4 data](#place-images-and-held-out-wording-the-act-training-sets-s1a4-data)).
 
 ## Policy harness (S1/A2)
 
@@ -1226,24 +1272,32 @@ from the simulator's success flag at the end of the episode). The null checks ru
 
 **Result**, verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy expert --task lift --task place --paraphrase all`, exit 0, `runs/20261209T120118Z-policy-harness`):
 do-nothing 0/100 and random 0/100 in all six cells; the scripted expert 100/100 in all six cells; the printed null lines read `do-nothing 0/100, random 0/100` for lift and for place.
-No trained LeRobot policy has been scored yet: that is S1/A4. The harness has been run on a LeRobot ACT checkpoint with random weights, which tests the path from a
+No trained LeRobot policy had been scored when this slice was built; the first scores are in S1/A4 (ACT) and S1/A6 (SmolVLA) below.
+Here the harness was run on a LeRobot ACT checkpoint with random weights, which tests the path from a
 checkpoint folder to six joint targets and says nothing about a policy.
+
+**Seeding (fixed 2026-12-10 in `2a67239`, F14 in `docs/FIXLOG.md`).** Every LeRobot harness score recorded before that commit,
+ACT and SmolVLA, came from a server that never seeded torch. SmolVLA draws new noise for each action chunk, so its scores were
+drawn with unseeded noise and a rerun need not repeat them. For ACT, claim (reading of the pinned LeRobot `modeling_act.py`, not
+re-scored): outside training it sets its latent to zeros, so it draws no such noise. The harness now sends the episode seed and
+the server seeds torch from it before each action.
 
 The tests are verified (`env -u PYTHONPATH uv run pytest tests/test_policy_harness.py tests/test_pipe_policy.py -q`, exit 0, 55 passed) and, for the real adapter,
 verified (`env -u PYTHONPATH uv run pytest tests/test_lerobot_policy_server.py -q`, exit 0, 4 passed; they start the second environment each time).
 They cover: the score equals the foundation's `evaluate` on the same seeds; place counts placing, not lifting; the policy gets the sentence of the chosen paraphrase;
 an image only when it asks; a failing null check (do-nothing, and random alone) exits 1; held-out seeds refused without a named checkpoint; two policies of one kind do not
-overwrite each other's videos; a request that cannot be run, a server that dies or sends garbage, a folder that is not a checkpoint and a LoRA adapter folder each print FAIL and exit 1 with no
+overwrite each other's videos; a request that cannot be run, a server that dies or sends garbage and a folder that is not a checkpoint each print FAIL and exit 1 with no
 traceback and no run folder.
 
 What this does not say, and limits:
 - **Seeds.** `--seeds held-out` (held-out v2, 30000-30099) needs `--checkpoint LABEL` and is written into the result; nothing stops a second held-out run, and the null checks also run on those seeds.
-  The rule for how many times (S1/A3) is not written yet.
+  The rule for how many times is in `docs/BARS.md` (S1/A3): once per final configuration, two configurations at most.
 - **Scenes.** The `noise` and `delay` scenes corrupt only the cube pose that a state policy reads; for a policy that reads the image and the joints they equal the standard scene
   (tested: `test_the_noise_and_delay_scenes_do_not_change_what_an_image_policy_sees_but_do_change_the_cube_pose`).
 - **Rendering is not bit-for-bit repeatable.** On EGL two renders of one state differ by one gray level at a few pixels, verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/render_repeatability.py`, exit 0): in two runs, 7 and 9 of 20 renders on one renderer differed from the first, by at most 1 gray level, at most 17 and 28 pixels;
   20 fresh environments did not differ in either run. An image policy's action can therefore differ slightly between runs, and the image tests allow 2 gray levels.
-- **Checkpoints.** The server loads a LeRobot folder with a config, weights and the saved processors. A LoRA adapter folder is refused by name, not loaded; a full SmolVLA checkpoint
+- **Checkpoints.** The server loads a LeRobot folder with a config, weights and the saved processors. A LoRA adapter folder was refused at first and is
+  now loaded on its base model (F12 in `docs/FIXLOG.md`); a fully trained SmolVLA checkpoint
   has not been loaded through it. With several image inputs the real one is named with `--camera-key`.
 - **Latency** is the round trip of the call, including the pipe, on this machine's CPU, not a deployment figure. A server that hangs hangs the harness (no timeout).
 - The harness reads the seed block's flag as `--seeds held-out --checkpoint LABEL`; the local plan wrote it as `--held-out LABEL`.
@@ -1269,7 +1323,8 @@ own files disagree, a seed at or above 10000, and a missing or damaged card, `in
 FAIL and exit 1 with no traceback: verified (`env -u PYTHONPATH uv run pytest tests/test_check_dataset_card.py -q`, exit 0, 48 passed; two of them are for sentence lists keyed by export).
 
 **Limits.** The exports live under `runs/`, which is not committed, so the check runs on this machine only; the tests build small exports of
-their own. The license line in the card says none is granted and asks for your choice. Only the human lift demos have images.
+their own. The license line in the card says none is granted and asks for your choice. Images exist for the human lift demos and, rendered later by the
+simulator, for the place demos; the 798 copies have none.
 
 ## Failure and fix log (S1/A7c)
 
@@ -1283,7 +1338,7 @@ env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md
 env -u PYTHONPATH uv run pytest tests/test_check_fixlog.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 12 fix(es) checked`. With one hash changed
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py docs/FIXLOG.md`, exit 0): `PASS: 15 fix(es) checked`. With one hash changed
 in a copy (`bf423ac` to `bf423ad`) it prints `no commit bf423ad` and exits 1, verified (`env -u PYTHONPATH uv run python tools/check_fixlog.py` on that copy, exit 1).
 The tests cover a missing commit, a tree hash, a commit outside the history, a missing evidence path, a re-check naming a missing file or a file
 the fix did not change, an empty cell, a repeated id, a path that climbs out of the repository, and a missing or malformed log, each a FAIL and exit 1
@@ -1328,7 +1383,8 @@ env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md
 env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): `PASS: ... 0 trained-policy scoring folder(s), none older`; no folder has scored a trained policy yet.
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): `PASS: bars committed 2026-12-09 13:41Z, 10 trained-policy scoring folder(s), none older`
+(as of 2026-12-10; when this slice was written no trained policy had been scored).
 The tests cover a scored folder older than the bars, UTC comparison across time zones, a back-dated later edit, each of the six sections missing or empty, an uncommitted file, and malformed result files:
 verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 31 passed).
 
@@ -1379,7 +1435,7 @@ The bundle is `runs/20261209T144236Z-colab-act-bundle/a4_bundle.tar.gz` (261 MB,
 
 **To run it** (Khoi): upload `a4_bundle.tar.gz` to Google Drive as `MyDrive/s1_a4/a4_bundle.tar.gz`, open the notebook in Colab (free T4), run the cells in order and paste each cell's "PASTE BACK" lines. The core (cell 4) is about one hour at the measured 0.093 s per step; the whole matrix about four hours.
 
-**Limits.** The training itself has not run on a T4 yet; the step time, memory and the 20000-step quality are unmeasured. The smaller-demo runs read the dataset's statistics (mean and standard deviation for normalisation) from all 100 demos, not from their own n demos, which gives them a small advantage the curve does not remove.
+**Limits.** When the bundle was built nothing had trained on a T4; the T4 runs, their step time and memory, and their scores are in the sections below. The smaller-demo runs read the dataset's statistics (mean and standard deviation for normalisation) from all 100 demos, not from their own n demos, which gives them a small advantage the curve does not remove.
 ACT does not read the sentence, so the held-out paraphrase only matters for SmolVLA (S1/A6). The local 8-step run says nothing about quality. The checkpoint's CPU latency is not the T4's.
 
 ### S1/A4 core: the first two ACT runs trained on a T4
@@ -1388,7 +1444,7 @@ Khoi ran cell 4 of the notebook on free Colab (a Tesla T4, 15360 MiB): ACT on th
 
 - Verified (`env -u PYTHONPATH uv run python tools/train_summary.py runs/20261209T161110Z-colab-act-core --expect lift:100,place:100`, exit 0): both runs completed 20000 steps; step time 0.101 s (lift) and 0.102 s (place), peak GPU memory 0.95 GB, final training loss 0.2310 (lift) and 0.1290 (place), each checkpoint holds only the camera and the joint state as inputs. Each run took about 34 minutes of training, about 1 hour for the cell.
 - The T4 step time (0.10 s) matches the spike's 0.093 s at batch 8, so the whole eight-run matrix is about 4.5 hours, more than one free session.
-- A training loss says nothing about whether the policy lifts or places the cube. That is scored next, through the harness on development seeds 20000-20099 (F11 below).
+- A training loss says nothing about whether the policy lifts or places the cube. That is scored in the next section, through the harness on development v2 seeds 40000-40099.
 
 **What broke.** The result files said `steps_done` 800 and a loss of 2.381 and 2.246 for runs whose logs end at 20000/20000. LeRobot prints plain step numbers below 1000 and `step:19K`, `step:20K` above, and the parser only read plain digits (F11 in `docs/FIXLOG.md`, fix commit `ce8e132`). The 8-step local run never reached 1000. `train_summary.py` now takes steps and final loss from the trainer's own log and notes when the JSON disagrees; the notebook's live step lines never printed for the same reason. Verified (`env -u PYTHONPATH uv run pytest tests/test_colab_train.py tests/test_train_summary.py -q`, exit 0, 79 passed); putting the old pattern back makes two of the new tests fail.
 
@@ -1426,6 +1482,8 @@ Same scoring as above (development v2, seeds 40000-40099, standard scene, paraph
 
 Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot:<checkpoint> --task <lift|place> --paraphrase 0 --scene standard --seeds dev`, exit 0, one run per row): `runs/20261209T183302Z-policy-harness` (lift 50), `runs/20261209T183415Z-policy-harness` (place 50), `runs/20261209T183340Z-policy-harness` (lift 25), `runs/20261210T124316Z-policy-harness` (place 25); the null checks pass in each (do-nothing 0/100, random 0/100).
 
+The six trained points, with success recomputed from each run's failed seeds: verified (`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness`, exit 0).
+
 - Success rises with demos on both tasks. Lift 50 and lift 25 overlap (39 against 36); place falls from 52 to 17 between 100 and 50 demos, a drop the intervals do not cover. Place 50 and place 25 overlap (17 against 12). With one training seed per point the curve's shape between the points is not established.
 - The latency columns of these three runs (p95 about 59 ms) were measured with five scoring runs sharing the 12 CPU cores (load average above 50), so they are not comparable with the 17.8 and 15.4 ms of the 100-demo runs above and say nothing about the 50 ms bar.
 
@@ -1458,6 +1516,7 @@ One of the four planned configurations has trained: `lora_100` (LoRA rank 16, 10
 Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy do-nothing --policy random --policy lerobot-cuda:<adapter> --seeds dev`, exit 0): folder `runs/20261209T235625Z-policy-harness`, standard scene, paraphrase 0; the null checks pass on both tasks.
 
 **This is not a verdict on SmolVLA.** It has not learned its demonstrations. The check below was run before any more training.
+This score was recorded before `2a67239`, so SmolVLA's noise was unseeded (see [Policy harness](#policy-harness-s1a2)).
 
 **Training-frame check.** 50 frames per task from the training data, the model loaded as for scoring, each predicted chunk (up to 50 actions) compared with the recorded actions. Mean absolute error over the six joints; "hold" is predicting that the arm stays where it is.
 
@@ -1469,6 +1528,9 @@ Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy 
 | ACT place 100 | 0.030 | 0.223 | 0.114 |
 
 Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python tools/frame_check.py --dataset <merged dataset> --checkpoint smolvla=<adapter> --checkpoint act-lift=<ACT lift 100> --checkpoint act-place=<ACT place 100> --device cuda`, exit 0): folder `runs/20261210T134131Z-frame-check`. SmolVLA is barely better than holding still and barely changes when the picture is wrong; giving it the other task's sentence changes little too.
+As a share of holding still, its error is 0.97 (lift) and 0.90 (place), against 0.34 and 0.13 for the ACT models on their own tasks: verified (`cat runs/20261210T134131Z-frame-check/table.txt`, exit 0).
+
+**Added 2026-12-10** (claim (`docs/BARS.md`)): before a new SmolVLA checkpoint is scored as final, that ratio must be below 0.5 on both lift and place, and the project is capped at 20 free GPU hours (free Colab and Kaggle, no paid compute).
 
 **The checkpoint loads correctly.** Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python scripts/smolvla_loss_check.py <merged dataset> <adapter>`, exit 0): on 160 training frames the training loss is 0.321 with the adapter and 1.051 with it switched off; the training log ends at 0.347. So the simulator and the loading are not the cause.
 
