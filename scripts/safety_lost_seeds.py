@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from teleop_il.evaluation import MAX_STEPS
@@ -26,16 +27,28 @@ def _worst(entry: dict) -> str:
     return "/".join(f"{entry['worst'][k]:.4f}" for k in ("joint", "speed", "workspace"))
 
 
-def main() -> None:
+def replay_limits(result: dict) -> Limits:
+    """The limits the scored filter worked to (`filter_limits`; older results have one `limits` for filter and monitor)."""
+    written = result.get("filter_limits", result["limits"])
+    return Limits(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in written.items()})
+
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--result", required=True, help="a safety_scores run folder")
     parser.add_argument("--stress-result", required=True, help="the stress_scores result.json the scorer used")
     parser.add_argument("--policy-index", type=int, default=0)
-    args = parser.parse_args()
-    result = json.loads((Path(args.result) / "result.json").read_text())
-    entry = result["policies"][args.policy_index]
-    conditions = {c.name: c for c in conditions_from_result(args.stress_result)}
-    limits = Limits(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in result["limits"].items()})
+    args = parser.parse_args(argv)
+    try:
+        result = json.loads((Path(args.result) / "result.json").read_text())
+        entry = result["policies"][args.policy_index]
+        conditions = {c.name: c for c in conditions_from_result(args.stress_result)}
+        limits = replay_limits(result)
+        for row in entry["rows"]:
+            _worst(row["unfiltered"]), _worst(row["filtered"]), len(row["only_unfiltered"]), len(row["only_filtered"])
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:     # unreadable input
+        print(f"FAIL: cannot read {args.result} or {args.stress_result}: {type(error).__name__}: {error}")
+        return 1
     print(f"{'row':15s} lifts plain -> filtered, lost, gained, worst state excess plain (joint rad, speed rad/s, workspace m) "
           "and filtered")
     for row in entry["rows"]:
@@ -57,7 +70,8 @@ def main() -> None:
             print(f"{row['name']:15s} seed {seed} success {env.success()} interventions {policy.episodes[-1]} "
                   f"ee {env.ee_position().round(3).tolist()} cube {env.cube_position().round(3).tolist()} "
                   f"lift {env.lift_height():.3f}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
