@@ -33,12 +33,45 @@ FEATURES = {
 }
 
 
-def write_info(export: Path, *, fps=20, features=FEATURES) -> Path:
+class FakeHFDataset:
+    def __init__(self, table: pa.Table):
+        self.data = table
+
+    def select_columns(self, columns):
+        return FakeHFDataset(self.data.select(columns))
+
+    def with_format(self, _format):
+        return self
+
+    def __getitem__(self, item):
+        table = self.data[item]
+        return {name: table.column(name).to_numpy() for name in table.column_names}
+
+
+class FakeLeRobotDataset:
+    def __init__(self, root: Path):
+        data = pq.read_table(root / "data/chunk-000/file-000.parquet")
+        episodes = pd.read_parquet(root / "meta/episodes/chunk-000/file-000.parquet")
+        self.hf_dataset = FakeHFDataset(data)
+        self.meta = type("Meta", (), {
+            "tasks": pd.read_parquet(root / "meta/tasks.parquet"),
+            "episodes": {
+                int(row.episode_index): row.to_dict() for _, row in episodes.iterrows()
+            },
+        })()
+
+
+@pytest.fixture(autouse=True)
+def fake_lerobot_loader(monkeypatch):
+    monkeypatch.setattr(merge_exports, "_loader", lambda _repo_id, root: FakeLeRobotDataset(root))
+
+
+def write_info(export: Path, *, fps=20, features=FEATURES, episodes=1, frames=2) -> Path:
     meta = export / "dataset" / "meta"
     meta.mkdir(parents=True)
     (meta / "info.json").write_text(json.dumps({
         "codebase_version": "v3.0", "fps": fps, "features": features,
-        "total_episodes": 1, "total_frames": 2,
+        "total_episodes": episodes, "total_frames": frames,
     }))
     return export
 
@@ -48,22 +81,30 @@ def _write_parquet(path: Path, table: pa.Table) -> None:
     pq.write_table(table, path)
 
 
-def write_fake_export(root: Path, task: str, sentence: str, held_out: str) -> tuple[Path, dict[str, Path]]:
+def write_fake_export(
+    root: Path, task: str, sentence: str, held_out: str, episodes: int,
+) -> tuple[Path, dict[str, Path]]:
     export = root / f"{task}-export"
-    write_info(export)
+    write_info(export, episodes=episodes, frames=episodes)
     dataset = export / "dataset"
     meta = dataset / "meta"
     tasks_json = root / f"{task}-tasks.json"
     tasks_json.write_text(json.dumps({
         "task": task, "held_out": held_out,
-        "episodes": [{"file": "episode_00000.npz", "sentence": sentence}],
+        "episodes": [
+            {"file": f"episode_{index:05d}.npz", "sentence": sentence}
+            for index in range(episodes)
+        ],
     }))
     source_folder = root / f"{task}-source"
     source_folder.mkdir()
     source_manifest = source_folder / "manifest.json"
     source_manifest.write_text(json.dumps({
         "task": task,
-        "episodes": [{"file": "episode_00000.npz", "seed": 1, "source": "human+assist"}],
+        "episodes": [
+            {"file": f"episode_{index:05d}.npz", "seed": index, "source": "human+assist"}
+            for index in range(episodes)
+        ],
     }))
     (meta / "rll_episodes.json").write_text(json.dumps({
         "source": {
@@ -72,20 +113,30 @@ def write_fake_export(root: Path, task: str, sentence: str, held_out: str) -> tu
             "tasks_json": str(tasks_json),
             "tasks_json_sha256": hashlib.sha256(tasks_json.read_bytes()).hexdigest(),
         },
-        "episodes": [{"episode_index": 0, "file": "episode_00000.npz", "seed": 1,
-                      "source": "human+assist", "task": task, "sentence": sentence}],
+        "episodes": [
+            {"episode_index": index, "file": f"episode_{index:05d}.npz", "seed": index,
+             "source": "human+assist", "task": task, "sentence": sentence}
+            for index in range(episodes)
+        ],
     }))
     pd.DataFrame({"task_index": [0]}, index=pd.Index([sentence], name="task")).to_parquet(meta / "tasks.parquet")
     (meta / "stats.json").write_text("{}")
     _write_parquet(dataset / "data/chunk-000/file-000.parquet", pa.table({
-        "episode_index": pa.array([0, 0], pa.int64()), "task_index": pa.array([0, 0], pa.int64()),
-        "observation.state": pa.array([[0.0] * 6] * 2), "action": pa.array([[0.0] * 6] * 2),
-        "observation.environment_state": pa.array([[0.0] * 7] * 2),
-        "observation.images.policy": pa.array([{"bytes": b"a", "path": None}] * 2),
+        "episode_index": pa.array(range(episodes), pa.int64()),
+        "task_index": pa.array([0] * episodes, pa.int64()),
+        "observation.state": pa.array([[0.0] * 6] * episodes),
+        "action": pa.array([[0.0] * 6] * episodes),
+        "observation.environment_state": pa.array([[0.0] * 7] * episodes),
+        "observation.images.policy": pa.array([
+            {"bytes": f"{task}-{index}".encode(), "path": None}
+            for index in range(episodes)
+        ]),
     }))
     _write_parquet(meta / "episodes/chunk-000/file-000.parquet", pa.table({
-        "episode_index": pa.array([0], pa.int64()), "dataset_from_index": pa.array([0], pa.int64()),
-        "dataset_to_index": pa.array([2], pa.int64()), "tasks": [[sentence]],
+        "episode_index": pa.array(range(episodes), pa.int64()),
+        "dataset_from_index": pa.array(range(episodes), pa.int64()),
+        "dataset_to_index": pa.array(range(1, episodes + 1), pa.int64()),
+        "tasks": [[sentence]] * episodes,
     }))
     return export, {
         f"{task} info.json": meta / "info.json", f"{task} stats.json": meta / "stats.json",
@@ -96,34 +147,50 @@ def write_fake_export(root: Path, task: str, sentence: str, held_out: str) -> tu
     }
 
 
-def write_fake_merge(root: Path) -> tuple[Path, dict[str, Path]]:
-    lift, lift_files = write_fake_export(root, "lift", "Lift it.", "Do not lift it.")
-    place, place_files = write_fake_export(root, "place", "Place it.", "Do not place it.")
+def write_fake_merge(root: Path, episodes_per_source: int = 100) -> tuple[Path, dict[str, Path]]:
+    lift, lift_files = write_fake_export(
+        root, "lift", "Lift it.", "Do not lift it.", episodes_per_source,
+    )
+    place, place_files = write_fake_export(
+        root, "place", "Place it.", "Do not place it.", episodes_per_source,
+    )
     run = root / "merge-run"
     dataset = run / "dataset"
     meta = dataset / "meta"
     meta.mkdir(parents=True)
     info = {
         "codebase_version": "v3.0", "fps": 20, "features": FEATURES,
-        "total_episodes": 2, "total_frames": 4,
+        "total_episodes": episodes_per_source * 2, "total_frames": episodes_per_source * 2,
     }
     (meta / "info.json").write_text(json.dumps(info))
     (meta / "stats.json").write_text(json.dumps({
         name: {"min": [0.0] * size, "max": [0.0] * size, "mean": [0.0] * size,
-               "std": [0.0] * size, "count": [4]}
+               "std": [0.0] * size, "count": [episodes_per_source * 2]}
         for name, size in (("observation.state", 6), ("action", 6), ("observation.environment_state", 7))
     }))
     pd.DataFrame({"task_index": [0, 1]}, index=pd.Index(["Lift it.", "Place it."], name="task")).to_parquet(
         meta / "tasks.parquet")
     _write_parquet(dataset / "data/chunk-000/file-000.parquet", pa.table({
-        "episode_index": pa.array([0, 0, 1, 1], pa.int64()), "task_index": pa.array([0, 0, 1, 1], pa.int64()),
-        "observation.state": pa.array([[0.0] * 6] * 4), "action": pa.array([[0.0] * 6] * 4),
-        "observation.environment_state": pa.array([[0.0] * 7] * 4),
-        "observation.images.policy": pa.array([{"bytes": b"a", "path": None}] * 4),
+        "episode_index": pa.array(range(episodes_per_source * 2), pa.int64()),
+        "task_index": pa.array(
+            [0] * episodes_per_source + [1] * episodes_per_source, pa.int64(),
+        ),
+        "observation.state": pa.array([[0.0] * 6] * (episodes_per_source * 2)),
+        "action": pa.array([[0.0] * 6] * (episodes_per_source * 2)),
+        "observation.environment_state": pa.array([[0.0] * 7] * (episodes_per_source * 2)),
+        "observation.images.policy": pa.array([
+            {"bytes": f"{task}-{index}".encode(), "path": None}
+            for task in ("lift", "place")
+            for index in range(episodes_per_source)
+        ]),
     }))
     _write_parquet(meta / "episodes/chunk-000/file-000.parquet", pa.table({
-        "episode_index": pa.array([0, 1], pa.int64()), "dataset_from_index": pa.array([0, 2], pa.int64()),
-        "dataset_to_index": pa.array([2, 4], pa.int64()), "tasks": [["Lift it."], ["Place it."]],
+        "episode_index": pa.array(range(episodes_per_source * 2), pa.int64()),
+        "dataset_from_index": pa.array(range(episodes_per_source * 2), pa.int64()),
+        "dataset_to_index": pa.array(range(1, episodes_per_source * 2 + 1), pa.int64()),
+        "tasks": (
+            [["Lift it."]] * episodes_per_source + [["Place it."]] * episodes_per_source
+        ),
     }))
     manifest = {
         "format_version": 1, "repo_id": "local/s1_both_images",
@@ -132,10 +199,14 @@ def write_fake_merge(root: Path) -> tuple[Path, dict[str, Path]]:
             "place": {"folder": str(place.resolve()), "repo_id": "local/s1_place_images"},
         },
         "tasks": {
-            "lift": {"episodes": [0, 0], "frames": 2, "sentences_used": ["Lift it."], "held_out": "Do not lift it."},
-            "place": {"episodes": [1, 1], "frames": 2, "sentences_used": ["Place it."], "held_out": "Do not place it."},
+            "lift": {"episodes": [0, episodes_per_source - 1], "frames": episodes_per_source,
+                     "sentences_used": ["Lift it."], "held_out": "Do not lift it."},
+            "place": {"episodes": [episodes_per_source, episodes_per_source * 2 - 1],
+                      "frames": episodes_per_source, "sentences_used": ["Place it."],
+                      "held_out": "Do not place it."},
         },
-        "total_episodes": 2, "total_frames": 4, "fps": 20,
+        "total_episodes": episodes_per_source * 2, "total_frames": episodes_per_source * 2,
+        "fps": 20,
         "features": {name: value["shape"] for name, value in FEATURES.items()},
     }
     (run / "merge.json").write_text(json.dumps(manifest))
@@ -160,8 +231,7 @@ def test_merge_refuses_exports_with_different_fps(tmp_path, capsys):
 
     assert merge_exports.main(["merge", "--lift", str(lift), "--place", str(place)]) == 1
     output = capsys.readouterr().out
-    assert "FAIL:" in output
-    assert "fps" in output.lower()
+    assert output == "FAIL: source fps differ: lift 20, place 30\n"
 
 
 def test_merge_refuses_exports_with_different_feature_shapes(tmp_path, capsys):
@@ -171,7 +241,7 @@ def test_merge_refuses_exports_with_different_feature_shapes(tmp_path, capsys):
     place = write_info(tmp_path / "place", features=changed)
 
     assert merge_exports.main(["merge", "--lift", str(lift), "--place", str(place)]) == 1
-    assert "features" in capsys.readouterr().out.lower()
+    assert capsys.readouterr().out == "FAIL: source features or shapes differ\n"
 
 
 def test_merge_refuses_a_missing_source_folder(tmp_path, capsys):
@@ -179,8 +249,7 @@ def test_merge_refuses_a_missing_source_folder(tmp_path, capsys):
         "merge", "--lift", str(tmp_path / "missing-lift"), "--place", str(tmp_path / "missing-place"),
     ]) == 1
     output = capsys.readouterr().out
-    assert output.startswith("FAIL:")
-    assert "dataset/" in output
+    assert output == "FAIL: both source folders must contain dataset/\n"
 
 
 def test_check_rejects_a_valid_manifest_with_the_wrong_source_repo_id(tmp_path, capsys):
@@ -190,7 +259,7 @@ def test_check_rejects_a_valid_manifest_with_the_wrong_source_repo_id(tmp_path, 
     files["merge.json"].write_text(json.dumps(manifest))
 
     assert merge_exports.main(["check", str(run)]) == 1
-    assert "wrong repo_id" in capsys.readouterr().out
+    assert capsys.readouterr().out == "FAIL: merge.json source lift has the wrong repo_id\n"
 
 
 def test_check_compares_source_tasks_json_episode_sentences(tmp_path, capsys):
@@ -204,15 +273,21 @@ def test_check_compares_source_tasks_json_episode_sentences(tmp_path, capsys):
 
     assert merge_exports.main(["check", str(run)]) == 1
     output = capsys.readouterr().out
-    assert "tasks.json" in output
-    assert "sentence" in output
+    assert output == "FAIL: source lift tasks.json episode 0 sentence differs from its sidecar\n"
 
 
 def test_check_independently_requires_100_episodes_per_source(tmp_path, capsys):
-    run, _ = write_fake_merge(tmp_path)
+    run, _ = write_fake_merge(tmp_path, episodes_per_source=1)
 
     assert merge_exports.main(["check", str(run)]) == 1
     assert "expected 100 episodes per source" in capsys.readouterr().out
+
+
+def test_check_accepts_an_untouched_merge(tmp_path, capsys):
+    run, _ = write_fake_merge(tmp_path)
+
+    assert merge_exports.main(["check", str(run)]) == 0
+    assert "PASS: 200 episodes and 200 frames" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("feature", ["observation.state", "action", "observation.environment_state"])
@@ -226,7 +301,23 @@ def test_check_compares_every_numeric_row_with_the_source_exports(tmp_path, caps
     pq.write_table(table.set_column(index, table.schema.field(index), pa.array(values, type=table.schema.field(index).type)), path)
     assert merge_exports.main(["check", str(run)]) == 1
     output = capsys.readouterr().out
-    assert feature in output and "row" in output
+    assert f"{feature}: lift row 1 differs between source and merged data" in output
+
+
+def test_check_compares_every_image_row_with_the_source_exports(tmp_path, capsys):
+    run, files = write_fake_merge(tmp_path)
+    path = files["merged data parquet"]
+    table = pq.read_table(path)
+    index = table.schema.get_field_index("observation.images.policy")
+    values = table.column(index).to_pylist()
+    values[50], values[51] = values[51], values[50]
+    pq.write_table(
+        table.set_column(index, table.schema.field(index), pa.array(values, type=table.schema.field(index).type)),
+        path,
+    )
+
+    assert merge_exports.main(["check", str(run)]) == 1
+    assert "observation.images.policy: lift row 50 differs" in capsys.readouterr().out
 
 
 def test_check_compares_frames_per_episode(tmp_path, capsys):
@@ -234,10 +325,14 @@ def test_check_compares_frames_per_episode(tmp_path, capsys):
     path = files["merged data parquet"]
     table = pq.read_table(path)
     index = table.schema.get_field_index("episode_index")
-    changed = pa.array([0, 1, 1, 1], type=table.schema.field(index).type)
-    pq.write_table(table.set_column(index, table.schema.field(index), changed), path)
+    changed = table.column(index).to_pylist()
+    changed[0] = 1
+    pq.write_table(
+        table.set_column(index, table.schema.field(index), pa.array(changed, type=table.schema.field(index).type)),
+        path,
+    )
     assert merge_exports.main(["check", str(run)]) == 1
-    assert "episode" in capsys.readouterr().out.lower()
+    assert "lift episode 0 has 1 source frames and 0 merged frames" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("stat", ["min", "max", "mean", "std", "count"])
@@ -248,7 +343,7 @@ def test_check_recomputes_training_stats_from_merged_data(tmp_path, capsys, stat
     files["merged stats.json"].write_text(json.dumps(stats))
     assert merge_exports.main(["check", str(run)]) == 1
     output = capsys.readouterr().out
-    assert "action" in output and stat in output
+    assert f"action {stat} in merged stats.json differs from the merged data" in output
 
 
 @pytest.mark.parametrize("label", ["lift tasks.json", "lift source manifest"])
@@ -256,7 +351,7 @@ def test_check_validates_stored_source_hashes(tmp_path, capsys, label):
     run, files = write_fake_merge(tmp_path)
     files[label].write_text(files[label].read_text() + "\n")
     assert merge_exports.main(["check", str(run)]) == 1
-    assert "SHA-256" in capsys.readouterr().out
+    assert "SHA-256 differs from the source sidecar" in capsys.readouterr().out
 
 
 def test_check_rejects_a_hash_consistent_but_malformed_source_manifest(tmp_path, capsys):
@@ -266,7 +361,7 @@ def test_check_rejects_a_hash_consistent_but_malformed_source_manifest(tmp_path,
     sidecar["source"]["manifest_sha256"] = hashlib.sha256(files["lift source manifest"].read_bytes()).hexdigest()
     files["lift sidecar"].write_text(json.dumps(sidecar))
     assert merge_exports.main(["check", str(run)]) == 1
-    assert "manifest" in capsys.readouterr().out.lower()
+    assert "manifest.json needs a non-empty episodes list of objects" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("label", [
