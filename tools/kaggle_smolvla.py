@@ -302,6 +302,12 @@ def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target
         raise Bad(f"training_step.json step {training_state.get('step')!r} does not match folder step {step}")
     if step >= target_steps:
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
+    # a killed session never reached its frame check, so carry every earlier save point's weights along;
+    # their optimizer state is left behind (about 0.4 of 1.3 GB each; Kaggle keeps about 20 GB of output)
+    for earlier in complete_steps(checkpoints):
+        model = checkpoints / f"{earlier:06d}/pretrained_model"
+        if earlier < step and model.is_dir():
+            shutil.copytree(model, train_dir / "checkpoints" / f"{earlier:06d}/pretrained_model")
     destination = train_dir / "checkpoints" / source.name
     shutil.copytree(source, destination)
     # the copy is complete: say so the way LeRobot does, in case this session ends before its first save

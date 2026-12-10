@@ -235,7 +235,7 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
     assert f"--dataset.root={dataset}" in row["command"]
     assert f"--output_dir={out / 'frozen_100-train'}" in row["command"]
     assert not any(part.startswith("--policy.path=") for part in row["command"])
-    assert [saved["step"] for saved in row["checkpoints"]] == [200, 300]
+    assert [saved["step"] for saved in row["checkpoints"]] == [100, 200, 300]
 
 
 def test_resume_rejects_malformed_training_state_before_copying(tmp_path):
@@ -574,3 +574,55 @@ def test_result_omits_a_checkpoint_after_last(tmp_path):
         "frozen_100", dataset, out, steps=500, checkpoints=5, trainer=[sys.executable, str(fake)]
     )
     assert [saved["step"] for saved in json.loads((out / "frozen_100.json").read_text())["checkpoints"]] == [100]
+
+
+def test_resume_carries_every_earlier_save_point_for_the_frame_check(tmp_path):
+    module = load_module()
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    previous = tmp_path / "previous-train"
+    for step in (100, 200, 300):
+        save_like_lerobot(previous, step)
+    save_like_lerobot(previous, 400, finished=False)
+    fake = tmp_path / "fake_resumed.py"
+    fake.write_text(
+        "import pathlib, sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "from test_kaggle_smolvla import save_like_lerobot\n"
+        "out = pathlib.Path(next(x for x in sys.argv if x.startswith('--output_dir=')).split('=', 1)[1])\n"
+        "save_like_lerobot(out, 400)\n"
+        "save_like_lerobot(out, 500)\n"
+        "print('step:500 loss:1 step_s:2 mem_gb:4')\n"
+        "print('Training: 100%|##########| 200/200 [00:25<00:00,  6.37s/step]')\n"
+    )
+
+    module.run_training(
+        "frozen_100", dataset, out, steps=500, batch_size=4, checkpoints=5,
+        resume_from=previous, trainer=[sys.executable, str(fake)],
+    )
+
+    row = json.loads((out / "frozen_100.json").read_text())
+    assert [saved["step"] for saved in row["checkpoints"]] == [100, 200, 300, 400, 500]
+    assert f"--config_path={out / 'frozen_100-train/checkpoints/000300/pretrained_model'}" in row["command"]
+    checkpoints = out / "frozen_100-train/checkpoints"
+    for step in (100, 200):  # weights only: the frame check needs no optimizer state (Kaggle keeps about 20 GB)
+        assert (checkpoints / f"{step:06d}/pretrained_model/model.safetensors").is_file()
+        assert not (checkpoints / f"{step:06d}/training_state").exists()
+    assert (checkpoints / "000300/training_state/optimizer_state.safetensors").is_file()
+
+
+def test_a_second_resume_starts_from_the_newest_full_checkpoint(tmp_path):
+    module = load_module()
+    first = tmp_path / "first-train"
+    for step in (100, 200):
+        save_like_lerobot(first, step)
+    second = tmp_path / "second-train"
+    module._copy_resume_checkpoint(first, second, target_steps=500)
+    save_like_lerobot(second, 300)
+    save_like_lerobot(second, 400, finished=False)
+
+    copied = module._copy_resume_checkpoint(second, tmp_path / "third-train", target_steps=500)
+
+    assert copied.name == "000300"
+    assert sorted(path.name for path in copied.parent.iterdir()) == ["000100", "000200", "000300", "last"]
