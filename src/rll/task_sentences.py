@@ -119,7 +119,7 @@ def _report(problems: list[str], n: int, what: str) -> int:
 def check(sidecar_path: Path) -> int:
     try:
         data = json.loads(Path(sidecar_path).read_text())
-    except (OSError, json.JSONDecodeError) as err:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
         print(f"FAIL: cannot read {sidecar_path}: {err}")
         return 1
     return _report(_problems(data), len(data["episodes"]) if _shape_problem(data) is None else 0, str(sidecar_path))
