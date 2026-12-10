@@ -44,7 +44,7 @@ The scripted expert, which reads simulator state, scores 100/100 on both tasks, 
 The run folders under `runs/` are not in the repository, so these commands work only on the machine that made them.
 
 ```
-git clone --recurse-submodules <this repo>
+git clone --recurse-submodules https://github.com/ptchpmk0100/robot-learning-lab.git
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
 env -u PYTHONPATH uv run pytest                  # everything
@@ -229,7 +229,7 @@ PyTorch. `rll.design_gate` exits 0 only if all three hold, and only if it traine
 seeds (checks added in review; the four runs below satisfy them: `train_episodes` 80 and `n` 100 in each `result.json`).
 
 ```
-D=/home/pmkhoi/webcam-teleop-imitation/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val
+D=<teleop-il checkout>/runs/expert_data_20261114_235944        # 100 expert demos, 80 train / 20 val; made in teleop-il, not committed
 env -u PYTHONPATH uv run python -m rll.design_gate --design act --data $D --seed N       # N = 0, 1, 2; exit 0 pass, 1 fail
 env -u PYTHONPATH uv run python -m rll.design_gate --design mlp --data $D --seed 0       # control: the foundation's design
 env -u PYTHONPATH uv run python -m rll.train_design --design act --data DIR --seed N     # training only
@@ -1607,7 +1607,7 @@ not from the 96 by 128 image the policy sees. Four chosen clips show what a succ
 Verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-lift.json`, exit 0) and
 verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-place.json`, exit 0). The clips and manifests are
 copies of `runs/20261210T145844Z-policy-video`. **The check passes only on the machine that made them:** each manifest records its harness
-run and checkpoint by that machine's paths under `runs/`, which is not committed, so in a fresh clone it prints FAIL and exits 1.
+run and checkpoint by that machine's paths under `runs/`, which is not committed, so without those folders it prints FAIL and exits 1.
 
 ## License
 
