@@ -1,11 +1,12 @@
-"""`python -m rll.train_design --design {mlp,act} --data DIR --seed N`: trains one design on the training demos of DIR
-(the 80 of the teleop_il split, seed 0) and writes policy.pt, policy.onnx and run.json to a NEW folder under runs/. Scoring
+"""`python -m rll.train_design --design {mlp,act,flow} --data DIR --seed N`: trains one design on the training demos of DIR
+(the 80 of the teleop_il split, seed 0) and writes policy.pt, policy.onnx (and a design's extra files, the flow design's velocity.onnx) and run.json to a NEW folder under runs/. Scoring
 is the job of `rll.policy_scores`, the expert-clone gate that of `rll.design_gate`; this command trains only."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -45,7 +46,7 @@ def parser() -> argparse.ArgumentParser:
 def train_folder(args, argv=None):
     """Train as `args` say and write the folder; returns (folder, trained model, run dict)."""
     import torch
-    torch.set_num_threads(4)
+    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "4")))     # 4 unless the shell asks for fewer
     from teleop_il import policy_v2 as pv
     from teleop_il.dataset import MANIFEST
 
@@ -62,6 +63,9 @@ def train_folder(args, argv=None):
     folder = new_run_folder(Path(args.runs_dir), f"{args.design}-policy")
     torch.save(result.model.state_dict(), folder / "policy.pt")
     pv.export_onnx(result.model, folder / "policy.onnx")
+    extra = designs.export_extra(args.design, result.model, folder)
+    if extra is not None:
+        extra["policy_onnx_sha256"] = hashlib.sha256((folder / "policy.onnx").read_bytes()).hexdigest()
     run = {"command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.train_design",
                        *(argv if argv is not None else sys.argv[1:])],
            "design": args.design, "data": str(args.data),
@@ -71,6 +75,8 @@ def train_folder(args, argv=None):
            "m": pv.ENSEMBLE_M, "execute": "ensemble",
            "parameters": int(sum(p.numel() for p in result.model.parameters())),
            "seconds": seconds, "losses": result.losses}
+    if extra is not None:
+        run[args.design] = extra
     (folder / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     return folder, result.model, run
 

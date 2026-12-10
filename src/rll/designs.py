@@ -41,9 +41,17 @@ class _Mlp:
 
 
 from rll.act_design import Act
+from rll.flow_design import Flow
 
-_DESIGNS = {"mlp": _Mlp, "act": Act}
+_DESIGNS = {"mlp": _Mlp, "act": Act, "flow": Flow}
 NAMES = tuple(_DESIGNS)
+
+
+def export_extra(name: str, model, folder) -> dict | None:
+    """Files a design writes beside policy.onnx (the flow design's velocity.onnx); what run.json records under the
+    design's name, or None for a design that writes nothing more."""
+    hook = getattr(_DESIGNS[name], "export_extra", None)
+    return hook(model, folder) if hook else None
 
 
 def train(name: str, x, y, epochs: int = 200, seed: int = 0, chunk: int = pv.CHUNK, hidden: int | None = None, lr: float = 1e-3,
