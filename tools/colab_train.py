@@ -166,7 +166,7 @@ def run_training(
         row["failure"] = failure
     result_path.write_text(json.dumps(row, indent=2) + "\n")
     print(f"RESULT {task} ACT {demos}: exit={code}, steps={row['steps_done']}/{steps}, result={result_path}")
-    return 0
+    return 0 if code == 0 and row["steps_done"] == steps else 1
 
 
 def main(argv=None) -> int:

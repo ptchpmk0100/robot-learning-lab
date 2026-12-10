@@ -87,6 +87,21 @@ def test_without_diff_prints_markdown_table(tmp_path, capsys):
     )
 
 
+def test_checkpoint_path_is_printed_from_runs_so_no_home_directory_reaches_the_readme(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    policy = "lerobot-cuda:/home/someone/checkout/runs/20990101T000000Z-train/checkpoints/020000/pretrained_model"
+    result["policies"] = [policy]
+    result["cells"][0]["policy"] = policy
+    _write(harness / "result.json", result)
+
+    assert module.main([str(harness)]) == 0
+    output = capsys.readouterr().out
+    assert "| lerobot-cuda:runs/20990101T000000Z-train/checkpoints/020000/pretrained_model |" in output
+    assert "/home/someone" not in output
+
+
 def test_table_keeps_a_separate_row_for_each_sentence(tmp_path, capsys):
     module = _module()
     harness = _harness(tmp_path)
@@ -168,3 +183,41 @@ def test_no_wrong_value_in_a_read_file_raises(tmp_path, capsys):
     module = _module()
     harness = _harness(tmp_path)
     _sweep(harness / "result.json", lambda: module.main([str(harness)]), capsys)
+
+
+def _with_execution(harness, execution, flags):
+    path = harness / "result.json"
+    data = json.loads(path.read_text())
+    if execution is not None:
+        data["execution"] = execution
+    data["command"] = ["python", "-m", "rll.policy_harness", "score", *flags]
+    _write(path, data)
+
+
+@pytest.mark.parametrize(("execution", "flags", "label"), [
+    ({"n_action_steps": 20}, ["--n-action-steps", "20"], "n_action_steps=20"),
+    ({"temporal_ensemble": 0.01}, ["--temporal-ensemble", "0.01"], "temporal_ensemble=0.01"),
+    ({"n_action_steps": 20}, ["--n-action-steps=20"], "n_action_steps=20"),
+])
+def test_a_run_with_an_execution_option_is_labelled_as_such(tmp_path, capsys, execution, flags, label):
+    harness = _harness(tmp_path)
+    _with_execution(harness, execution, flags)
+    assert _module().main([str(harness)]) == 0
+    assert f"| lerobot:/checkpoint ({label}) | lift |" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("execution", "flags"), [
+    (None, ["--n-action-steps", "20"]),                      # the key was dropped but the command says otherwise
+    ({"n_action_steps": 20}, []),
+    ({"n_action_steps": 20}, ["--n-action-steps", "10"]),
+    ({"n_action_steps": "20"}, ["--n-action-steps", "20"]),
+    ({"n_action_steps": 0}, ["--n-action-steps", "0"]),
+    ({}, []),
+    ([1], []),
+    (None, ["--n-action-steps"]),
+])
+def test_an_execution_record_that_does_not_match_the_command_fails_loudly(tmp_path, capsys, execution, flags):
+    harness = _harness(tmp_path)
+    _with_execution(harness, execution, flags)
+    assert _module().main([str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL:")

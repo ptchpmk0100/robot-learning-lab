@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from rll.demo_curve import Bad, read_harness
+from rll.demo_curve import BUILT_INS, Bad, execution_label, read_harness, repo_policy
 
 START = "<!-- compare-table -->"
 END = "<!-- /compare-table -->"
@@ -26,11 +26,15 @@ def _markdown(value: str) -> str:
 def build_table(folders: list[Path]) -> str:
     rows = []
     for folder in folders:
-        _, cells = read_harness(folder)
+        data, cells = read_harness(folder)
+        label = execution_label(data, folder / "result.json")
         for cell in cells:
+            name = repo_policy(cell["policy"])
+            if label and cell["policy"] not in BUILT_INS:
+                name = f"{name} ({label})"
             rows.append(
                 (
-                    cell["policy"],
+                    name,
                     cell["task"],
                     cell["sentence"],
                     cell["successes"],

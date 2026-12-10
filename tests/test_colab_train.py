@@ -103,7 +103,7 @@ def test_fake_trainer_success_writes_complete_record(tmp_path):
     assert row["episodes"] == list(range(10))
 
 
-def test_failing_fake_trainer_is_recorded_but_runner_returns_zero(tmp_path):
+def test_failing_fake_trainer_is_recorded_and_runner_returns_one(tmp_path):
     module = load_module()
     run = tmp_path / "run"
     run.mkdir()
@@ -113,10 +113,25 @@ def test_failing_fake_trainer_is_recorded_but_runner_returns_zero(tmp_path):
         "place", 25, tmp_path / "data", run, trainer=[sys.executable, str(fake)]
     )
     row = json.loads((run / "place_act_25.json").read_text())
-    assert code == 0
+    assert code == 1
     assert row["exit"] == 9
     assert "deliberate failure" in row["failure"]
     assert (run / "place_act_25.log").is_file()
+
+
+def test_trainer_that_exits_zero_short_of_its_steps_returns_one(tmp_path):
+    module = load_module()
+    run = tmp_path / "run"
+    run.mkdir()
+    fake = tmp_path / "short.py"
+    fake.write_text("print('step:2 loss:1.0 step_s:0.1 mem_gb:1.0')\n")
+    code = module.run_training(
+        "lift", 10, tmp_path / "data", run, steps=3, trainer=[sys.executable, str(fake)]
+    )
+    row = json.loads((run / "lift_act_10.json").read_text())
+    assert code == 1
+    assert row["exit"] == 0
+    assert row["steps_done"] == 2
 
 
 def test_existing_trainer_output_folder_is_never_overwritten(tmp_path):

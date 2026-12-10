@@ -58,6 +58,14 @@ def usable_text(value: object) -> bool:
     return True
 
 
+def repo_policy(policy: str) -> str:
+    """A checkpoint recorded by absolute path, named from its ``runs/`` folder, so committed files need no home directory."""
+    kind, separator, path = policy.partition(":")
+    if separator and path.startswith("/") and "/runs/" in path:
+        return f"{kind}:runs/{path.rsplit('/runs/', 1)[1]}"
+    return policy
+
+
 def checked_cell(cell: object, source: Path) -> dict:
     if not isinstance(cell, dict):
         raise Bad(f"{source}: every cell must be an object")
@@ -93,6 +101,34 @@ def checked_cell(cell: object, source: Path) -> dict:
     if latency["p50"] < 0 or latency["p95"] < latency["p50"]:
         raise Bad(f"{source}: latency percentiles are invalid")
     return cell
+
+
+def execution_label(data: dict, source: Path) -> str:
+    """"" for the checkpoint's own execution, else "name=value" for the one override of the run. The record is
+    compared with the flags in the run's own command line, so dropping or editing one of the two fails."""
+    flags = {"--n-action-steps": "n_action_steps", "--temporal-ensemble": "temporal_ensemble"}
+    command = data.get("command", [])
+    if not isinstance(command, list) or any(not isinstance(word, str) for word in command):
+        raise Bad(f"{source}: command must be a list of strings")
+    asked = {}
+    for index, word in enumerate(command):
+        flag, separator, value = word.partition("=")
+        if flag in flags:
+            if not separator:
+                value = command[index + 1] if index + 1 < len(command) else ""
+            try:
+                asked[flags[flag]] = int(value) if flag == "--n-action-steps" else float(value)
+            except ValueError:
+                raise Bad(f"{source}: command has no usable value for {flag}") from None
+    if "execution" not in data and not asked:
+        return ""
+    execution = data.get("execution")
+    if not isinstance(execution, dict) or len(execution) != 1 or execution != asked:
+        raise Bad(f"{source}: execution does not match the run's command line")
+    (name, value), = execution.items()
+    if not finite(value) or (name == "n_action_steps" and (not isinstance(value, int) or value < 1)):
+        raise Bad(f"{source}: execution value {name} is invalid")
+    return f"{name}={value}"
 
 
 def read_harness(folder: Path) -> tuple[dict, list[dict]]:
@@ -185,7 +221,9 @@ def curve_rows(folders: list[Path]) -> list[dict]:
     rows = []
     seen = set()
     for folder in folders:
-        _, cells = read_harness(folder)
+        data, cells = read_harness(folder)
+        if execution_label(data, folder / "result.json"):
+            raise Bad(f"{folder}/result.json: an execution override is not a point of the demo curve")
         trained = [cell for cell in cells if cell["policy"] not in BUILT_INS]
         if not trained:
             raise Bad(f"{folder}/result.json: no trained policy cell")
