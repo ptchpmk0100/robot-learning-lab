@@ -6,12 +6,13 @@ does for `--policy lerobot:CHECKPOINT_DIR` (CPU) or `--policy lerobot-cuda:CHECK
 DIR is a LeRobot pretrained_model folder (`config.json`, weights, and the saved pre- and post-processors). The wire format is
 `src/rll/policy_wire.py`, loaded by path so this file never imports the `rll` package (it needs numpy 2.5, LeRobot needs
 numpy<2.3). Each request carries the six joint positions, the 96x128 policy-camera image and the sentence; the reply is the six
-joint targets. Not supported yet, and refused at start-up: LoRA adapter checkpoints (a folder holding `adapter_config.json`).
-The camera: if the policy has exactly one image input it is fed that one whatever it is called (a SmolVLA trained with
-`--rename_map` has `camera1`); with several, name the real one with `--camera-key`."""
+joint targets. The camera: if the policy has exactly one image input it is fed that one whatever it is called (a SmolVLA trained with
+`--rename_map` has `camera1`); with several, name the real one with `--camera-key`. LoRA adapter checkpoints are loaded on
+their configured base model and served without merging the adapter."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -142,18 +143,33 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu") -> int:
     stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
     torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device)
     stdin = sys.stdin.buffer
+    episode_seed, action_position = None, 0
     while True:
-        payload = wire.read_frame(stdin)
-        if payload is None:
-            return 0
-        header, image = wire.decode_request(payload)
+        try:
+            payload = wire.read_frame(stdin)
+            if payload is None:
+                return 0
+            header, image = wire.decode_request(payload)
+        except Exception as err:  # noqa: BLE001  malformed protocol input must end cleanly, without a traceback
+            print(f"FAIL malformed policy request: {type(err).__name__}: {err}", file=sys.stderr)
+            return 1
         try:
             if header["op"] == "close":
                 return 0
             if header["op"] == "reset":
+                episode_seed = header.get("episode_seed")
+                if isinstance(episode_seed, bool) or not isinstance(episode_seed, int):
+                    raise ValueError("reset request has no integer episode_seed")
+                action_position = 0
                 policy.reset()
                 wire.write_frame(stdout, wire.encode_reply(ok=True))
                 continue
+            if episode_seed is None:
+                raise ValueError("act request arrived before a reset with an episode_seed")
+            seed_bytes = f"{episode_seed}:{action_position}".encode()
+            action_seed = int.from_bytes(hashlib.blake2b(seed_bytes, digest_size=8).digest(), "little")
+            torch.manual_seed(action_seed)
+            action_position += 1
             batch = {state_key: torch.tensor(header["state"], dtype=torch.float32),
                      camera_key: torch.from_numpy(image.copy()).permute(2, 0, 1).float() / 255.0,
                      "task": header["sentence"]}

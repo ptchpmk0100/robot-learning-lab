@@ -1,12 +1,16 @@
 """S1/A4 smoke-run findings about tools/lerobot_policy_server.py, tested without LeRobot (the module imports lerobot lazily):
 the replies must not share a channel with library prints, and a checkpoint trained on a GPU must load on a machine without one."""
 import importlib.util
+import io
 import json
 import subprocess
 import sys
 import textwrap
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +19,116 @@ spec = importlib.util.spec_from_file_location("lerobot_policy_server", SERVER)
 server = importlib.util.module_from_spec(spec)
 sys.modules["lerobot_policy_server"] = server
 spec.loader.exec_module(server)
+
+
+class _FakeAction:
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def detach(self):
+        return self
+
+    def cpu(self):
+        return self
+
+    def __array__(self, dtype=None):
+        return np.asarray(self.values, dtype=dtype)
+
+
+class _FakeImage(_FakeAction):
+    def permute(self, *axes):
+        return _FakeImage(self.values.transpose(axes))
+
+    def float(self):
+        return _FakeImage(self.values.astype(float))
+
+    def __truediv__(self, divisor):
+        return _FakeImage(self.values / divisor)
+
+
+class _FakeTorch:
+    float32 = np.float32
+
+    def __init__(self):
+        self._random = np.random.default_rng(0)
+
+    def manual_seed(self, seed):
+        self._random = np.random.default_rng(seed)
+
+    def tensor(self, values, dtype=None):
+        return np.asarray(values, dtype=dtype)
+
+    def from_numpy(self, values):
+        return _FakeImage(values)
+
+    def no_grad(self):
+        return nullcontext()
+
+    def action(self):
+        return _FakeAction(self._random.random(6))
+
+
+class _FakePolicy:
+    def __init__(self, torch):
+        self.torch = torch
+
+    def reset(self):
+        pass
+
+    def select_action(self, batch):
+        return self.torch.action()
+
+
+def _served_replies(monkeypatch, requests):
+    from rll import policy_wire as wire
+
+    incoming, outgoing = io.BytesIO(), io.BytesIO()
+    for request in requests:
+        wire.write_frame(incoming, request)
+    incoming.seek(0)
+    torch = _FakeTorch()
+    monkeypatch.setattr(server, "isolate_protocol_stdout", lambda: outgoing)
+    monkeypatch.setattr(server, "load", lambda *args: (torch, _FakePolicy(torch), lambda batch: batch,
+                                                        lambda action: action, "camera", "state"))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=incoming))
+    assert server.serve("checkpoint", None) == 0
+    outgoing.seek(0)
+    replies = []
+    while (payload := wire.read_frame(outgoing)) is not None:
+        replies.append(wire.decode_reply(payload))
+    return replies
+
+
+def test_served_actions_are_reproducible_per_episode_seed_and_action_position(monkeypatch):
+    from rll import policy_wire as wire
+
+    image = np.zeros((2, 3, 3), dtype=np.uint8)
+    act = wire.encode_request("act", state=np.zeros(6), sentence="Lift it.", image=image)
+    requests = [wire.encode_request("reset", episode_seed=17), act, act,
+                wire.encode_request("reset", episode_seed=99), act,
+                wire.encode_request("reset", episode_seed=17), act, act,
+                wire.encode_request("close")]
+    replies = _served_replies(monkeypatch, requests)
+    first, second, other, replay_first, replay_second = [reply["action"] for reply in replies if "action" in reply]
+    assert first == replay_first and second == replay_second
+    assert first != second and first != other
+
+
+def test_a_malformed_served_request_prints_FAIL_and_exits_1_without_a_traceback(monkeypatch, capsys):
+    from rll import policy_wire as wire
+
+    incoming, outgoing = io.BytesIO(), io.BytesIO()
+    wire.write_frame(incoming, b"{not json\n")
+    incoming.seek(0)
+    torch = _FakeTorch()
+    monkeypatch.setattr(server, "isolate_protocol_stdout", lambda: outgoing)
+    monkeypatch.setattr(server, "load", lambda *args: (torch, _FakePolicy(torch), lambda batch: batch,
+                                                        lambda action: action, "camera", "state"))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=incoming))
+    assert server.serve("checkpoint", None) == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("FAIL malformed policy request:")
+    assert "Traceback" not in captured.out + captured.err
 
 
 def test_a_print_by_a_library_cannot_corrupt_the_reply_channel():

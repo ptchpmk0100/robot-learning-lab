@@ -56,8 +56,8 @@ class PipePolicy:
         self.last_reply = reply
         return reply
 
-    def reset(self) -> None:
-        self._ask(wire.encode_request("reset"))
+    def reset(self, episode_seed: int | None = None) -> None:
+        self._ask(wire.encode_request("reset", episode_seed=episode_seed))
 
     def __call__(self, obs) -> np.ndarray:
         reply = self._ask(wire.encode_request("act", state=obs["joint_pos"], sentence=obs.get("sentence", ""),

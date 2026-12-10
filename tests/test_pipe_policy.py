@@ -40,6 +40,11 @@ def test_a_request_carries_state_sentence_and_the_image_bytes_unchanged():
     assert image.shape == (96, 128, 3) and image.dtype == np.uint8 and (image == 2).all()
 
 
+def test_a_reset_request_carries_the_episode_seed():
+    header, image = wire.decode_request(wire.encode_request("reset", episode_seed=40_017))
+    assert header["op"] == "reset" and header["episode_seed"] == 40_017 and image is None
+
+
 def test_the_policy_returns_the_servers_action_as_six_floats():
     with PipePolicy(FAKE) as policy:
         action = policy(_obs())

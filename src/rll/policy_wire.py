@@ -40,8 +40,10 @@ def read_frame(stream) -> bytes | None:
     return payload
 
 
-def encode_request(op: str, state=None, sentence: str = "", image=None) -> bytes:
+def encode_request(op: str, state=None, sentence: str = "", image=None, episode_seed: int | None = None) -> bytes:
     header = {"op": op, "sentence": sentence, "state": None if state is None else [float(x) for x in state]}
+    if episode_seed is not None:
+        header["episode_seed"] = int(episode_seed)
     body = b""
     if image is not None:
         image = np.ascontiguousarray(image, dtype=np.uint8)
