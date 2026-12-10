@@ -288,7 +288,7 @@ def test_bundle_contains_only_the_portable_runtime_layout(tmp_path):
     assert {"dataset/meta/info.json", "merge.json"} <= names
     assert {
         "tools/kaggle_smolvla.py", "tools/colab_train.py", "tools/smolvla_summary.py",
-        "tools/frame_check.py", "tools/lerobot_policy_server.py",
+        "tools/frame_check.py", "tools/learning_bar.py", "tools/lerobot_policy_server.py",
         "src/rll/run_folder.py", "src/rll/policy_wire.py",
     } <= names
     with pytest.raises(module.Bad, match="already exists"):
@@ -446,6 +446,7 @@ def test_kaggle_notebook_is_clean_and_every_code_cell_compiles():
         "tools/colab_train.py",
         "tools/smolvla_summary.py",
         "tools/frame_check.py",
+        "tools/learning_bar.py",
         "tools/lerobot_policy_server.py",
         "src/rll/run_folder.py",
         "src/rll/policy_wire.py",
@@ -666,21 +667,28 @@ def run_notebook_cell(tmp_path: Path, heading: str, namespace: dict) -> None:
     exec(compile(source, heading, "exec"), namespace)  # noqa: S102 - the test runs the notebook's own cell
 
 
-def test_frame_check_cell_prints_each_ratio_and_judges_the_learning_bar(tmp_path, capfd):
+def frame_check_cell(tmp_path, frame_check, *, steps=(10, 20, 30), summary="print('PASS')\n", train_exit=0):
+    """Run Cell 5 in train mode against fake tools; returns the evidence zip path."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "smolvla_summary.py").write_text("print('PASS')\n")
-    (tools / "frame_check.py").write_text(FAKE_FRAME_CHECK)
+    (tools / "smolvla_summary.py").write_text(summary)
+    (tools / "frame_check.py").write_text(frame_check)
+    (tools / "learning_bar.py").write_text((ROOT / "tools/learning_bar.py").read_text())
     run_folder = tmp_path / "run"
     rows = []
-    for step in (10, 20, 30):
-        model = run_folder / f"frozen_100-train/checkpoints/{step:06d}/pretrained_model"
-        model.mkdir(parents=True)
-        rows.append({"step": step, "samples": step * 4, "checkpoint": f"frozen_100-train/checkpoints/{step:06d}/pretrained_model"})
+    for step in steps:
+        checkpoint = f"frozen_100-train/checkpoints/{step:06d}/pretrained_model"
+        (run_folder / checkpoint).mkdir(parents=True)
+        rows.append({"step": step, "samples": step * 4, "checkpoint": checkpoint})
     (run_folder / "frozen_100.json").write_text(json.dumps({"checkpoints": rows}))
-    namespace = {"MODE": "train", "RUN_NAME": "frozen_100", "RUN_FOLDER": run_folder, "TOOLS": tools, "DATASET": tmp_path}
-
+    namespace = {"MODE": "train", "RUN_NAME": "frozen_100", "RUN_FOLDER": run_folder, "TOOLS": tools, "DATASET": tmp_path,
+                 "train": subprocess.CompletedProcess([], train_exit)}
     run_notebook_cell(tmp_path, "## Cell 5", namespace)
+    return tmp_path / "run-evidence.zip"
+
+
+def test_frame_check_cell_prints_each_ratio_and_judges_the_learning_bar(tmp_path, capfd):
+    frame_check_cell(tmp_path, FAKE_FRAME_CHECK)
 
     out = capfd.readouterr().out
     lines = {line.split()[0]: line for line in out.splitlines() if line.split() and line.split()[0] in {"40", "80", "120"}}
@@ -688,3 +696,27 @@ def test_frame_check_cell_prints_each_ratio_and_judges_the_learning_bar(tmp_path
     assert "0.400" in lines["80"] and "0.600" in lines["80"] and "NOT MET" in lines["80"]
     assert "0.300" in lines["120"] and "0.450" in lines["120"] and "NOT MET" not in lines["120"] and "MET" in lines["120"]
     assert "LEARNING BAR MET at samples [120]" in out
+
+
+NO_RATIOS = FAKE_FRAME_CHECK.replace('json.dumps({"results": results})', 'json.dumps({"results": {}})')
+NOT_JSON = FAKE_FRAME_CHECK.replace('json.dumps({"results": results})', '"{"')
+
+
+@pytest.mark.parametrize("frame_check", ["raise SystemExit(1)\n", NO_RATIOS, NOT_JSON])
+def test_frame_check_cell_gives_no_verdict_and_fails_when_the_frame_check_is_unusable(tmp_path, capfd, frame_check):
+    with pytest.raises(AssertionError, match="FAILED"):
+        frame_check_cell(tmp_path, frame_check, steps=(10,))
+
+    out = capfd.readouterr().out
+    assert "FRAME CHECK FAILED, no verdict" in out
+    assert "NOT MET" not in out
+    assert (tmp_path / "run-evidence.zip").is_file()
+
+
+@pytest.mark.parametrize("failure", [{"train_exit": 1}, {"summary": "raise SystemExit(1)\n"}])
+def test_frame_check_cell_packages_the_evidence_and_then_fails_after_a_failed_training(tmp_path, capfd, failure):
+    with pytest.raises(AssertionError, match="FAILED"):
+        frame_check_cell(tmp_path, FAKE_FRAME_CHECK, **failure)
+
+    assert "DOWNLOAD EVIDENCE ZIP" in capfd.readouterr().out
+    assert (tmp_path / "run-evidence.zip").is_file()

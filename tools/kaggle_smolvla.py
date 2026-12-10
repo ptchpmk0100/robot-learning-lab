@@ -412,7 +412,7 @@ def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None) -> in
     _read_json_object(merge_folder / "dataset/meta/info.json")
     tool_names = (
         "kaggle_smolvla.py", "colab_train.py", "smolvla_summary.py",
-        "frame_check.py", "lerobot_policy_server.py",
+        "frame_check.py", "learning_bar.py", "lerobot_policy_server.py",
     )
     sources = [(root / "tools" / name, Path("tools") / name) for name in tool_names]
     sources.extend((root / "src/rll" / name, Path("src/rll") / name) for name in ("run_folder.py", "policy_wire.py"))
