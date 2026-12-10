@@ -3,6 +3,8 @@ name = "robot-learning-lab"
 version = "0.0.1"
 description = "Breadth-first extension of teleop-il: stress tests, data generation, policy designs, deployment."
 requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["teleop-il"]
 
 [build-system]

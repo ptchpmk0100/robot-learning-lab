@@ -4,7 +4,7 @@
   <version>0.0.1</version>
   <description>Messages between the simulator bridge and the policy node (robot-learning-lab, I1).</description>
   <maintainer email="none@example.com">robot-learning-lab</maintainer>
-  <license>MIT</license>
+  <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
   <exec_depend>rosidl_default_runtime</exec_depend>
