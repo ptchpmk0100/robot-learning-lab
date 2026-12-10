@@ -45,6 +45,7 @@ The run folders under `runs/` are not in the repository, so these commands work 
 
 ```
 git clone --recurse-submodules https://github.com/ptchpmk0100/robot-learning-lab.git
+cd robot-learning-lab
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
 env -u PYTHONPATH uv run pytest                  # everything
