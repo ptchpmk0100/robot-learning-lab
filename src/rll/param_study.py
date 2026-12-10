@@ -11,11 +11,19 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import re
 import sys
 from pathlib import Path
 
-from rll.demo_curve import Bad, checkpoint_from_policy, read_harness, read_object
+from rll.demo_curve import (
+    Bad,
+    checkpoint_from_policy,
+    finite,
+    read_harness,
+    read_object,
+    usable_text,
+)
 
 PLANNED = (("frozen", "frozen"), ("lora", "LoRA rank 16"), ("full", "full"))
 LOG_METRICS = re.compile(r"\bstep_s:(\S+).*?\bmem_gb:(\S+)")
@@ -23,7 +31,7 @@ LOG_METRICS = re.compile(r"\bstep_s:(\S+).*?\bmem_gb:(\S+)")
 
 def _number(row: dict, field: str, source: Path) -> float | int:
     value = row.get(field)
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+    if not finite(value) or value <= 0:
         raise Bad(f"{source}: {field} must be a positive finite number")
     return value
 
@@ -42,7 +50,7 @@ def _training_rows(inputs: list[Path]) -> tuple[dict[str, tuple[dict, Path, Path
         for source in sorted(folder.glob("*.json")):
             candidate = read_object(source)
             config = candidate.get("config")
-            if config not in {name for name, _ in PLANNED}:
+            if config not in [name for name, _ in PLANNED]:
                 continue
             found = True
             if config in rows:
@@ -80,10 +88,10 @@ def _validate_training(config: str, row: dict, source: Path, folder: Path) -> tu
     }.issubset(command):
         raise Bad(f"{source}: command does not independently confirm full training")
     relative = row.get("checkpoint")
-    if not isinstance(relative, str) or not relative:
-        raise Bad(f"{source}: checkpoint is empty")
+    if not usable_text(relative):
+        raise Bad(f"{source}: checkpoint must be a non-empty printable path")
     checkpoint = folder / relative
-    if not checkpoint.is_dir():
+    if not os.path.isdir(checkpoint):
         raise Bad(f"{source}: checkpoint folder {checkpoint} is missing")
     notes = [f"parameters come from {source.name} (the training run's own output; no model import is used)"]
     if config == "frozen":

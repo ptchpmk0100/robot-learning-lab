@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 
 def _module():
     path = Path(__file__).parents[1] / "tools/check_videos.py"
@@ -16,6 +18,32 @@ def _module():
 def _write(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
+
+
+# Wrong types and unusable values; 10**400 overflows before anything is allocated.
+WRONG = (None, True, -1, 1.5, 10**400, "", "x", "a\x00b", "a\ud800", "a" * 5000, [], ["x"], [[]], {}, {"x": []})
+
+
+def _mutations(value):
+    """Every copy of a JSON document with exactly one node replaced by a wrong value."""
+    yield from WRONG
+    if isinstance(value, dict):
+        for key, child in value.items():
+            for changed in _mutations(child):
+                yield {**value, key: changed}
+    elif isinstance(value, list) and value:
+        for changed in _mutations(value[0]):
+            yield [changed, *value[1:]]
+
+
+def _sweep(path: Path, run, capsys) -> None:
+    original = json.loads(path.read_text())
+    for changed in _mutations(original):
+        _write(path, changed)
+        code = run()
+        output = capsys.readouterr().out
+        assert code == 0 or (code == 1 and any(line.startswith("FAIL: ") for line in output.splitlines()))
+    _write(path, original)
 
 
 def _fixture(tmp_path: Path, monkeypatch) -> Path:
@@ -116,3 +144,54 @@ def test_malformed_compared_harness_fails_loudly(tmp_path, monkeypatch, capsys):
     (tmp_path / "harness/result.json").write_text("[")
     assert module.main([str(manifest)]) == 1
     assert capsys.readouterr().out.startswith("FAIL: ")
+
+
+def _assert_fail(code: int, capsys) -> None:
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out.startswith("FAIL: ")
+    assert "Traceback" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("task", ["lift"]),
+        ("task", {}),
+        ("label", {}),
+        ("label", ["failure"]),
+        ("file", "a" * 5000),
+        ("file", "a\ud800"),
+    ],
+)
+def test_wrong_clip_value_fails_loudly(tmp_path, monkeypatch, capsys, field, value):
+    module = _module()
+    manifest = _fixture(tmp_path, monkeypatch)
+    data = json.loads(manifest.read_text())
+    data["clips"][0][field] = value
+    _write(manifest, data)
+    _assert_fail(module.main([str(manifest)]), capsys)
+
+
+def test_unhashable_null_check_task_in_harness_fails_loudly(tmp_path, monkeypatch, capsys):
+    module = _module()
+    manifest = _fixture(tmp_path, monkeypatch)
+    source = tmp_path / "harness/result.json"
+    result = json.loads(source.read_text())
+    result["null_checks"][0]["task"] = []
+    _write(source, result)
+    _assert_fail(module.main([str(manifest)]), capsys)
+
+
+def test_non_utf8_ffprobe_error_fails_loudly(tmp_path, monkeypatch, capsys):
+    module = _module()
+    manifest = _fixture(tmp_path, monkeypatch)
+    (tmp_path / "bin/ffprobe").write_text("#!/bin/sh\nprintf 'bad \\377 tag\\n' >&2\nexit 1\n")
+    _assert_fail(module.main([str(manifest)]), capsys)
+
+
+@pytest.mark.parametrize("name", ["video-run/manifest.json", "harness/result.json"])
+def test_no_wrong_value_in_a_read_file_raises(tmp_path, monkeypatch, capsys, name):
+    module = _module()
+    manifest = _fixture(tmp_path, monkeypatch)
+    _sweep(tmp_path / name, lambda: module.main([str(manifest)]), capsys)

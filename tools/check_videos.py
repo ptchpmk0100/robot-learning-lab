@@ -13,11 +13,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-from rll.demo_curve import DEV_SEEDS, Bad, read_harness
+from rll.demo_curve import DEV_SEEDS, TASKS, Bad, read_harness, usable_text
 
 
 def _manifest(path: Path) -> dict:
@@ -29,8 +30,8 @@ def _manifest(path: Path) -> dict:
         raise Bad(f"manifest {path} is not valid JSON ({type(error).__name__})") from None
     if not isinstance(value, dict):
         raise Bad("manifest must contain a JSON object")
-    if not isinstance(value.get("harness"), str) or not value["harness"]:
-        raise Bad("manifest harness must be a non-empty path string")
+    if not usable_text(value.get("harness")):
+        raise Bad("manifest harness must be a non-empty printable path string")
     if not isinstance(value.get("clips"), list) or not value["clips"]:
         raise Bad("manifest clips must be a non-empty list")
     return value
@@ -52,6 +53,7 @@ def _duration(path: Path) -> float:
             check=False,
             capture_output=True,
             text=True,
+            errors="replace",
         )
     except OSError as error:
         raise Bad(f"cannot run ffprobe for {path.name}: {type(error).__name__}") from None
@@ -68,8 +70,8 @@ def _duration(path: Path) -> float:
 
 
 def _clip_path(base: Path, value: object, index: int) -> Path:
-    if not isinstance(value, str) or not value:
-        raise Bad(f"clip {index}: file must be a non-empty relative path")
+    if not usable_text(value):
+        raise Bad(f"clip {index}: file must be a non-empty printable relative path")
     relative = Path(value)
     if relative.is_absolute() or ".." in relative.parts:
         raise Bad(f"clip {index}: file must stay under the manifest folder")
@@ -97,11 +99,11 @@ def check(path: Path) -> int:
         if not isinstance(clip, dict):
             raise Bad(f"clip {index} must be an object")
         policy, task, seed, label = (clip.get(field) for field in ("policy", "task", "seed", "label"))
-        if not isinstance(policy, str) or not policy or task not in {"lift", "place"}:
+        if not isinstance(policy, str) or not policy or task not in TASKS:
             raise Bad(f"clip {index}: policy and task are invalid")
         if isinstance(seed, bool) or not isinstance(seed, int) or seed not in DEV_SEEDS:
             raise Bad(f"clip {index}: seed must be in development v2 40000-40099")
-        if label not in {"success", "failure"}:
+        if label not in ("success", "failure"):
             raise Bad(f"clip {index}: label must be success or failure")
         key = (policy, task, seed)
         if key in seen:
@@ -114,7 +116,7 @@ def check(path: Path) -> int:
         if label != outcomes[key]:
             raise Bad(f"clip {index}: label is {label}; harness result is {outcomes[key]}")
         clip_path = _clip_path(path.parent, clip.get("file"), index)
-        if not clip_path.is_file():
+        if not os.path.isfile(clip_path):
             raise Bad(f"clip {index}: clip file is missing: {clip_path}")
         _duration(clip_path)
     return len(manifest["clips"])

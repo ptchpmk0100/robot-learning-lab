@@ -1,10 +1,38 @@
 import json
 from pathlib import Path
 
+import pytest
+
 
 def _write(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
+
+
+# Wrong types and unusable values; 10**400 overflows before anything is allocated.
+WRONG = (None, True, -1, 1.5, 10**400, "", "x", "a\x00b", "a\ud800", "a" * 5000, [], ["x"], [[]], {}, {"x": []})
+
+
+def _mutations(value):
+    """Every copy of a JSON document with exactly one node replaced by a wrong value."""
+    yield from WRONG
+    if isinstance(value, dict):
+        for key, child in value.items():
+            for changed in _mutations(child):
+                yield {**value, key: changed}
+    elif isinstance(value, list) and value:
+        for changed in _mutations(value[0]):
+            yield [changed, *value[1:]]
+
+
+def _sweep(path: Path, run, capsys) -> None:
+    original = json.loads(path.read_text())
+    for changed in _mutations(original):
+        _write(path, changed)
+        code = run()
+        output = capsys.readouterr().out
+        assert code == 0 or (code == 1 and any(line.startswith("FAIL: ") for line in output.splitlines()))
+    _write(path, original)
 
 
 def _fixture(tmp_path: Path) -> Path:
@@ -111,3 +139,66 @@ def test_wrong_seed_set_or_failed_null_check_fails(tmp_path, capsys):
     _write(harness / "result.json", result)
     assert demo_curve.main(["table", str(harness)]) == 1
     assert "null" in capsys.readouterr().out.lower()
+
+
+def _assert_fail(code: int, capsys) -> None:
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out.startswith("FAIL: ")
+    assert "Traceback" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("task", [[], {}])
+def test_unhashable_null_check_task_fails_loudly(tmp_path, capsys, task):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    result["null_checks"][0]["task"] = task
+    _write(harness / "result.json", result)
+    _assert_fail(demo_curve.main(["table", str(harness)]), capsys)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("policy", ["act"]), ("policy", {}), ("demos", 10**30)],
+)
+def test_wrong_training_value_fails_loudly(tmp_path, capsys, field, value):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    train_json = tmp_path / "runs/act-train/lift_act_25.json"
+    row = json.loads(train_json.read_text())
+    row[field] = value
+    _write(train_json, row)
+    _assert_fail(demo_curve.main(["table", str(harness)]), capsys)
+
+
+def test_latency_too_large_for_a_float_fails_loudly(tmp_path, capsys):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    result["cells"][0]["latency_ms"]["p95"] = 10**400
+    _write(harness / "result.json", result)
+    _assert_fail(demo_curve.main(["table", str(harness)]), capsys)
+
+
+def test_over_long_checkpoint_path_fails_loudly(tmp_path, capsys):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    policy = "lerobot:/" + "a" * 5000 + "/b/c/d/pretrained_model"
+    result["policies"] = [policy]
+    result["cells"][0]["policy"] = policy
+    _write(harness / "result.json", result)
+    _assert_fail(demo_curve.main(["table", str(harness)]), capsys)
+
+
+@pytest.mark.parametrize("name", ["runs/score-policy-harness/result.json", "runs/act-train/lift_act_25.json"])
+def test_no_wrong_value_in_a_read_file_raises(tmp_path, capsys, name):
+    from rll import demo_curve
+
+    harness = _fixture(tmp_path)
+    _sweep(tmp_path / name, lambda: demo_curve.main(["table", str(harness)]), capsys)

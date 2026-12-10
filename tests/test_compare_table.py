@@ -2,6 +2,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 
 def _module():
     path = Path(__file__).parents[1] / "tools/compare_table.py"
@@ -15,6 +17,32 @@ def _module():
 def _write(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
+
+
+# Wrong types and unusable values; 10**400 overflows before anything is allocated.
+WRONG = (None, True, -1, 1.5, 10**400, "", "x", "a\x00b", "a\ud800", "a" * 5000, [], ["x"], [[]], {}, {"x": []})
+
+
+def _mutations(value):
+    """Every copy of a JSON document with exactly one node replaced by a wrong value."""
+    yield from WRONG
+    if isinstance(value, dict):
+        for key, child in value.items():
+            for changed in _mutations(child):
+                yield {**value, key: changed}
+    elif isinstance(value, list) and value:
+        for changed in _mutations(value[0]):
+            yield [changed, *value[1:]]
+
+
+def _sweep(path: Path, run, capsys) -> None:
+    original = json.loads(path.read_text())
+    for changed in _mutations(original):
+        _write(path, changed)
+        code = run()
+        output = capsys.readouterr().out
+        assert code == 0 or (code == 1 and any(line.startswith("FAIL: ") for line in output.splitlines()))
+    _write(path, original)
 
 
 def _harness(tmp_path: Path) -> Path:
@@ -112,3 +140,31 @@ def test_malformed_compared_harness_fails_without_traceback(tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.out.startswith("FAIL: ")
     assert "Traceback" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("task", [[], {}])
+def test_unhashable_null_check_task_fails_loudly(tmp_path, capsys, task):
+    module = _module()
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    result["null_checks"][0]["task"] = task
+    _write(harness / "result.json", result)
+    assert module.main([str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL: ")
+
+
+@pytest.mark.parametrize("sentence", ["a\ud800", "a\x00b"])
+def test_unprintable_sentence_fails_loudly(tmp_path, capsys, sentence):
+    module = _module()
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    result["cells"][0]["sentence"] = sentence
+    _write(harness / "result.json", result)
+    assert module.main([str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL: ")
+
+
+def test_no_wrong_value_in_a_read_file_raises(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    _sweep(harness / "result.json", lambda: module.main([str(harness)]), capsys)
