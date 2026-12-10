@@ -86,6 +86,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A4b | ACT success against the number of demos | lift 36, 39, 58 and place 12, 17, 52 of 100 at 25, 50, 100 demos; 10 demos not trained | [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2) |
 | S1/A6 | SmolVLA with LoRA: first closed-loop score and a check on its own training frames | lift 1/100, place 0/100; it has not learned its demos | [SmolVLA first result](#s1a6-first-result-smolvla-with-lora-scores-near-zero) |
 | S1/A7 | One table of success and latency per trained policy, task and sentence, built from the harness runs and compared with this README | PASS on development v2: the table below matches seven harness runs (exit 0); it holds no held-out score | [Policy comparison table](#policy-comparison-table-s1a7) |
+| S1/A7b | Clips of the 100-demo ACT policies, one success and one failure per task, with labels checked against the harness | PASS: 4 clip labels match simulator state (exit 0 for each manifest); the check needs the local run folders | [Policy videos](#policy-videos-s1a7b) |
 
 ## Stress suite (A1)
 
@@ -1589,6 +1590,24 @@ The `lerobot:` rows ran on the CPU and the `lerobot-cuda:` rows on the GTX 1650,
 lift 50, lift 25 and place 50 runs shared the CPU with other scoring runs (see [Demo curve](#s1a4b-so-far-act-success-against-the-number-of-demos-development-v2)),
 so their times do not compare with the other rows. The SmolVLA run was scored before its noise was seeded. The run folders and checkpoints
 are under `runs/`, which is not committed, so the command works only on the machine that made them.
+
+## Policy videos (S1/A7b)
+
+Four clips of the ACT policies trained on 100 demos, one success and one failure per task. The label of each clip is the success flag
+that the harness read from simulator state for that policy, task and development v2 seed. They are rendered from a viewing camera,
+not from the 96 by 128 image the policy sees. Four chosen clips show what a success and a failure look like, not how often each happens.
+
+| Task | Seed | Result | Clip |
+|---|---|---|---|
+| lift | 40000 | success | [lift_seed40000_success.mp4](docs/media/lift_seed40000_success.mp4) |
+| lift | 40001 | failure | [lift_seed40001_failure.mp4](docs/media/lift_seed40001_failure.mp4) |
+| place | 40002 | success | [place_seed40002_success.mp4](docs/media/place_seed40002_success.mp4) |
+| place | 40000 | failure | [place_seed40000_failure.mp4](docs/media/place_seed40000_failure.mp4) |
+
+Verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-lift.json`, exit 0) and
+verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/manifest-place.json`, exit 0). The clips and manifests are
+copies of `runs/20261210T145844Z-policy-video`. **The check passes only on the machine that made them:** each manifest records its harness
+run and checkpoint by that machine's paths under `runs/`, which is not committed, so in a fresh clone it prints FAIL and exits 1.
 
 ## License
 

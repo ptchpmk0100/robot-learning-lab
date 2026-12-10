@@ -1,0 +1,53 @@
+{
+  "harness": "/home/pmkhoi/robot-learning-lab/runs/20261209T181927Z-policy-harness",
+  "command": [
+    "env",
+    "-u",
+    "PYTHONPATH",
+    "uv",
+    "run",
+    "python",
+    "-m",
+    "rll.policy_video",
+    "--harness",
+    "/home/pmkhoi/robot-learning-lab/runs/20261209T181419Z-policy-harness",
+    "--harness",
+    "/home/pmkhoi/robot-learning-lab/runs/20261209T181927Z-policy-harness",
+    "--runs-dir",
+    "/home/pmkhoi/robot-learning-lab/runs"
+  ],
+  "size": [
+    960,
+    720
+  ],
+  "fps": 20,
+  "camera": {
+    "azimuth": 135.0,
+    "elevation": -25.0,
+    "distance": 0.8,
+    "lookat": [
+      0.2,
+      0.0,
+      0.05
+    ]
+  },
+  "gl": "mujoco.glfw",
+  "clips": [
+    {
+      "file": "place_seed40002_success.mp4",
+      "policy": "lerobot:/home/pmkhoi/robot-learning-lab/runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
+      "task": "place",
+      "seed": 40002,
+      "label": "success",
+      "steps": 222
+    },
+    {
+      "file": "place_seed40000_failure.mp4",
+      "policy": "lerobot:/home/pmkhoi/robot-learning-lab/runs/20261209T161110Z-colab-act-core/place_act_100-train/checkpoints/020000/pretrained_model",
+      "task": "place",
+      "seed": 40000,
+      "label": "failure",
+      "steps": 300
+    }
+  ]
+}
