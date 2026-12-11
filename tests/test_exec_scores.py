@@ -28,7 +28,7 @@ def fake_loader(path, beta):
 def run(tmp_path, *extra, loader=fake_loader, levels=(0, 100), **kwargs):
     argv = ["--runs-dir", str(tmp_path), "--policy", "some/policy", "--scene", "standard", *extra]
     code = main(argv, seeds=FEW, levels_ms=levels, chunk_loader=loader, **kwargs)
-    return code, sorted(p for p in tmp_path.iterdir() if p.is_dir())
+    return code, sorted(p for p in tmp_path.iterdir() if p.is_dir()) if tmp_path.exists() else []
 
 
 def test_every_mode_and_delay_is_scored_per_scene_and_written_to_a_new_folder(tmp_path, capsys):
@@ -65,16 +65,17 @@ def test_a_failing_null_check_makes_the_command_fail(tmp_path, monkeypatch):
     assert result["policies"][0]["scenes"][0]["null_problems"] == ["random policy succeeded 2/2"]
 
 
-def test_modes_and_horizon_can_be_chosen_and_impossible_settings_are_refused_before_any_run(tmp_path):
+def test_modes_and_horizon_can_be_chosen_and_impossible_settings_fail_before_any_run(tmp_path, capsys):
     code, (folder,) = run(tmp_path, "--mode", "naive", "--horizon", "5")
     scene = json.loads((folder / "result.json").read_text())["policies"][0]["scenes"][0]
     assert code == 0 and [r["mode"] for r in scene["rows"]] == ["naive", "naive"]
-    with pytest.raises(ValueError):          # 300 ms is 6 steps: a 5-step horizon cannot keep one request in flight
-        run(tmp_path / "x", "--mode", "naive", "--horizon", "5", levels=(0, 300))
-    assert not (tmp_path / "x").exists()
-    with pytest.raises(ValueError):
-        run(tmp_path / "y", levels=(100,))   # the 0 ms row is the P5-b check: it must be there
-
+    capsys.readouterr()
+    for extra, levels in ((("--mode", "naive", "--horizon", "5"), (0, 300)),   # 6 steps: no request in flight at s 5
+                          ((), (100,)),                                         # no 0 ms row: P5-b cannot be checked
+                          (("--delay-ms", "100", "--delay-ms", "0"), (0,)),     # the 0 ms row must come first
+                          (("--delay-ms", "0", "--delay-ms", "75"), (0,))):     # between control steps
+        code, folders = run(tmp_path / "x", *extra, levels=levels)
+        assert code == 1 and not folders and "FAIL" in capsys.readouterr().out
 
 def test_the_default_levels_and_seeds():
     assert es.LEVELS_MS == (0, 50, 100, 150, 200, 250, 300) and es.DEV_V2 == tuple(range(40_000, 40_100))

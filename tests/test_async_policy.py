@@ -176,3 +176,11 @@ def test_rtc_requests_like_naive_and_hands_the_old_chunk_in_the_new_frame_to_the
 def test_rtc_needs_a_guided_sampler():
     with pytest.raises(ValueError):
         AsyncPolicy(CountingChunks(), 2, 5, "rtc", controller=FakeController())
+
+
+def test_rtc_starts_each_episode_with_a_plain_request():
+    chunks = GuidedChunks()
+    policy = AsyncPolicy(chunks, 2, 5, "rtc", controller=FakeController())
+    play(policy, 11)
+    play(policy, 11)                    # play() resets: the old episode's chunk must not be joined
+    assert chunks.calls == 6 and len(chunks.guided_calls) == 4

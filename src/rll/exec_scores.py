@@ -151,12 +151,16 @@ def main(argv=None, *, seeds=DEV_V2, levels_ms=LEVELS_MS, chunk_loader=load_chun
     modes = tuple(args.mode or default_modes)
     if args.delay_ms:
         levels_ms = tuple(args.delay_ms)
-    if not levels_ms or levels_ms[0] != 0:
-        raise ValueError("the levels must start at 0 ms: that row is checked against PolicyV2 (bar P5-b)")
-    steps_of = [delay_steps(ms) for ms in levels_ms]           # refuses a value between control steps
-    for mode in modes:                                        # refuses impossible settings before any run
-        for d in steps_of:
-            check_settings(d, args.horizon, mode, modes_available)
+    try:                                                      # impossible settings: FAIL before any run
+        if not levels_ms or levels_ms[0] != 0:
+            raise ValueError("the levels must start at 0 ms: that row is checked against PolicyV2 (bar P5-b)")
+        steps_of = [delay_steps(ms) for ms in levels_ms]       # refuses a value between control steps
+        for mode in modes:
+            for d in steps_of:
+                check_settings(d, args.horizon, mode, modes_available)
+    except ValueError as e:
+        print(f"FAIL: {e}")
+        return 1
     make = policy_factory or (lambda chunk_fn, d, s, mode, m: AsyncPolicy(chunk_fn, d, s, mode, m=m))
 
     loaded = {}
