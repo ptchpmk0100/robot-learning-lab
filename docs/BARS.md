@@ -86,3 +86,9 @@ retraining (`--n-action-steps`, `--temporal-ensemble`). The bars above are uncha
   on a tie, the candidate that executes more actions per prediction (cheapest to run).
 - The chosen option is then scored once on development v2 and reported beside the 100-action score, whatever the result.
 - Only the 100-demo checkpoints. The demo-count curve keeps the checkpoint's own execution.
+
+## Correction, added 2026-12-11: which old policy the "for scale" numbers under bar 2 belong to
+Bar 2 says "the old image policy lifted 96, 90 and 84 of 100 trained on the human demos alone". That is wrong. 96, 90 and 84 are the old
+**state** policy (it is given the cube pose), three training seeds, 100 human demos. The old **image** policy lifted 97/100 on held-out
+positions, one training seed, trained on the demos plus transformed copies (`vendor/teleop-il/README.md`, "State policy" and "Image policy").
+The line is left as written; the bar itself (80 of 100) and every score are unchanged.
