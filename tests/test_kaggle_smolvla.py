@@ -720,3 +720,123 @@ def test_frame_check_cell_packages_the_evidence_and_then_fails_after_a_failed_tr
 
     assert "DOWNLOAD EVIDENCE ZIP" in capfd.readouterr().out
     assert (tmp_path / "run-evidence.zip").is_file()
+
+
+LR_PREFIXES = ("--policy.optimizer_lr", "--policy.scheduler_", "--peft.lora_alpha")
+
+
+def test_chosen_episodes_and_a_constant_learning_rate_reach_the_command(tmp_path):
+    module = load_module()
+    args = module.build_command(
+        "frozen_100", tmp_path / "dataset", tmp_path / "out", episodes=[0, 1, 100, 101], lr=1e-4, constant_lr=True
+    )
+    assert [arg for arg in args if arg.startswith("--dataset.episodes=")] == ["--dataset.episodes=[0,1,100,101]"]
+    assert [arg for arg in args if arg.startswith(LR_PREFIXES)] == [
+        "--policy.optimizer_lr=0.0001",
+        "--policy.scheduler_decay_lr=0.0001",
+        "--policy.scheduler_warmup_steps=0",
+    ]
+
+
+def test_a_learning_rate_alone_leaves_the_schedule_as_it_was(tmp_path):
+    module = load_module()
+    args = module.build_command("frozen_100", tmp_path / "dataset", tmp_path / "out", lr=3e-4)
+    assert [arg for arg in args if arg.startswith(LR_PREFIXES)] == ["--policy.optimizer_lr=0.0003"]
+
+
+def test_lora_rank_and_alpha_replace_the_defaults(tmp_path):
+    module = load_module()
+    args = module.build_command("lora_100", tmp_path / "dataset", tmp_path / "out", peft_r=64, peft_alpha=64)
+    assert [arg for arg in args if arg.startswith("--peft.")] == [
+        "--peft.method_type=LORA", "--peft.r=64", "--peft.lora_alpha=64"
+    ]
+
+
+def test_the_new_options_unset_leave_every_command_as_it_was(tmp_path):
+    module = load_module()
+    for name in module.RUNS:
+        plain = module.build_command(name, tmp_path / "dataset", tmp_path / "out")
+        explicit = module.build_command(
+            name, tmp_path / "dataset", tmp_path / "out",
+            episodes=None, lr=None, constant_lr=False, peft_r=None, peft_alpha=None,
+        )
+        assert plain == explicit
+        assert not any(arg.startswith(LR_PREFIXES) for arg in plain)
+
+
+def run_main(module, monkeypatch, tmp_path, name: str, *extra: str):
+    """The command-line path with a fake trainer that finishes its two steps."""
+    fake = tmp_path / "fake_ok.py"
+    fake.write_text("print('step:2 loss:1 step_s:2 mem_gb:3')\nprint('Training: 2/2 [done]')\n")
+    monkeypatch.setattr(module, "TRAINER", [sys.executable, str(fake)])
+    out = tmp_path / "out"
+    out.mkdir()
+    code = module.main(
+        ["run", "--name", name, "--data", str(make_dataset(tmp_path)), "--out", str(out), "--steps", "2", *extra]
+    )
+    return code, out
+
+
+def test_cli_passes_the_new_options_on_and_records_the_episodes_trained_on(tmp_path, monkeypatch):
+    module = load_module()
+    code, out = run_main(
+        module, monkeypatch, tmp_path, "lora_100", "--episodes", "0,1,100,101", "--lr", "1e-3",
+        "--constant-lr", "--peft-r", "64", "--peft-alpha", "64",
+    )
+    assert code == 0
+    row = json.loads((out / "lora_100.json").read_text())
+    assert row["episodes"] == [0, 1, 100, 101]
+    assert row["demos_per_task"] == 2
+    for flag in (
+        "--dataset.episodes=[0,1,100,101]", "--policy.optimizer_lr=0.001", "--policy.scheduler_decay_lr=0.001",
+        "--policy.scheduler_warmup_steps=0", "--peft.r=64", "--peft.lora_alpha=64",
+    ):
+        assert flag in row["command"]
+
+
+def test_unequal_episode_counts_record_no_demos_per_task(tmp_path, monkeypatch):
+    module = load_module()
+    code, out = run_main(module, monkeypatch, tmp_path, "frozen_100", "--episodes", "0,1,100")
+    assert code == 0
+    assert json.loads((out / "frozen_100.json").read_text())["demos_per_task"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "extra", "message"),
+    [
+        ("frozen_100", ["--episodes", ""], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,,1"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,one"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,1.5"], "episodes must be"),
+        ("frozen_100", ["--episodes", "-1,100"], "--episodes"),
+        ("frozen_100", ["--episodes=-1,100"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,0,100"], "more than once"),
+        ("frozen_100", ["--episodes", "0,200"], "unknown episode 200"),
+        ("frozen_100", ["--lr", "0"], "lr must be"),
+        ("frozen_100", ["--lr", "nan"], "lr must be"),
+        ("frozen_100", ["--lr", "fast"], "--lr"),
+        ("frozen_100", ["--constant-lr"], "--constant-lr needs --lr"),
+        ("lora_100", ["--peft-r", "0"], "must be positive"),
+        ("lora_100", ["--peft-alpha", "-4"], "must be positive"),
+        ("frozen_100", ["--peft-r", "64"], "LoRA runs only"),
+        ("full_100", ["--peft-alpha", "64"], "LoRA runs only"),
+    ],
+)
+def test_cli_refuses_a_bad_new_option_with_one_fail_line(tmp_path, monkeypatch, capsys, name, extra, message):
+    module = load_module()
+    code, out = run_main(module, monkeypatch, tmp_path, name, *extra)
+    assert code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and message in lines[0], lines
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("extra", [["--lr", "1e-4"], ["--peft-r", "64"], ["--peft-alpha", "64"]])
+def test_cli_refuses_an_option_a_resumed_trainer_would_ignore(tmp_path, monkeypatch, capsys, extra):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    save_like_lerobot(previous, 1)
+    code, out = run_main(module, monkeypatch, tmp_path, "lora_100", "--resume-from", str(previous), *extra)
+    assert code == 1
+    assert "cannot change on --resume-from" in capsys.readouterr().out
+    assert list(out.iterdir()) == []
