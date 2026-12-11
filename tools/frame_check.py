@@ -482,10 +482,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--episodes-per-task", type=int, default=10, help="per tray on a sorting dataset")
     parser.add_argument("--trays", help="sorting datasets only: judge these trays, e.g. left (default: all three)")
+    parser.add_argument("--bar", default="0.5", help="sorting datasets: the real/hold mark each tray must be below "
+                        "(0.5 is docs/BARS.md bar 6; the memorize test asks 0.2)")
     parser.add_argument("--frames-per-episode", type=int, default=5)
     parser.add_argument("--horizon", type=int, default=50)
     parser.add_argument("--runs-dir", default="runs")
     return parser
+
+
+def parse_bar(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise FrameCheckError(f"--bar must be a number above 0 and at most 1, got {text[:20]!r}") from None
+    if not 0 < value <= 1:               # also refuses nan and inf
+        raise FrameCheckError(f"--bar must be a number above 0 and at most 1, got {text[:20]!r}")
+    return value
 
 
 def judge_trays(record: dict, args, groups) -> tuple[dict, list[str], bool]:
@@ -501,14 +513,15 @@ def judge_trays(record: dict, args, groups) -> tuple[dict, list[str], bool]:
     suffix = f" ({'; '.join(notes)})" if notes else ""
     stored, lines, missing = {}, [], False
     for name in record["results"]:
-        ratios, met = bar.judge_tasks(record, name, groups)
-        stored[name] = {"ratios": ratios, "met": met}
+        limit = parse_bar(args.bar)
+        ratios, met = bar.judge_tasks(record, name, groups, bar=limit)
+        stored[name] = {"ratios": ratios, "met": met, "bar": limit}
         shown = " ".join(f"{tray}={'missing' if value is None else format(value, '.3f')}" for tray, value in ratios.items())
         if met is None:
             missing = True
             lines.append(f"{bar.NO_VERDICT}: {name} {shown}{suffix}")
         else:
-            lines.append(f"LEARNING BAR {'MET' if met else 'NOT MET'} {name} (real/hold < {bar.BAR} on each tray): {shown}{suffix}")
+            lines.append(f"LEARNING BAR {'MET' if met else 'NOT MET'} {name} (real/hold < {limit} on each tray): {shown}{suffix}")
     return stored, lines, missing
 
 
@@ -517,6 +530,7 @@ def run(args) -> Path:
     checkpoints = parse_checkpoints(args.checkpoint)
     if args.episodes_per_task < 1 or args.frames_per_episode < 1 or args.horizon < 1:
         raise FrameCheckError("sampling counts and horizon must be positive")
+    parse_bar(args.bar)
     listed = None if args.episodes is None else parse_episodes(args.episodes)
     cameras, groups, metadata = None, TASKS, None
     if is_sort_dataset(dataset_path):

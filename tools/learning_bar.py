@@ -14,8 +14,9 @@ TASKS = ("lift", "place")
 NO_VERDICT = "FRAME CHECK FAILED, no verdict"
 
 
-def judge_tasks(record: dict, name: str, tasks: tuple[str, ...]) -> tuple[dict, bool | None]:
-    """Bar 6 on each task (or sorting tray) of one checkpoint: the ratios, and met, or None when any ratio is missing."""
+def judge_tasks(record: dict, name: str, tasks: tuple[str, ...], bar: float = BAR) -> tuple[dict, bool | None]:
+    """Bar 6 on each task (or sorting tray) of one checkpoint: the ratios, and met, or None when any ratio is missing.
+    `bar` is 0.5 unless a stricter mark is asked for (the memorize test uses 0.2); met means every ratio is below it."""
     results = record.get("results")
     entry = results.get(name) if isinstance(results, dict) else None
     rows = entry.get("tasks") if isinstance(entry, dict) else None
@@ -28,7 +29,7 @@ def judge_tasks(record: dict, name: str, tasks: tuple[str, ...]) -> tuple[dict, 
         ratios[task] = ratio if number and math.isfinite(ratio) else None
     if not ratios or None in ratios.values():
         return ratios, None
-    return ratios, all(ratio < BAR for ratio in ratios.values())
+    return ratios, all(ratio < bar for ratio in ratios.values())
 
 
 def judge(frame_exit: int | None, record: dict | None, samples: list[int]) -> tuple[list[dict], str]:
