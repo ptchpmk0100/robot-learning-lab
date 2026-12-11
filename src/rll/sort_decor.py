@@ -1,4 +1,4 @@
-"""Scenery around the sorting cell: a steel workbench in a factory lab. Visual only, nothing here collides.
+"""Scenery around the sorting cell: a workbench in a white research lab. Visual only, nothing here collides.
 
 Colours stay muted on purpose: the pickable and distractor objects must remain the only saturated things in view."""
 from __future__ import annotations
@@ -6,22 +6,28 @@ from __future__ import annotations
 import mujoco
 
 FLOOR_Z = -0.75                      # the lab floor, below the work surface at z = 0
-_STEEL = (0.36, 0.38, 0.41, 1.0)
-_BENCH = (0.47, 0.48, 0.50, 1.0)
-_CONCRETE = (0.50, 0.49, 0.47, 1.0)
-_WALL = (0.74, 0.74, 0.71, 1.0)
-_DADO = (0.42, 0.47, 0.50, 1.0)
-_CARDBOARD = (0.55, 0.47, 0.36, 1.0)
-_CRATE = (0.30, 0.33, 0.37, 1.0)
-_GLASS = (0.80, 0.85, 0.88, 1.0)
+_STEEL = (0.60, 0.62, 0.66, 1.0)
+_BENCH = (0.82, 0.83, 0.85, 1.0)
+_CONCRETE = (0.72, 0.73, 0.75, 1.0)     # light lab floor
+_WALL = (0.93, 0.93, 0.93, 1.0)
+_DADO = (0.82, 0.84, 0.87, 1.0)
+_CARDBOARD = (0.84, 0.81, 0.76, 1.0)
+_CRATE = (0.72, 0.75, 0.79, 1.0)
+_GLASS = (0.86, 0.92, 0.97, 1.0)
+_GLOW = 0.20                            # how much the room surfaces shine by themselves, so they read white, not grey
 
 
 def add_factory_lab(spec: mujoco.MjSpec) -> None:
     world = spec.worldbody
 
+    materials = {}
+
     def box(name, pos, half, rgba):
+        if rgba not in materials:
+            materials[rgba] = f"decor_material_{len(materials)}"
+            spec.add_material(name=materials[rgba], rgba=rgba, emission=_GLOW, specular=0.0)
         world.add_geom(name=f"decor_{name}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=pos, size=half, rgba=rgba,
-                       contype=0, conaffinity=0)
+                       material=materials[rgba], contype=0, conaffinity=0)
 
     # Workbench: a thick top under the cell's table plate, four legs, a lower shelf.
     box("bench_top", [0.12, 0.0, -0.036], [0.40, 0.34, 0.024], _BENCH)
