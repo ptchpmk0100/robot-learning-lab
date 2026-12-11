@@ -135,8 +135,8 @@ def make_env(task: str, scene: str):
     return PlaceEnv() if task == "place" else ConditionEnv(SCENES[scene])
 
 
-def _encode_video(frames: list[np.ndarray], path: Path) -> None:
-    big = np.repeat(np.repeat(np.stack(frames), VIDEO_SCALE, axis=1), VIDEO_SCALE, axis=2)
+def _encode_video(frames: list[np.ndarray], path: Path, scale: int = VIDEO_SCALE) -> None:
+    big = np.repeat(np.repeat(np.stack(frames), scale, axis=1), scale, axis=2)
     h, w = big.shape[1:3]
     proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                            "-r", str(VIDEO_FPS), "-i", "-", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(path)],
@@ -338,7 +338,13 @@ def _plan(args, seed_blocks) -> Plan:
     cells = list(dict.fromkeys(cells))
     for cell in cells:
         check_cell(*cell)
-    video_seeds = frozenset(_int(v, "--video") for v in args.video.split(",") if v.strip())
+    video_seeds = parse_video_seeds(args.video, seeds)
+    execution = execution_options(args.n_action_steps, args.temporal_ensemble, args.policy)
+    return Plan(list(args.policy), cells, seeds, video_seeds, execution, diagnosis)
+
+
+def parse_video_seeds(text: str, seeds) -> frozenset[int]:
+    video_seeds = frozenset(_int(v, "--video") for v in text.split(",") if v.strip())
     if len(video_seeds) > MAX_VIDEO_SEEDS:
         raise HarnessError(f"at most {MAX_VIDEO_SEEDS} video seeds")
     stray = sorted(video_seeds - set(seeds))
@@ -346,19 +352,23 @@ def _plan(args, seed_blocks) -> Plan:
         raise HarnessError(f"video seed {stray[0]} is not among the scored seeds ({seeds[0]} to {seeds[-1]})")
     if video_seeds and shutil.which("ffmpeg") is None:
         raise HarnessError("ffmpeg is not on PATH, so no video can be written")
-    execution = {k: v for k, v in (("n_action_steps", args.n_action_steps), ("temporal_ensemble", args.temporal_ensemble))
+    return video_seeds
+
+
+def execution_options(n_action_steps: int | None, temporal_ensemble: float | None, policies: list[str]) -> dict | None:
+    execution = {k: v for k, v in (("n_action_steps", n_action_steps), ("temporal_ensemble", temporal_ensemble))
                  if v is not None}
     if len(execution) > 1:
         raise HarnessError("--n-action-steps and --temporal-ensemble cannot be used together (an ensemble executes 1 step)")
     if execution:
-        if args.n_action_steps is not None and args.n_action_steps < 1:
+        if n_action_steps is not None and n_action_steps < 1:
             raise HarnessError("--n-action-steps wants a whole number of at least 1")
-        if args.temporal_ensemble is not None and not math.isfinite(args.temporal_ensemble):
+        if temporal_ensemble is not None and not math.isfinite(temporal_ensemble):
             raise HarnessError("--temporal-ensemble must be a finite number")
-        other = [spec for spec in args.policy if parse_policy(spec)[0] not in ("lerobot", "lerobot-cuda")]
+        other = [spec for spec in policies if parse_policy(spec)[0] not in ("lerobot", "lerobot-cuda")]
         if other:
             raise HarnessError(f"--n-action-steps and --temporal-ensemble apply to lerobot checkpoints only, not {other[0]!r}")
-    return Plan(list(args.policy), cells, seeds, video_seeds, execution or None, diagnosis)
+    return execution or None
 
 
 def _run_null_checks(plan: Plan, env_factory) -> tuple[list[dict], list[str]]:

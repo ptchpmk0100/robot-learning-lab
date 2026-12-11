@@ -5,7 +5,9 @@ separate process (`tools/lerobot_policy_server.py`). This file is the one defini
 standard library and numpy, so the server loads it by path without importing the `rll` package.
 
 A frame is an 8-byte little-endian length and that many bytes. A request is a JSON header, a newline and then the raw image
-bytes (uint8, height x width x 3, shape in the header; none for reset and close). A reply is one JSON object."""
+bytes (uint8, height x width x 3, shape in the header; none for reset and close). A request with named cameras (the sorting
+task) has `images`, a list of names, in the header and one 240x320x3 image per name, in that order. A reply is one JSON
+object."""
 from __future__ import annotations
 
 import json
@@ -14,7 +16,8 @@ import struct
 import numpy as np
 
 _LENGTH = struct.Struct("<Q")
-MAX_FRAME = 64 * 1024 * 1024    # a request is a 96x128x3 image and a few numbers (about 37 kB); anything near this is not a frame
+MAX_FRAME = 64 * 1024 * 1024    # a request is a few images and numbers (under 1 MB); anything near this is not a frame
+CAMERA_SHAPE = (240, 320, 3)    # of each named camera image
 
 
 def write_frame(stream, payload: bytes) -> None:
@@ -40,11 +43,24 @@ def read_frame(stream) -> bytes | None:
     return payload
 
 
-def encode_request(op: str, state=None, sentence: str = "", image=None, episode_seed: int | None = None) -> bytes:
+def encode_request(op: str, state=None, sentence: str = "", image=None, episode_seed: int | None = None,
+                   images: dict | None = None) -> bytes:
     header = {"op": op, "sentence": sentence, "state": None if state is None else [float(x) for x in state]}
     if episode_seed is not None:
         header["episode_seed"] = int(episode_seed)
     body = b""
+    if images is not None:
+        if image is not None:
+            raise ValueError("a request carries one image or named images, not both")
+        if not images:
+            raise ValueError("a request with named images has no camera in it")
+        for name, value in images.items():      # never converted: a float image cast to uint8 would be silently black
+            value = np.asarray(value)
+            if value.dtype != np.uint8 or value.shape != CAMERA_SHAPE:
+                raise ValueError(f"camera {name!r} must be a uint8 image of shape {CAMERA_SHAPE}, got {value.dtype} "
+                                 f"{value.shape}")
+            body += value.tobytes()
+        header["images"] = list(images)
     if image is not None:
         image = np.ascontiguousarray(image, dtype=np.uint8)
         header["image_shape"] = list(image.shape)
@@ -53,9 +69,19 @@ def encode_request(op: str, state=None, sentence: str = "", image=None, episode_
 
 
 def decode_request(payload: bytes):
-    """(header dict, image array or None)."""
+    """(header dict, image): an array, a dict of name -> array for named cameras, or None."""
     head, _, body = payload.partition(b"\n")
     header = json.loads(head)
+    names = header.get("images")
+    if names is not None:
+        size = int(np.prod(CAMERA_SHAPE))
+        if (not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names)
+                or len(set(names)) != len(names)):
+            raise ValueError(f"images must be a list of distinct camera names, got {names!r}")
+        if len(body) != size * len(names):
+            raise ValueError(f"{len(names)} cameras need {size * len(names)} bytes, the request has {len(body)}")
+        return header, {name: np.frombuffer(body, np.uint8, size, i * size).reshape(CAMERA_SHAPE)
+                        for i, name in enumerate(names)}
     shape = header.get("image_shape")
     image = None if shape is None else np.frombuffer(body, np.uint8).reshape(shape)
     return header, image

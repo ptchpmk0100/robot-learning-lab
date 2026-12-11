@@ -50,8 +50,9 @@ def main() -> int:
             wire.write_frame(stdout, wire.encode_reply(ok=False, error="the policy refused"))
             continue
         action = [float(x) + resets for x in header["state"]]
-        wire.write_frame(stdout, wire.encode_reply(ok=True, action=action, sentence=header["sentence"],
-                                                   image_sum=int(image.sum()) if image is not None else None))
+        seen = ({"image_sums": {k: int(v.sum()) for k, v in image.items()}, "header_keys": sorted(header)}
+                if isinstance(image, dict) else {"image_sum": int(image.sum()) if image is not None else None})
+        wire.write_frame(stdout, wire.encode_reply(ok=True, action=action, sentence=header["sentence"], **seen))
 
 
 if __name__ == "__main__":

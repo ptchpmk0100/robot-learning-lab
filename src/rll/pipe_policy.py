@@ -1,7 +1,7 @@
 """A policy that runs in another process and is called through a pipe (S1/A2). Wire format: `rll.policy_wire`.
 
-The harness-side half: `PipePolicy(command)` starts the server, and calling it with an observation (`joint_pos`, `image`,
-`sentence`) returns six joint targets. A server that cannot start, dies, or reports an error raises `PolicyServerError`
+The harness-side half: `PipePolicy(command)` starts the server, and calling it with an observation (`joint_pos`, `sentence`,
+and `image` or, for named cameras, `images`) returns six joint targets. Nothing else of the observation is sent. A server that cannot start, dies, or reports an error raises `PolicyServerError`
 with the reason, so a harness can print FAIL and exit 1 instead of a traceback."""
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ class PipePolicy:
         self._ask(wire.encode_request("reset", episode_seed=episode_seed))
 
     def __call__(self, obs) -> np.ndarray:
-        reply = self._ask(wire.encode_request("act", state=obs["joint_pos"], sentence=obs.get("sentence", ""),
-                                              image=obs["image"]))
+        camera = {"images": obs["images"]} if "images" in obs else {"image": obs["image"]}
+        reply = self._ask(wire.encode_request("act", state=obs["joint_pos"], sentence=obs.get("sentence", ""), **camera))
         if "action" not in reply:
             raise PolicyServerError("the policy server answered ok but sent no action")
         try:
