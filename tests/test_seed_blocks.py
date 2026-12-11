@@ -13,7 +13,7 @@ def test_held_out_v2_is_the_declared_block_of_100():
 
 
 def test_the_new_blocks_share_nothing_with_any_existing_block_or_each_other():
-    training_and_demos = set(range(0, 10_000))
+    training_and_demos = set(range(10_000))
     others = [training_and_demos, set(HELD_OUT_SEEDS), set(DEV_SEEDS)]
     for block in (set(DEV_V2), set(HELD_OUT_V2)):
         for other in others:
@@ -29,7 +29,7 @@ def test_the_copy_blocks_are_the_declared_blocks_of_1000():
 
 def test_the_copy_blocks_share_nothing_with_the_old_copies_the_demos_the_other_blocks_or_each_other():
     from rll.seeds import CONDITION_COPY_SEEDS, RECOVERY_COPY_SEEDS
-    old_copies_and_demos = set(range(0, 2_000))            # demos 600-723, practice and trial seeds, copies 1000-1999
+    old_copies_and_demos = set(range(2_000))            # demos 600-723, practice and trial seeds, copies 1000-1999
     for block in (set(CONDITION_COPY_SEEDS), set(RECOVERY_COPY_SEEDS)):
         for other in (old_copies_and_demos, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
             assert block.isdisjoint(other)
@@ -38,10 +38,14 @@ def test_the_copy_blocks_share_nothing_with_the_old_copies_the_demos_the_other_b
 
 
 def test_the_estimator_tuning_block_is_100_training_range_seeds_that_share_nothing_with_any_other_block():
-    from rll.seeds import CONDITION_COPY_SEEDS, ESTIMATOR_TUNE_SEEDS, RECOVERY_COPY_SEEDS
+    from rll.seeds import (
+        CONDITION_COPY_SEEDS,
+        ESTIMATOR_TUNE_SEEDS,
+        RECOVERY_COPY_SEEDS,
+    )
     assert ESTIMATOR_TUNE_SEEDS == tuple(range(4_000, 4_100))
     assert max(ESTIMATOR_TUNE_SEEDS) < 10_000               # training range: never a held-out or development seed
-    used = set(range(0, 2_000)) | set(CONDITION_COPY_SEEDS) | set(RECOVERY_COPY_SEEDS)
+    used = set(range(2_000)) | set(CONDITION_COPY_SEEDS) | set(RECOVERY_COPY_SEEDS)
     for other in (used, set(HELD_OUT_SEEDS), set(DEV_SEEDS), set(DEV_V2), set(HELD_OUT_V2)):
         assert set(ESTIMATOR_TUNE_SEEDS).isdisjoint(other)
 
@@ -96,3 +100,24 @@ def test_the_blocks_added_on_2026_12_10_are_declared_and_share_nothing_with_any_
     for name in new:
         if name != "HELD_OUT_V3":
             assert max(getattr(seeds, name)) < 10_000, name   # tuning and demo blocks stay in the training range
+
+
+def test_sort_blocks_share_nothing():
+    from rll import seeds
+    from rll.seeds import (
+        SORT_DEMO_SEEDS,
+        SORT_DEV_SEEDS,
+        SORT_HELD_OUT_SEEDS,
+        SORT_TUNE_SEEDS,
+    )
+
+    assert SORT_DEMO_SEEDS == tuple(range(9_400, 9_900))
+    assert SORT_TUNE_SEEDS == tuple(range(9_900, 10_000))
+    assert SORT_DEV_SEEDS == tuple(range(60_000, 60_100))
+    assert SORT_HELD_OUT_SEEDS == tuple(range(70_000, 70_100))
+    sort_blocks = [set(SORT_DEMO_SEEDS), set(SORT_TUNE_SEEDS), set(SORT_DEV_SEEDS), set(SORT_HELD_OUT_SEEDS)]
+    existing = [set(value) for name, value in vars(seeds).items() if name.isupper() and not name.startswith("SORT_")]
+    existing += [set(range(2_000)), set(HELD_OUT_SEEDS), set(DEV_SEEDS)]
+    for i, block in enumerate(sort_blocks):
+        assert all(block.isdisjoint(other) for other in existing)
+        assert all(block.isdisjoint(other) for other in sort_blocks[i + 1:])

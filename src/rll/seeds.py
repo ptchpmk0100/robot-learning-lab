@@ -14,3 +14,7 @@ MONITOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_100, 9_200))    # J2: where 
 BARRIER_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_200, 9_300))    # J4: where the barrier gain is chosen
 ACT_HORIZON_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_300, 9_400))   # S1: where ACT's actions per prediction is chosen
 HELD_OUT_V3: tuple[int, ...] = tuple(range(50_000, 50_100))         # P5 checkpoint, one configuration, once
+SORT_DEMO_SEEDS: tuple[int, ...] = tuple(range(9_400, 9_900))       # sorting workcell demonstrations
+SORT_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_900, 10_000))      # sorting expert and margin choices
+SORT_DEV_SEEDS: tuple[int, ...] = tuple(range(60_000, 60_100))      # sorting gates and null checks
+SORT_HELD_OUT_SEEDS: tuple[int, ...] = tuple(range(70_000, 70_100)) # sorting checkpoint only
