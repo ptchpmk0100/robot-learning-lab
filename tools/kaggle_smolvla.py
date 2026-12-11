@@ -50,10 +50,11 @@ POLICY_INPUT_FEATURES = {
     "observation.images.empty_camera_0": {"type": "VISUAL", "shape": [3, 480, 640]},
     "observation.images.empty_camera_1": {"type": "VISUAL", "shape": [3, 480, 640]},
 }
-# front and wrist take the base model's first two camera slots; the third stays blank, as two did for lift and place
+# front and wrist take the base model's first two camera slots. Only those two are declared: no blank padding camera,
+# because each one is another image through the vision model (scripts/two_camera_probe.py).
 SORT_RENAME_MAP = dict(zip(SORT_CAMERAS, ("observation.images.camera1", "observation.images.camera2"), strict=True))
 SORT_INPUT_FEATURES = {
-    key: value for key, value in POLICY_INPUT_FEATURES.items() if key != "observation.images.empty_camera_1"
+    key: POLICY_INPUT_FEATURES[key] for key in ("observation.state", *SORT_RENAME_MAP.values())
 }
 _PARAMETER = re.compile(r"\b(num_learnable_params|num_total_params)=(\d+)\b")
 _SPEED = re.compile(r"\bstep_s:([-+0-9.eE]+)")

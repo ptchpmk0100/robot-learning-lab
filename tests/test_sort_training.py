@@ -206,8 +206,8 @@ def test_one_tray_act_run_fails_before_writing_anything(tmp_path, case):
 # ---------------------------------------------------------------- SmolVLA
 
 SMOLVLA_RENAME = {FRONT: "observation.images.camera1", WRIST: "observation.images.camera2"}
-SMOLVLA_INPUTS = {"observation.state", "observation.images.camera1", "observation.images.camera2",
-                  "observation.images.camera3", "observation.images.empty_camera_0"}
+SMOLVLA_INPUTS = {"observation.state", "observation.images.camera1", "observation.images.camera2"}
+SAVED_INPUTS = SMOLVLA_INPUTS | {"observation.images.camera3"}  # what a real checkpoint declares
 
 
 def hundred_per_tray(tmp_path: Path) -> Path:
@@ -574,7 +574,7 @@ def test_act_sort_run_cannot_pass_without_readable_metadata(tmp_path, problem):
     assert_fail(act_summary(act_run(tmp_path), None if problem == "no --data" else data))
 
 
-def vla_run(tmp_path: Path, episodes=(0, 1, 2, 3, 4, 5), inputs=SMOLVLA_INPUTS, rename=SMOLVLA_RENAME,
+def vla_run(tmp_path: Path, episodes=(0, 1, 2, 3, 4, 5), inputs=SAVED_INPUTS, rename=SMOLVLA_RENAME,
             saved_episodes=None, demos=2) -> Path:
     run = tmp_path / "vla"
     name = "sort_memorize_2"
@@ -611,9 +611,9 @@ def test_smolvla_sort_run_passes_with_its_dataset(tmp_path):
     {"episodes": (0, 1, 2, 3, 4, 6)},
     {"saved_episodes": [0, 1]},
     {"demos": 100},
-    {"inputs": SMOLVLA_INPUTS | {"observation.environment_state"}},
-    {"inputs": SMOLVLA_INPUTS | {"observation.images.empty_camera_1"}},
-    {"inputs": SMOLVLA_INPUTS - {"observation.images.camera2"}},
+    {"inputs": SAVED_INPUTS | {"observation.environment_state"}},
+    {"inputs": SAVED_INPUTS | {"observation.images.empty_camera_0"}},
+    {"inputs": SAVED_INPUTS - {"observation.images.camera2"}},
     {"rename": {FRONT: "observation.images.camera2", WRIST: "observation.images.camera1"}},
     {"rename": {"observation.images.policy": "observation.images.camera1"}},
 ])

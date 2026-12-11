@@ -47,7 +47,8 @@ CAMERA_INPUTS = {
     "observation.images.empty_camera_1",
 }
 EXPECTED_RENAME = {"observation.images.policy": "observation.images.camera1"}
-SORT_CAMERA_INPUTS = CAMERA_INPUTS - {"observation.images.empty_camera_1"}
+# camera3 stays declared in the saved config (it comes from the base model) but gets no image: as a real run saved it
+SORT_CAMERA_INPUTS = {"observation.images.camera1", "observation.images.camera2", "observation.images.camera3"}
 SORT_RENAME = {
     "observation.images.front": "observation.images.camera1",
     "observation.images.wrist": "observation.images.camera2",
