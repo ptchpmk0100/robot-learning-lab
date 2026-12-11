@@ -1108,7 +1108,7 @@ def test_cell_4_runs_the_chosen_run_and_keeps_the_speed_test_short(tmp_path, nam
     assert argv[:3] == ["speed", "--name", name]
     assert argv[argv.index("--batches") + 1] == "32"
     assert argv[argv.index("--steps") + 1] == "20"
-    assert argv[argv.index("--hours") + 1] == "5"
+    assert argv[argv.index("--hours") + 1] == "10"
 
 
 @pytest.mark.parametrize("name, ratio, verdict", [
