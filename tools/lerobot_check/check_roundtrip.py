@@ -214,7 +214,9 @@ def run(folder: Path) -> int:
     from lerobot.datasets.compute_stats import aggregate_stats, compute_episode_stats
     try:
         ds = LeRobotDataset("local/rll-export", root=root)
-        table = ds.hf_dataset.with_format("numpy")[:]
+        # Numbers only: a full slice with the image columns decodes every picture at once (about 40 GB at 300 demos).
+        table = ds.hf_dataset.remove_columns(image_features).with_format("numpy")[:]
+        frames = ds.hf_dataset.with_format("numpy")                  # images are read one episode at a time
         tasks = ds.meta.tasks
         episodes = [ds.meta.episodes[i] for i in range(len(ds.meta.episodes))]
     except Exception as err:
@@ -245,7 +247,7 @@ def run(folder: Path) -> int:
         sl = slice(lo, hi)
         for image_feature in image_features:
             try:
-                got_images = table[image_feature][sl]
+                got_images = frames[sl][image_feature]
                 src_images = source_images[i] if source_images is not None else None
                 if len(got_images) != n:
                     problems.append(f"episode {i}: {image_feature} frame count differs")
