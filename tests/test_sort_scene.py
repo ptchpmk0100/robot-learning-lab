@@ -9,7 +9,12 @@ import numpy as np
 import pytest
 
 import rll.sort_scene as scene
-from rll.seeds import SORT_DEV_SEEDS
+from rll.seeds import (
+    SORT_DEMO_SEEDS,
+    SORT_DEV_SEEDS,
+    SORT_HELD_OUT_SEEDS,
+    SORT_TUNE_SEEDS,
+)
 from rll.sort_scene import (
     CUBE_HALF,
     OBJECTS,
@@ -169,3 +174,15 @@ def test_null_checks():
                             capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "do-nothing 0/100" in result.stdout
+
+
+def test_every_seed_of_every_sort_block_has_a_layout():
+    # Tune seeds 9944 and 9976 once ran out of placement draws and crashed reset.
+    env = SortEnv()
+    failed = []
+    for seed in (*SORT_DEMO_SEEDS, *SORT_TUNE_SEEDS, *SORT_DEV_SEEDS, *SORT_HELD_OUT_SEEDS):
+        try:
+            env._layout(seed)
+        except RuntimeError:
+            failed.append(seed)
+    assert failed == []

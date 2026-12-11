@@ -24,6 +24,8 @@ _MIN_CLEARANCE = 0.010
 _TARGET_CLEARANCE = 0.035
 _MAX_REST_SPEED = 0.01
 _MAX_REST_SPIN = 0.1
+# A guard against an impossible scene only: crowded but possible layouts need several thousand rejected draws.
+_MAX_FAILED_DRAWS = 100_000
 
 
 @dataclass(frozen=True)
@@ -222,7 +224,7 @@ class SortEnv(Env):
                        reverse=True)
         failed_draws = 0
         candidates_per_object = 12
-        while failed_draws < 1000:
+        while failed_draws < _MAX_FAILED_DRAWS:
             placed: dict[str, np.ndarray] = {}
             for index, obj in enumerate(order):
                 valid = []
@@ -241,8 +243,8 @@ class SortEnv(Env):
                             break
                     if rejected:
                         failed_draws += 1
-                        if failed_draws == 1000:
-                            raise RuntimeError("could not place objects after 1000 failed draws")
+                        if failed_draws == _MAX_FAILED_DRAWS:
+                            raise RuntimeError("could not place objects after too many failed draws")
                         continue
                     valid.append(xy)
                 if not valid:
@@ -251,7 +253,7 @@ class SortEnv(Env):
             else:
                 break
         else:
-            raise RuntimeError("could not place objects after 1000 failed draws")
+            raise RuntimeError("could not place objects after too many failed draws")
         return {obj.name: (placed[obj.name], 0.0 if obj.name == TARGET_OBJECT else rng.uniform(-math.pi, math.pi))
                 for obj in OBJECTS}
 
