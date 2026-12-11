@@ -16,13 +16,13 @@ from rll.seeds import SORT_DEV_SEEDS
 from rll.sort_scene import SortEnv
 
 SIZE = (600, 800)                                     # height, width of one view
-_LOOK_AT = (0.12, 0.0, 0.07)
+_LOOK_AT = (0.12, 0.0, -0.18)
 
 
 def _side(azimuth: float) -> mujoco.MjvCamera:
     camera = mujoco.MjvCamera()
     camera.lookat[:] = _LOOK_AT
-    camera.distance, camera.azimuth, camera.elevation = 0.95, azimuth, -30.0
+    camera.distance, camera.azimuth, camera.elevation = 1.75, azimuth, -24.0
     return camera
 
 
@@ -37,7 +37,7 @@ def main(argv=None) -> int:
         renderer = mujoco.Renderer(env.model, *SIZE)
         height, width = SIZE
         preview = Image.new("RGB", (2 * width, 2 * height))
-        views = (("front", "front"), ("top", "top"), ("left side", _side(0.0)), ("right side", _side(180.0)))
+        views = (("front", "front"), ("top", "top"), ("left side", _side(35.0)), ("right side", _side(145.0)))
         for index, (label, camera) in enumerate(views):
             renderer.update_scene(env.data, camera=camera)
             panel = Image.fromarray(renderer.render())
