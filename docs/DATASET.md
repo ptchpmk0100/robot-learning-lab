@@ -79,7 +79,7 @@ are the seeds that were recorded, so they are not a contiguous block.
 
 ## License
 
-The `LICENSE` file in this repository covers the code only. No license is granted for the data. [confirm: Khoi chooses before the data is shared.]
+The `LICENSE` file in this repository covers the code only. No license is granted for the data.
 
 ## Check
 
