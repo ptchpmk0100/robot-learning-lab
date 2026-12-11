@@ -463,7 +463,7 @@ def run(args) -> Path:
         "results": results,
     }
     if listed is not None:
-        record["sampling"]["episodes"] = listed
+        record["sampling"]["episodes"] = sorted({sample["episode"] for sample in samples})
     try:
         (output / "table.txt").write_text(table)
         (output / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")

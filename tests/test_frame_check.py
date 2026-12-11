@@ -356,3 +356,14 @@ def test_a_bad_episode_list_fails_without_creating_a_run_folder(tmp_path, monkey
     assert output.count("FAIL:") == 1 and message in output, output
     assert "PASS" not in output
     assert not runs.exists()
+
+
+def test_the_record_names_the_episodes_sampled_not_the_ones_listed(tmp_path, monkeypatch):
+    tool = load_tool()
+    code, runs = run_with_fake_data(
+        tool, monkeypatch, tmp_path, "--episodes", "102,101,100,3,2,1,0", "--episodes-per-task", "2"
+    )
+    assert code == 0
+    sampling = read_sampling(runs)
+    assert sampling["episodes"] == [0, 3, 100, 102]
+    assert sampling["episodes"] == sorted({sample["episode"] for sample in sampling["samples"]})
