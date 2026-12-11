@@ -131,11 +131,23 @@ def execution_label(data: dict, source: Path) -> str:
     return f"{name}={value}"
 
 
+def is_diagnosis(data: dict) -> bool:
+    """A replay of chosen training seeds, not a score. The run's own command is read too, so dropping the mark is not enough."""
+    if data.get("diagnosis", False) is not False:
+        return True
+    command = data.get("command")
+    words = [word if isinstance(word, str) else "" for word in command] if isinstance(command, list) else []
+    return any(word.startswith("--seeds=list:") or (word == "--seeds" and following.startswith("list:"))
+               for word, following in zip(words, [*words[1:], ""]))
+
+
 def read_harness(folder: Path) -> tuple[dict, list[dict]]:
     if not os.path.isdir(folder):
         raise Bad(f"named harness folder {folder} is missing")
     source = folder / "result.json"
     data = read_object(source)
+    if is_diagnosis(data):
+        raise Bad(f"{source}: a diagnosis run on chosen training seeds is not a score")
     if data.get("seed_block") != "dev" or data.get("seeds") != [40000, 40099] or data.get("n") != 100:
         raise Bad(f"{source}: seeds must be exactly development v2 40000-40099")
     if data.get("passed") is not True or data.get("null_problems") != []:

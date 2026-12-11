@@ -221,3 +221,32 @@ def test_an_execution_record_that_does_not_match_the_command_fails_loudly(tmp_pa
     _with_execution(harness, execution, flags)
     assert _module().main([str(harness)]) == 1
     assert capsys.readouterr().out.startswith("FAIL:")
+
+
+# The fixture is otherwise a valid development score, so only the diagnosis mark or the command can refuse it.
+@pytest.mark.parametrize("extra", [
+    {"diagnosis": True},
+    {"diagnosis": None},
+    {"diagnosis": "false"},
+    {"command": ["python", "-m", "rll.policy_harness", "score", "--seeds", "list:0,1"]},        # the mark was dropped
+    {"command": ["python", "-m", "rll.policy_harness", "score", "--seeds=list:0,1"]},
+])
+def test_a_diagnosis_run_is_never_put_in_the_table(tmp_path, capsys, extra):
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    _write(harness / "result.json", {**result, **extra})
+    assert _module().main([str(harness)]) == 1
+    output = capsys.readouterr().out
+    assert output.startswith("FAIL: ") and "diagnosis" in output
+
+
+@pytest.mark.parametrize("extra", [
+    {"diagnosis": False},
+    {"command": ["python", "-m", "rll.policy_harness", "score", "--seeds", "dev"]},
+    {"command": ["python", "-m", "rll.policy_harness", "score", "--seeds"]},
+])
+def test_a_development_score_is_not_taken_for_a_diagnosis(tmp_path, capsys, extra):
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    _write(harness / "result.json", {**result, **extra})
+    assert _module().main([str(harness)]) == 0
