@@ -1,0 +1,101 @@
+"""T2 seams: the home-aware controller and observation-only sorting expert."""
+import copy
+import math
+
+import mujoco
+import numpy as np
+from teleop_il.ik import _align_axis_down
+
+from rll.seeds import SORT_TUNE_SEEDS
+from rll.sort_expert import SortArmController, SortExpert
+from rll.sort_scene import (
+    EPISODE_STEPS,
+    SORT_HOME,
+    SOURCE_TRAY,
+    TRAYS,
+    SortEnv,
+    build_sort_model,
+)
+
+
+def test_controller_home_and_orientation_follow_sort_home():
+    controller = SortArmController()
+    model = build_sort_model()
+    data = mujoco.MjData(model)
+    data.qpos[:6] = SORT_HOME
+    data.qpos[4] = SORT_HOME[4]
+    mujoco.mj_forward(model, data)
+    site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+    expected = _align_axis_down(data.site_xmat[site].reshape(3, 3))
+
+    assert np.allclose(controller.home_joints, SORT_HOME)
+    assert np.allclose(controller._home_rotation, expected)
+    assert math.isclose(controller.home_joints[4], SORT_HOME[4])
+
+
+def test_controller_reaches_every_tray():
+    controller = SortArmController()
+    model = controller._model
+    data = mujoco.MjData(model)
+    site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+    centres = [tray.center_xy for tray in TRAYS.values()] + [SOURCE_TRAY.center_xy]
+
+    for xy in centres:
+        controller.reset()
+        target = np.array([*xy, 0.10])
+        for fraction in np.linspace(0.1, 1.0, 10):
+            joints = controller.track(
+                controller.home_position + fraction * (target - controller.home_position), 40
+            )
+        joints = controller.track(target, 300)
+        data.qpos[:] = joints
+        mujoco.mj_forward(model, data)
+
+        assert np.linalg.norm(data.site_xpos[site] - target) < 0.005
+        assert joints[4] < -0.5
+
+
+def test_expert_reads_only_the_observation():
+    obs = SortEnv().reset(9_900, tray="middle")
+    copied = copy.deepcopy(obs)
+    expert = SortExpert()
+
+    action = expert(copied)
+
+    assert action.shape == (6,)
+    assert np.isfinite(action).all()
+
+
+def _episode(env, expert, seed, tray, instruction_tray=None):
+    obs = env.reset(seed, tray=tray)
+    expert.reset()
+    for step in range(EPISODE_STEPS):
+        policy_obs = copy.deepcopy(obs)
+        if instruction_tray is not None:
+            policy_obs["target_tray"] = instruction_tray
+            policy_obs["task"] = f"Put the green cube in the {instruction_tray} tray."
+        obs = env.step(expert(policy_obs))
+        if env.success():
+            return step + 1
+    return None
+
+
+def test_expert_sorts_into_each_tray():
+    env = SortEnv()
+    expert = SortExpert()
+
+    steps = {
+        tray: [_episode(env, expert, seed, tray) for seed in SORT_TUNE_SEEDS[:5]]
+        for tray in TRAYS
+    }
+
+    assert all(step is not None for tray_steps in steps.values() for step in tray_steps)
+
+
+def test_expert_sent_to_other_tray_scores_zero():
+    env = SortEnv()
+
+    steps = _episode(env, SortExpert(), SORT_TUNE_SEEDS[2], "left", instruction_tray="right")
+
+    assert steps is None
+    assert np.linalg.norm(env.object_pose("green cube")[:2] - TRAYS["right"].center_xy) < 0.04
