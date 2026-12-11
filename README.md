@@ -27,8 +27,8 @@ Code: [teleop](https://github.com/ptchpmk0100/webcam-teleop-imitation) · [expor
 | Stage | Result | Source |
 |---|---|---|
 | Data | 100 human lift demos (with grasp assist), 16075 frames; 100 scripted place demos | [2] |
-| ACT from the camera, lift | **58/100** (bar 80, not reached) | [1] |
-| ACT from the camera, place | **52/100** (bar 80, not reached) | [1] |
+| ACT from the camera, lift | **58/100** (bar 80, not reached); 62/100 executing 50 actions per prediction | [1], [7] |
+| ACT from the camera, place | **52/100** (bar 80, not reached); 46/100 executing 50 actions per prediction | [1], [7] |
 | SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (noise unseeded) | [3] |
 | SmolVLA, action expert only (`frozen_100`), trial score | lift 28/100, place 4/100: below the bar. VLA work is in progress | [6] |
 | Scripted expert (reads simulator state) | 100/100 on both tasks | [4] |
@@ -51,6 +51,7 @@ The `runs/` folders are not committed, so these commands run only on the machine
 - [4] verified (`cat runs/20261209T120118Z-policy-harness/table.txt`, exit 0).
 - [5] verified (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
 - [6] verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
+- [7] verified (`cat runs/20261211T101411Z-policy-harness/table.txt runs/20261211T102344Z-policy-harness/table.txt`, exit 0).
 
 </details>
 
@@ -1530,6 +1531,19 @@ Verified (`env -u PYTHONPATH uv run python -m rll.policy_harness score --policy 
 **Against the bars** (`docs/BARS.md`, written before any trained score): the specialist bar is at least 80/100 (an assumed value); neither policy reaches it (58 and 52). The latency bar (p95 at most 50 ms) is met on this CPU; the policy's latency on the T4 or a robot computer is not measured. These are the starting points of the demo-count curve; they are one training seed each, so a 6-point gap between lift and place is inside the intervals.
 
 **Limits.** Why the policies fail is not examined yet (no video or failed-seed analysis). One training seed per point. Place demos come from the scripted expert, lift demos from human webcam teleop with grasp assist, so the two tasks' scores do not measure the same kind of demonstrator.
+
+### S1/A4c: executing 50 actions per prediction instead of 100
+
+The checkpoints normally execute all 100 predicted actions before looking again. On tuning seeds 9300-9399, 50 did best of the
+candidates declared in `docs/BARS.md`, which commits to scoring it once on development v2 and reporting it whatever the result.
+
+| actions executed per prediction | lift success (95% interval) | place success (95% interval) |
+|---|---|---|
+| 100 (the checkpoint's own) | 58/100 (0.48-0.67) | 52/100 (0.42-0.62) |
+| 50 | 62/100 (0.52-0.71) | 46/100 (0.37-0.56) |
+
+Lift is up and place is down, and both pairs of intervals overlap: no clear gain. Neither reaches 80. Null checks pass,
+verified (`cat runs/20261211T101411Z-policy-harness/table.txt runs/20261211T102344Z-policy-harness/table.txt`, exit 0).
 
 ### S1/A4b: ACT success against the number of demos (development v2)
 
