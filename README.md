@@ -1688,6 +1688,41 @@ verified (`env -u PYTHONPATH uv run python tools/check_videos.py docs/media/mani
 **The check needs the run folders:** each manifest names its harness run under `runs/`, which is not committed, so without that folder
 it prints FAIL and exits 1.
 
+## Sorting scene (S1)
+
+A second workcell for a task that needs the sentence: **"Put the green cube in the left / middle / right tray."** The green cube
+starts in a source tray with four other objects (red cube, yellow cylinder, orange cup, blue block) that are there to be ignored.
+**No trained policy has a result on this scene yet.** Everything below is the scene, the scripted expert and the demos.
+
+- **Cameras:** a front and a wrist camera, 240 by 320 each ([sort_scene.py](src/rll/sort_scene.py)).
+- **Success**, from simulator state: the cube inside the named tray, at rest and not touching the robot, for 1 s; 400 steps
+  (20 s) at most.
+- **Variation:** object positions change with the seed. The green cube always starts at the same angle; the other objects turn.
+- **Pass marks** for policies were written in [docs/BARS.md](docs/BARS.md) before any policy was trained on this scene.
+
+| Development seeds 60000-60099, per tray | left | middle | right |
+|---|---:|---:|---:|
+| Scripted expert (reads the cube's true pose) | 92/100 | 92/100 | 92/100 |
+
+verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.sort_expert check --seeds dev --min 90`, exit 0). On the tuning
+seeds 9900-9999 the expert gets 96/100 on each tray,
+verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.sort_expert check --seeds tune --min 90`, exit 0). Do-nothing and
+random policies get 0/100 and 0/100 on the development seeds, each with the tray the seed picks,
+verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_null_checks.py`, exit 0).
+
+**Demos:** 300 successful expert episodes, 100 per tray, 86659 frames in the LeRobot export,
+verified (`env -u PYTHONPATH uv run python -m rll.task_sentences check runs/20261211T134605Z-sort-demos/tasks.json`, exit 0) and
+verified (`cat runs/20261211T134612Z-lerobot-export/dataset/meta/info.json`, exit 0). Only successful episodes are kept, and
+`runs/` is not committed.
+
+**What went wrong on the way:**
+- The first expert scored 96, 94 and 89 on the tuning seeds (left, middle, right): a straight carry ran at the edge of the arm's
+  reach and the cube slipped out. Curving the carry towards the base fixed it, claim (commit message of `4bedb96`).
+- Review then found that objects started partly inside the source tray walls and were pushed out after reset
+  (commit `4ae783a`). Every layout changed, and the scores above were measured after that fix.
+
+A picture of the scene: `env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_scene_preview.py` writes it under `runs/`.
+
 ## License
 
 The code in this repository is licensed under the Apache License 2.0 (`LICENSE`). That covers the code only.
