@@ -1,43 +1,29 @@
-"""Run with `memgate run 4000 -- env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_scene_preview.py`."""
+"""Four views of the sorting scene for a human look check: front, top, left side, right side.
+
+Run with `memgate run 4000 -- env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_scene_preview.py`.
+The side views are for this picture only; the policy sees the front and wrist cameras.
+"""
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
 import mujoco
-import numpy as np
 from PIL import Image, ImageDraw
-from teleop_il.ik import ArmController, _align_axis_down
 
 from rll.run_folder import new_run_folder
 from rll.seeds import SORT_DEV_SEEDS
-from rll.sort_scene import IMAGE_SIZE, SORT_HOME, TARGET_OBJECT, SortEnv
+from rll.sort_scene import SortEnv
+
+SIZE = (600, 800)                                     # height, width of one view
+_LOOK_AT = (0.12, 0.0, 0.07)
 
 
-def _hover_joints(target: np.ndarray) -> np.ndarray:
-    controller = ArmController()
-    controller._home_q[:] = SORT_HOME
-    data = mujoco.MjData(controller._model)
-    data.qpos[:] = SORT_HOME
-    mujoco.mj_forward(controller._model, data)
-    site = mujoco.mj_name2id(controller._model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
-    controller._home_position = data.site_xpos[site].copy()
-    controller._home_rotation = _align_axis_down(data.site_xmat[site].reshape(3, 3).copy())
-    controller._home_yaw = math.atan2(controller._home_position[1], controller._home_position[0])
-    controller.reset(SORT_HOME)
-    joints = np.array(SORT_HOME)
-    for step in range(1, 31):
-        point = controller.home_position + (target - controller.home_position) * step / 30
-        joints = controller.track(point, 20)
-    return joints
-
-
-def _panel(image: np.ndarray, label: str) -> Image.Image:
-    panel = Image.fromarray(image)
-    ImageDraw.Draw(panel).rectangle((0, 0, 115, 18), fill=(20, 20, 20))
-    ImageDraw.Draw(panel).text((5, 3), label, fill=(255, 255, 255))
-    return panel
+def _side(azimuth: float) -> mujoco.MjvCamera:
+    camera = mujoco.MjvCamera()
+    camera.lookat[:] = _LOOK_AT
+    camera.distance, camera.azimuth, camera.elevation = 0.95, azimuth, -30.0
+    return camera
 
 
 def main(argv=None) -> int:
@@ -48,24 +34,18 @@ def main(argv=None) -> int:
     try:
         env = SortEnv()
         env.reset(SORT_DEV_SEEDS[0], tray="middle")
-        home = [_panel(env.render("front"), "front - home"),
-                _panel(env.render("wrist"), "wrist - home")]
-        top_renderer = mujoco.Renderer(env.model, *IMAGE_SIZE)
-        top_renderer.update_scene(env.data, camera="top")
-        home.append(_panel(top_renderer.render().copy(), "top - home"))
-        target = env.object_pose(TARGET_OBJECT)[:3] + np.array([0.0, 0.0, 0.08])
-        env.data.qpos[env._arm_qadr] = _hover_joints(target)
-        mujoco.mj_forward(env.model, env.data)
-        hover = [_panel(env.render("front"), "front - hover"),
-                 _panel(env.render("wrist"), "wrist - hover")]
-        top_renderer.update_scene(env.data, camera="top")
-        hover.append(_panel(top_renderer.render().copy(), "top - hover"))
-        width, height = IMAGE_SIZE[1], IMAGE_SIZE[0]
-        preview = Image.new("RGB", (3 * width, 2 * height))
-        for index, panel in enumerate((*home, *hover)):
-            preview.paste(panel, ((index % 3) * width, (index // 3) * height))
-        folder = new_run_folder(Path("runs"), "sort-preview")
-        path = folder / "preview.png"
+        renderer = mujoco.Renderer(env.model, *SIZE)
+        height, width = SIZE
+        preview = Image.new("RGB", (2 * width, 2 * height))
+        views = (("front", "front"), ("top", "top"), ("left side", _side(0.0)), ("right side", _side(180.0)))
+        for index, (label, camera) in enumerate(views):
+            renderer.update_scene(env.data, camera=camera)
+            panel = Image.fromarray(renderer.render())
+            draw = ImageDraw.Draw(panel)
+            draw.rectangle((0, 0, 110, 22), fill=(20, 20, 20))
+            draw.text((6, 5), label, fill=(255, 255, 255))
+            preview.paste(panel, ((index % 2) * width, (index // 2) * height))
+        path = new_run_folder(Path("runs"), "sort-preview") / "preview.png"
         preview.save(path)
         print(path)
         return 0
