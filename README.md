@@ -29,7 +29,8 @@ Code: [teleop](https://github.com/ptchpmk0100/webcam-teleop-imitation) · [expor
 | Data | 100 human lift demos (with grasp assist), 16075 frames; 100 scripted place demos | [2] |
 | ACT from the camera, lift | **58/100** (bar 80, not reached) | [1] |
 | ACT from the camera, place | **52/100** (bar 80, not reached) | [1] |
-| SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (noise unseeded). VLA work is in progress | [3] |
+| SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (noise unseeded) | [3] |
+| SmolVLA, action expert only (`frozen_100`), trial score | lift 28/100, place 4/100: below the bar. VLA work is in progress | [6] |
 | Scripted expert (reads simulator state) | 100/100 on both tasks | [4] |
 | Do-nothing and random policies | 0/100 | [5] |
 
@@ -49,6 +50,7 @@ The `runs/` folders are not committed, so these commands run only on the machine
 - [3] verified (`cat runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
 - [4] verified (`cat runs/20261209T120118Z-policy-harness/table.txt`, exit 0).
 - [5] verified (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
+- [6] verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
 </details>
 
@@ -1596,7 +1598,8 @@ As a share of holding still, its error is 0.97 (lift) and 0.90 (place), against 
 
 **Added 2026-12-11:** a second configuration, `frozen_100`, has finished training. On the training-frame check its error is 0.62
 (lift) and 0.28 (place) of holding still, so the below-0.5 bar is missed on lift:
-verified (`cat runs/20261211T091345Z-frame-check/table.txt`, exit 0). No simulator score for it is reported here yet.
+verified (`cat runs/20261211T091345Z-frame-check/table.txt`, exit 0). A trial simulator score on the development seeds, not a final one because lift misses
+the bar: lift 28/100, place 4/100, null checks pass, verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
 ## Policy comparison table (S1/A7)
 
