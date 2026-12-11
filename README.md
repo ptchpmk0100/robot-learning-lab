@@ -80,13 +80,15 @@ None reaches the bar of 80 declared before scoring. Lift demos are human webcam
 teleop with grasp assist; place demos come from a scripted expert. The table is verified
 (`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness runs/20261210T212512Z-policy-harness runs/20261210T220541Z-policy-harness`, exit 0).
 
-**SmolVLA has not learned its demonstrations.** The one configuration scored in the simulator so far (LoRA, 100 demos per task, one model for both
+**SmolVLA is not working yet.** The first configuration scored in the simulator (LoRA, 100 demos per task, one model for both
 tasks, 2000 steps) lifts 1/100 and places 0/100, verified (`cat runs/20261209T235625Z-policy-harness/table.txt`, exit 0). On
 its own training frames its action error is 0.97 (lift) and 0.90 (place) of the error from holding still; the ACT models
 score 0.34 and 0.13 on the same frames (lower is better), verified (`cat runs/20261210T134131Z-frame-check/table.txt`, exit 0).
-Too little training is the leading explanation, not a proven one.
+Too little training is the leading explanation, not a proven one. A second configuration (`frozen_100`, action expert
+only) does better in a trial score, lift 28/100 and place 4/100, still below the bar:
+verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
-**Null-policy checks.** The nine harness runs behind the ACT and SmolVLA scores also score a do-nothing and a random policy,
+**Null-policy checks.** The nine harness runs behind the ACT and LoRA SmolVLA scores also score a do-nothing and a random policy,
 which succeed 0/100 on every task scored (the allowance is 0 and at most 2): verified
 (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
 The scripted expert, which reads simulator state, scores 100/100 on both tasks, verified (`cat runs/20261209T120118Z-policy-harness/table.txt`, exit 0).
