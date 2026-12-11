@@ -92,3 +92,25 @@ Bar 2 says "the old image policy lifted 96, 90 and 84 of 100 trained on the huma
 **state** policy (it is given the cube pose), three training seeds, 100 human demos. The old **image** policy lifted 97/100 on held-out
 positions, one training seed, trained on the demos plus transformed copies (`vendor/teleop-il/README.md`, "State policy" and "Image policy").
 The line is left as written; the bar itself (80 of 100) and every score are unchanged.
+
+## Added 2026-12-11, before any policy is trained on the sorting scene: SmolVLA bars for sorting
+
+Task: "Put the green cube in the left / middle / right tray." (`src/rll/sort_scene.py`, front and wrist cameras, 400 steps).
+Seeds: demos 9400-9899, tuning 9900-9999, development 60000-60099, held-out 70000-70099. All values below are chosen
+values, not measured ones. "Per tray" means each tray is forced in turn on the same seeds (300 episodes in all), and a
+3 x 3 table (tray asked for, tray the cube ended in) is reported with every score. Do-nothing must score 0 and random at
+most 2 of 100 for each tray.
+
+- **M, memorize (6 demos, 2 per tray; diagnosis only, never a reported score).** Loss at the last step below 20% of the
+  loss at step 100; frame-check real/hold below 0.2 for each tray; at least 5 of the 6 demo starts succeed in closed loop.
+- **S, learning.** Frame-check real/hold below 0.5 for each tray before a checkpoint is scored.
+- **S, proceed.** At least 30 of 100 on each tray on development. This is a go-on mark, not a claim of success and not
+  evidence of language use: a policy that moves cubes perfectly but ignores the sentence scores about 1/3 per tray if it
+  picks trays at random.
+- **L, uses the sentence.** At least 50 of 100 on every one of the three trays. A policy that ignores the sentence
+  cannot do this except by luck. Below it, the report says "language use not shown".
+- **Working.** At least 80 of 100 on every tray.
+- **ACT first, one tray (a pipeline check, no language claim).** ACT trained on one tray's demos is scored on that tray only:
+  30 of 100 to go on, 80 to call it working.
+- **Held-out.** Scored once, per tray, for the final configuration only.
+- A missed bar is reported as missed, with the stage where it stopped. The GPU-hour cap above still applies.
