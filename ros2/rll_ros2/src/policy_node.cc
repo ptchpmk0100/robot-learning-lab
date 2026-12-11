@@ -10,11 +10,13 @@
 // stale-command (every step after the first of an episode gets the previous step's command) |
 // wrong-step (episode 0, step 5 is answered with step 6) | duplicate-command (episode 0, step 5 is answered twice).
 #include <array>
+#include <chrono>
 #include <memory>
 #include <random>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include "rll_interfaces/msg/joint_command.hpp"
 #include "rll_interfaces/msg/sim_state.hpp"
@@ -30,11 +32,15 @@ class PolicyNode : public rclcpp::Node {
     const std::string controller_path = declare_parameter<std::string>("controller_model", "");
     const std::string params_path = declare_parameter<std::string>("params", "");
     fault_ = declare_parameter<std::string>("fault", "none");
+    minimum_command_subscribers_ = declare_parameter<int>("minimum_command_subscribers", 1);
+    discovery_timeout_s_ = declare_parameter<double>("discovery_timeout_s", 30.0);
     if (policy_name.empty() || controller_path.empty() || params_path.empty())
       throw std::runtime_error("parameters policy, controller_model and params are required");
     if (fault_ != "none" && fault_ != "drop-command" && fault_ != "stale-command" && fault_ != "wrong-step" &&
         fault_ != "duplicate-command")
       throw std::runtime_error("unknown fault '" + fault_ + "'");
+    if (minimum_command_subscribers_ < 1)
+      throw std::runtime_error("minimum_command_subscribers must be at least 1");
 
     controller_model_ = load(controller_path);
     const Params p = read_params(params_path);
@@ -68,6 +74,15 @@ class PolicyNode : public rclcpp::Node {
       if (policy_) policy_->reset();
       for (int i = 0; i < 6; ++i) start_[i] = s.qpos[i];
     }
+    if (!subscribers_ready_) {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(discovery_timeout_s_);
+      while (pub_->get_subscription_count() < static_cast<size_t>(minimum_command_subscribers_)) {
+        if (std::chrono::steady_clock::now() > deadline)
+          throw std::runtime_error("the required joint_command subscribers did not appear on the graph");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      subscribers_ready_ = true;
+    }
     std::array<double, 6> action;
     if (hold_) {
       action = start_;
@@ -99,6 +114,9 @@ class PolicyNode : public rclcpp::Node {
   std::unique_ptr<PolicyV2> policy_;
   std::mt19937_64 rng_;
   bool hold_ = false, random_ = false;
+  bool subscribers_ready_ = false;
+  int minimum_command_subscribers_ = 1;
+  double discovery_timeout_s_ = 30.0;
   std::array<double, 6> lo_{}, hi_{}, start_{}, previous_{};
   rclcpp::Publisher<JointCommand>::SharedPtr pub_;
   rclcpp::Subscription<SimState>::SharedPtr sub_;

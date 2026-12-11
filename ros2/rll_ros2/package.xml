@@ -9,5 +9,7 @@
   <depend>rclcpp</depend>
   <depend>rll_interfaces</depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

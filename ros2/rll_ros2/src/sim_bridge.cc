@@ -43,8 +43,11 @@ int run(const std::shared_ptr<rclcpp::Node>& node, std::string& status_path) {
   const std::string results_path = node->declare_parameter<std::string>("results", "");
   const double step_timeout = node->declare_parameter<double>("step_timeout_s", 10.0);
   const double discovery_timeout = node->declare_parameter<double>("discovery_timeout_s", 30.0);
+  const int minimum_state_subscribers = node->declare_parameter<int>("minimum_state_subscribers", 1);
   if (scene.empty() || episodes_path.empty() || results_path.empty())
     throw std::runtime_error("parameters scene, episodes and results are required");
+  if (minimum_state_subscribers < 1)
+    throw std::runtime_error("minimum_state_subscribers must be at least 1");
   status_path = results_path + ".status";   // `ok` after the last episode, else `error: <reason>` (see main)
 
   mjModel* model = mj_loadModel(scene.c_str(), nullptr);
@@ -77,7 +80,8 @@ int run(const std::shared_ptr<rclcpp::Node>& node, std::string& status_path) {
 
   // Wait until the policy node is on the graph both ways, so step 0 cannot be lost.
   const auto discovery_deadline = Clock::now() + std::chrono::duration<double>(discovery_timeout);
-  while (state_pub->get_subscription_count() < 1 || cmd_sub->get_publisher_count() < 1) {
+  while (state_pub->get_subscription_count() < static_cast<size_t>(minimum_state_subscribers) ||
+         cmd_sub->get_publisher_count() < 1) {
     if (Clock::now() > discovery_deadline) throw std::runtime_error("the policy node did not appear on the graph");
     exec.spin_some(std::chrono::milliseconds(20));
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
