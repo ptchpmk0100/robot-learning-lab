@@ -33,7 +33,7 @@ the folder above has the camera image, `20261123T220035Z-lerobot-export` has the
 - `action` is the six joint targets the controller commanded at that step, in the same order.
 - `observation.environment_state` is the cube pose (x, y, z, then a quaternion), seven numbers. It is simulator state, not
   something a camera policy sees.
-- `observation.images.policy` is the policy camera, 96 by 128 pixels, three channels, only in the first row of the table.
+- `observation.images.policy` is the policy camera, 96 by 128 pixels, three channels, in the first, fourth and fifth rows of the table.
   The images are rendered by the simulator from the recorded states. They are not webcam photos.
 - The control rate is 20 steps per second in all three datasets.
 

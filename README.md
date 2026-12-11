@@ -1,10 +1,56 @@
 # robot-learning-lab
 
-A breadth-first extension of [teleop-il](https://github.com/ptchpmk0100/webcam-teleop-imitation): webcam hand teleop of
-a simulated SO-101 arm, demonstrations, and imitation policies that lift a cube (100/100 held-out in simulation).
+**Simulation only. No physical robot was used.** A simulated SO-101 arm (MuJoCo) learns to lift a cube or put it on a marker.
 
-This repository builds on that finished project, pinned as a git submodule (`vendor/teleop-il`), and extends it one
-verified step at a time: stress testing, data generation, policy designs, deployment and more. Work in progress.
+![A simulated SO-101 arm, driven by the trained ACT policy, picks up a green cube](docs/media/act_lift.gif)
+
+The ACT lift policy trained on 100 demos, running alone: camera image and joint positions in, no human and no assist while
+it runs (in its training demos the grasp itself was done by a grasp assist). One success, not the success rate (see the table):
+seed 40000, the lowest successful one. The view is a viewer camera, not the policy's own. GIF made from
+`docs/media/lift_seed40000_success.mp4`.
+
+**The question.** A new robot task needs demonstrations and a trained policy. How far can a webcam and free GPUs get in
+simulation, and where does it fail? Motivation only, nothing here reproduces these papers: camera-based teleoperation as a
+low-cost way to collect demonstrations ([AnyTeleop](https://arxiv.org/abs/2307.04577)) and cheaper vision-language-action
+training ([SmolVLA](https://arxiv.org/abs/2506.01844)).
+
+```mermaid
+flowchart LR
+  A["1. Demonstrate<br>lift: webcam hand teleop + grasp assist<br>place: scripted expert"] --> B["2. Data<br>LeRobot dataset<br>96x128 image, 6 joints"]
+  B --> C["3. Train<br>ACT, SmolVLA<br>free GPUs"]
+  C --> D["4. Score<br>closed loop in MuJoCo<br>null checks"]
+  S["Separate: an earlier state policy<br>(reads the true cube pose, not the policies above)<br>runs in ONNX/C++, ROS 2, browser"]
+```
+
+Code: [teleop](https://github.com/ptchpmk0100/webcam-teleop-imitation) · [export](src/rll/lerobot_export.py) · [ACT training](tools/colab_train.py) · [SmolVLA training](tools/kaggle_smolvla.py) · [harness](src/rll/policy_harness.py) · [ROS 2](ros2/rll_ros2)
+
+| Stage | Result | Source |
+|---|---|---|
+| Data | 100 human lift demos (with grasp assist), 16075 frames; 100 scripted place demos | [2] |
+| ACT from the camera, lift | **58/100** (bar 80, not reached) | [1] |
+| ACT from the camera, place | **52/100** (bar 80, not reached) | [1] |
+| SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (noise unseeded). VLA work is in progress | [3] |
+| Scripted expert (reads simulator state) | 100/100 on both tasks | [4] |
+| Do-nothing and random policies | 0/100 | [5] |
+
+Success is read from simulator state. Development seeds, not held-out; one training seed.
+
+**Not done:** no real robot, no working VLA result yet, no ACT score of 80, no held-out score for ACT or SmolVLA, no `ros2_control` controller.
+
+[Architecture](docs/ARCHITECTURE.md) · [Failure and fix log](docs/FIXLOG.md) · [Data card](docs/DATASET.md)
+
+<details>
+<summary>Commands behind the numbers</summary>
+
+The `runs/` folders are not committed, so these commands run only on the machine that made them.
+
+- [1] verified (`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness runs/20261210T212512Z-policy-harness runs/20261210T220541Z-policy-harness`, exit 0).
+- [2] verified (`env -u PYTHONPATH uv run python tools/check_dataset_card.py docs/DATASET.md runs/20261208T185319Z-lerobot-export runs/20261123T220050Z-lerobot-export runs/20261123T220107Z-lerobot-export runs/20261209T135325Z-lerobot-export runs/20261209T140721Z-lerobot-export`, exit 0).
+- [3] verified (`cat runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
+- [4] verified (`cat runs/20261209T120118Z-policy-harness/table.txt`, exit 0).
+- [5] verified (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
+
+</details>
 
 ## Summary (2026-12-10)
 
@@ -32,7 +78,7 @@ None reaches the bar of 80 declared before scoring. Lift demos are human webcam
 teleop with grasp assist; place demos come from a scripted expert. The table is verified
 (`env -u PYTHONPATH uv run python -m rll.demo_curve table runs/20261209T162046Z-policy-harness runs/20261209T162151Z-policy-harness runs/20261209T183302Z-policy-harness runs/20261209T183415Z-policy-harness runs/20261209T183340Z-policy-harness runs/20261210T124316Z-policy-harness runs/20261210T212512Z-policy-harness runs/20261210T220541Z-policy-harness`, exit 0).
 
-**SmolVLA has not learned its demonstrations.** The one configuration trained (LoRA, 100 demos per task, one model for both
+**SmolVLA has not learned its demonstrations.** The one configuration scored in the simulator so far (LoRA, 100 demos per task, one model for both
 tasks, 2000 steps) lifts 1/100 and places 0/100, verified (`cat runs/20261209T235625Z-policy-harness/table.txt`, exit 0). On
 its own training frames its action error is 0.97 (lift) and 0.90 (place) of the error from holding still; the ACT models
 score 0.34 and 0.13 on the same frames (lower is better), verified (`cat runs/20261210T134131Z-frame-check/table.txt`, exit 0).
@@ -1518,7 +1564,7 @@ Everything needed to fine-tune SmolVLA on both tasks, except the training itself
 
 ### S1/A6 first result: SmolVLA with LoRA scores near zero
 
-One of the four planned configurations has trained: `lora_100` (LoRA rank 16, 100 demos per task, both tasks in one model, 2000 steps at batch 8 on a free Kaggle T4). Verified (`env -u PYTHONPATH uv run python tools/smolvla_summary.py runs/20261209T211717Z-s1-a6-lora_100 --expect lora_100`, exit 0): 2000 steps, 3.25 s per step, 3.10 GB, final loss 0.347.
+The first of the four planned configurations to train was `lora_100` (LoRA rank 16, 100 demos per task, both tasks in one model, 2000 steps at batch 8 on a free Kaggle T4). Verified (`env -u PYTHONPATH uv run python tools/smolvla_summary.py runs/20261209T211717Z-s1-a6-lora_100 --expect lora_100`, exit 0): 2000 steps, 3.25 s per step, 3.10 GB, final loss 0.347.
 
 | Policy (same demos: 100 per task) | lift success (95% interval) | place success (95% interval) |
 |---|---|---|
@@ -1546,7 +1592,11 @@ As a share of holding still, its error is 0.97 (lift) and 0.90 (place), against 
 
 **The checkpoint loads correctly.** Verified (`env -u PYTHONPATH uv run --project tools/lerobot_check python scripts/smolvla_loss_check.py <merged dataset> <adapter>`, exit 0): on 160 training frames the training loss is 0.321 with the adapter and 1.051 with it switched off; the training log ends at 0.347. So the simulator and the loading are not the cause.
 
-**Leading explanation, not proven: far too little training.** 2000 steps at batch 8 is 16,000 samples, under half of one pass, and the learning rate had decayed to its floor by the end (the schedule was scaled to 2000 steps), so the flat loss does not mean learning had finished. LeRobot's [SmolVLA guide](https://huggingface.co/docs/lerobot/smolvla) fine-tunes for 20,000 steps at batch 64. A second candidate is that this LoRA setting changes only the action expert and the state and action projections, not the part that reads the picture. The other three configurations are on hold.
+**Leading explanation, not proven: far too little training.** 2000 steps at batch 8 is 16,000 samples, under half of one pass, and the learning rate had decayed to its floor by the end (the schedule was scaled to 2000 steps), so the flat loss does not mean learning had finished. LeRobot's [SmolVLA guide](https://huggingface.co/docs/lerobot/smolvla) fine-tunes for 20,000 steps at batch 64. A second candidate is that this LoRA setting changes only the action expert and the state and action projections, not the part that reads the picture. The other three configurations were on hold at that point.
+
+**Added 2026-12-11:** a second configuration, `frozen_100`, has finished training. On the training-frame check its error is 0.62
+(lift) and 0.28 (place) of holding still, so the below-0.5 bar is missed on lift:
+verified (`cat runs/20261211T091345Z-frame-check/table.txt`, exit 0). No simulator score for it is reported here yet.
 
 ## Policy comparison table (S1/A7)
 
