@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 import re
@@ -20,8 +21,31 @@ _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
 _LOSS = re.compile(r"\bstep:\S+.*?\bloss:(\S+)")
 
 
+SORT_TASKS = ("sort-left", "sort-middle", "sort-right")
+
+
 class Bad(Exception):
     pass
+
+
+def _colab():
+    """colab_train.py beside this file: it holds the one reader of the sorting dataset's metadata."""
+    spec = importlib.util.spec_from_file_location("colab_train_reader", Path(__file__).with_name("colab_train.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def planned_episodes(task: str, demos: int, data: Path | None) -> list[int]:
+    if task not in SORT_TASKS:
+        return list(range(demos))
+    if data is None:
+        raise Bad(f"{task}: --data DATASET is needed, the dataset says which episodes belong to a tray")
+    colab = _colab()
+    try:
+        return colab.episodes_of(task, demos, data)
+    except colab.SortDataError as problem:
+        raise Bad(f"{task}: {problem}") from None
 
 
 class FailParser(argparse.ArgumentParser):
@@ -73,7 +97,7 @@ def read_log(run: Path, stem: str, steps_requested: int) -> tuple[int, float]:
     return counters[-1], loss
 
 
-def check_row(run: Path, task: str, demos: int) -> dict:
+def check_row(run: Path, task: str, demos: int, data: Path | None = None) -> dict:
     name = f"{task}_act_{demos}.json"
     row = read_object(run / name)
     for field in REQUIRED:
@@ -88,7 +112,10 @@ def check_row(run: Path, task: str, demos: int) -> dict:
             raise Bad(f"{name}: {field} must be an integer")
     if row["demos"] != demos:
         raise Bad(f"{name}: demos is {row['demos']!r}, expected {demos}")
-    if row["episodes"] != list(range(demos)):
+    episodes = planned_episodes(task, demos, data)
+    if row["episodes"] != episodes:
+        if task in SORT_TASKS:
+            raise Bad(f"{name}: episodes are not the first {demos} of that tray in the dataset's metadata")
         raise Bad(f"{name}: episodes must be the integers 0 through {demos - 1}")
     if not isinstance(row["command"], list) or not row["command"] or not all(
         isinstance(part, str) for part in row["command"]
@@ -114,8 +141,8 @@ def check_row(run: Path, task: str, demos: int) -> dict:
     required_args = {
         "--policy.type=act",
         "--policy.push_to_hub=false",
-        f"--dataset.repo_id=local/s1_{task}_images",
-        f"--dataset.episodes=[{','.join(str(index) for index in range(demos))}]",
+        f"--dataset.repo_id=local/s1_{'sort' if task in SORT_TASKS else task}_images",
+        f"--dataset.episodes=[{','.join(str(index) for index in episodes)}]",
         f"--steps={row['steps_requested']}",
         f"--batch_size={row['batch_size']}",
         f"--seed={row['seed']}",
@@ -168,9 +195,11 @@ def check_row(run: Path, task: str, demos: int) -> dict:
     except (OSError, UnicodeDecodeError, ValueError) as error:
         raise Bad(f"{name}: checkpoint config.json cannot be read: {error}") from None
     inputs = saved.get("input_features") if isinstance(saved, dict) else None
-    if not isinstance(inputs, dict) or sorted(inputs) != ["observation.images.policy", "observation.state"]:
+    cameras = ["observation.images.front", "observation.images.wrist"] if task in SORT_TASKS else [
+        "observation.images.policy"]
+    if not isinstance(inputs, dict) or sorted(inputs) != [*cameras, "observation.state"]:
         found = sorted(inputs) if isinstance(inputs, dict) else inputs
-        raise Bad(f"{name}: the policy's inputs are {found}, expected exactly the camera and the joint state "
+        raise Bad(f"{name}: the policy's inputs are {found}, expected exactly {', '.join(cameras)} and the joint state "
                   "(observation.environment_state is the cube's true pose and must not be an input)")
     return row
 
@@ -178,7 +207,7 @@ def check_row(run: Path, task: str, demos: int) -> dict:
 def parse_expect(text: str) -> list[tuple[str, int]]:
     expected = []
     for item in text.split(","):
-        match = re.fullmatch(r"(lift|place):(\d+)", item.strip())
+        match = re.fullmatch(r"(lift|place|sort-left|sort-middle|sort-right):(\d+)", item.strip())
         if not match or not 1 <= int(match.group(2)) <= 100:
             raise argparse.ArgumentTypeError("expect must be comma-separated task:demos entries")
         pair = (match.group(1), int(match.group(2)))
@@ -194,6 +223,7 @@ def main(argv=None) -> int:
     parser = FailParser(prog="train_summary.py")
     parser.add_argument("run_dir")
     parser.add_argument("--expect", type=parse_expect, default=list(PLAN))
+    parser.add_argument("--data", type=Path, help="the sorting dataset; required to check a sort-TRAY run")
     try:
         args = parser.parse_args(argv)
     except Bad as problem:
@@ -207,14 +237,15 @@ def main(argv=None) -> int:
     problems = []
     for task, demos in args.expect:
         try:
-            rows.append(check_row(run, task, demos))
+            rows.append(check_row(run, task, demos, args.data))
         except Bad as problem:
             problems.append(str(problem))
     expected_names = {f"{task}_act_{demos}.json" for task, demos in args.expect}
     unexpected = sorted(path.name for path in run.glob("*_act_*.json") if path.name not in expected_names)
-    print(f"{'task':<7}{'demos':>7}{'steps':>10}{'step_s':>10}{'peak_vram_gb':>15}{'final_loss':>13}  checkpoint")
+    width = max([7, *(len(row["task"]) + 1 for row in rows)])
+    print(f"{'task':<{width}}{'demos':>7}{'steps':>10}{'step_s':>10}{'peak_vram_gb':>15}{'final_loss':>13}  checkpoint")
     for row in rows:
-        print(f"{row['task']:<7}{row['demos']:>7}{row['steps_done']:>10}{row['step_s']:>10.3f}"
+        print(f"{row['task']:<{width}}{row['demos']:>7}{row['steps_done']:>10}{row['step_s']:>10.3f}"
               f"{row['peak_vram_gb']:>15.2f}{row['final_loss']:>13.4f}  {row['checkpoint']}")
     for row in rows:
         for note in row["notes"]:
