@@ -525,8 +525,18 @@ def test_resume_rejects_deep_or_non_integer_training_step(tmp_path, contents):
 FULL_EPISODES = [*range(200)]
 
 
+def train_config(episodes=FULL_EPISODES, *, lr=1e-4, decay_lr=2.5e-6, warmup=1000, peft=None) -> dict:
+    """The fields of a LeRobot 0.7.0 train_config.json that a resume reads; `peft` is None on a run without LoRA."""
+    return {
+        "dataset": {"episodes": list(episodes)},
+        "optimizer": {"type": "adamw", "lr": lr},
+        "scheduler": {"type": "cosine_decay_with_warmup", "num_warmup_steps": warmup, "decay_lr": decay_lr},
+        "peft": peft,
+    }
+
+
 def saved_train_config(episodes=FULL_EPISODES) -> str:
-    return json.dumps({"dataset": {"episodes": list(episodes)}})
+    return json.dumps(train_config(episodes))
 
 
 def save_like_lerobot(
@@ -940,3 +950,108 @@ def test_the_result_row_records_the_learning_rate_and_lora_options(tmp_path, mon
     assert code == 0
     row = json.loads((out / f"{name}.json").read_text())
     assert (row["lr"], row["constant_lr"], row["peft_r"], row["peft_alpha"]) == expected
+
+
+def resume_from_saved(module, monkeypatch, tmp_path, name: str, saved: dict):
+    """Resume a one-step checkpoint holding this train_config to two steps with a fake trainer."""
+    previous = tmp_path / "previous-train"
+    checkpoint = save_like_lerobot(previous, 1)
+    (checkpoint / "pretrained_model/train_config.json").write_text(json.dumps(saved))
+    fake = tmp_path / "fake_resumed_ok.py"
+    fake.write_text("print('step:2 loss:1 step_s:2 mem_gb:3')\nprint('Training: 1/1 [done]')\n")
+    monkeypatch.setattr(module, "TRAINER", [sys.executable, str(fake)])
+    out = tmp_path / "out"
+    out.mkdir()
+    code = module.main([
+        "run", "--name", name, "--data", str(make_dataset(tmp_path)), "--out", str(out), "--steps", "2",
+        "--resume-from", str(previous),
+    ])
+    return code, out
+
+
+def load_summary():
+    spec = importlib.util.spec_from_file_location("smolvla_summary_for_resume", ROOT / "tools/smolvla_summary.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LORA_16 = {"r": 16, "lora_alpha": None}
+
+
+@pytest.mark.parametrize(
+    ("name", "saved", "recorded", "on_plan"),
+    [
+        ("frozen_100", train_config(), (None, False, None, None), True),
+        ("lora_100", train_config(peft=LORA_16), (None, False, 16, None), True),
+        ("frozen_100", train_config(lr=3e-4, decay_lr=3e-4, warmup=0), (3e-4, True, None, None), False),
+        ("frozen_100", train_config(lr=3e-4), (3e-4, False, None, None), False),
+        ("frozen_100", train_config(warmup=0), (1e-4, False, None, None), False),
+        ("frozen_100", train_config(decay_lr=1e-4), (1e-4, False, None, None), False),
+        ("lora_100", train_config(peft={"r": 64, "lora_alpha": None}), (None, False, 64, None), False),
+        ("lora_100", train_config(peft={"r": 16, "lora_alpha": 32}), (None, False, 16, 32), False),
+        ("frozen_100", train_config(peft=LORA_16), (None, False, 16, None), False),
+    ],
+    ids=["default", "default-lora", "constant", "lr", "warmup", "decay", "rank", "alpha", "lora-saved-as-frozen"],
+)
+def test_a_resumed_row_records_what_the_saved_run_has_in_force(tmp_path, monkeypatch, name, saved, recorded, on_plan):
+    module = load_module()
+    code, out = resume_from_saved(module, monkeypatch, tmp_path, name, saved)
+    assert code == 0
+    row = json.loads((out / f"{name}.json").read_text())
+    assert (row["lr"], row["constant_lr"], row["peft_r"], row["peft_alpha"]) == recorded
+    summary = load_summary()
+    config = module.RUNS[name]["config"]
+    if on_plan:
+        summary._check_training_options(f"{name}.json", row, config)
+    else:
+        with pytest.raises(summary.Bad, match="not the default plan"):
+            summary._check_training_options(f"{name}.json", row, config)
+
+
+def broken(section: str, key: str | None = None, value=..., peft=LORA_16) -> dict:
+    """A saved LoRA config with one section or field removed (no value) or replaced."""
+    saved = train_config(peft=None if peft is None else dict(peft))
+    target, name = (saved, section) if key is None else (saved[section], key)
+    if value is ...:
+        del target[name]
+    else:
+        target[name] = value
+    return saved
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        broken("optimizer"),
+        broken("optimizer", value=None),
+        broken("optimizer", "lr"),
+        broken("optimizer", "lr", "1e-4"),
+        broken("optimizer", "lr", True),
+        broken("optimizer", "lr", float("nan")),
+        broken("optimizer", "lr", 0),
+        broken("scheduler"),
+        broken("scheduler", value=[]),
+        broken("scheduler", "decay_lr"),
+        broken("scheduler", "decay_lr", None),
+        broken("scheduler", "num_warmup_steps"),
+        broken("scheduler", "num_warmup_steps", 0.5),
+        broken("scheduler", "num_warmup_steps", False),
+        broken("peft"),
+        broken("peft", value=None),
+        broken("peft", value=16),
+        broken("peft", "r"),
+        broken("peft", "r", "16"),
+        broken("peft", "lora_alpha"),
+        broken("peft", "lora_alpha", 8.0),
+    ],
+)
+def test_resume_refuses_missing_or_malformed_saved_training_options(tmp_path, monkeypatch, capsys, saved):
+    module = load_module()
+    code, out = resume_from_saved(module, monkeypatch, tmp_path, "lora_100", saved)
+    assert code == 1
+    result = capsys.readouterr()
+    lines = result.out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and "train_config.json" in lines[0], lines
+    assert "Traceback" not in result.out + result.err
+    assert list(out.iterdir()) == []

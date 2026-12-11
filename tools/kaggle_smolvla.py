@@ -27,6 +27,7 @@ RUNS = {
     "full_100": {"demos": 100, "config": "full", "batch_size": 2},
 }
 TRAINER = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
+DEFAULT_SCHEDULE = (1e-4, 2.5e-6, 1000)  # SmolVLA's own lr, decay lr and warmup, as LeRobot 0.7.0 saves them
 RENAME_MAP = {"observation.images.policy": "observation.images.camera1"}
 POLICY_INPUT_FEATURES = {
     "observation.state": {"type": "STATE", "shape": [6]},
@@ -201,11 +202,15 @@ def run_training(
         raise SystemExit(f"{existing} already exists; results are never overwritten")
 
     sent_episodes = episodes_for(spec["demos"]) if episodes is None else episodes
+    options = {"lr": lr, "constant_lr": constant_lr, "peft_r": peft_r, "peft_alpha": peft_alpha}
     resume_checkpoint = None
     if resume_from is not None:
+        lora = spec["config"] == "lora"
         resume_checkpoint = _copy_resume_checkpoint(
-            Path(resume_from), train_dir, target_steps=steps, episodes=sent_episodes
+            Path(resume_from), train_dir, target_steps=steps, episodes=sent_episodes, lora=lora
         )
+        saved = _read_json_object(resume_checkpoint / "pretrained_model/train_config.json")
+        options = _saved_training_options(saved, lora=lora)
     args = build_command(
         name,
         Path(data_root),
@@ -272,10 +277,7 @@ def run_training(
         "demos_per_task": spec["demos"] if episodes is None else demos_per_task(episodes),
         "episodes": sent_episodes,
         "config": spec["config"],
-        "lr": lr,
-        "constant_lr": constant_lr,
-        "peft_r": peft_r,
-        "peft_alpha": peft_alpha,
+        **options,
         "steps_requested": steps,
         "steps_done": parsed["steps_done"],
         "final_loss": parsed["final_loss"],
@@ -343,8 +345,35 @@ def _check_resumed_episodes(train_config: dict, episodes: list[int]) -> None:
         )
 
 
+def _saved_training_options(train_config: dict, *, lora: bool) -> dict:
+    """The row's lr, constant_lr, peft_r and peft_alpha for a resumed run, which keeps what its checkpoint saved."""
+    try:
+        lr = train_config["optimizer"]["lr"]
+        decay_lr = train_config["scheduler"]["decay_lr"]
+        warmup = train_config["scheduler"]["num_warmup_steps"]
+        peft = train_config["peft"]
+        rank, alpha = (None, None) if peft is None and not lora else (peft["r"], peft["lora_alpha"])
+    except (KeyError, TypeError):
+        raise Bad("train_config.json lacks an optimizer, scheduler or PEFT field that a resume keeps") from None
+    if not (
+        all(type(value) is float and math.isfinite(value) for value in (lr, decay_lr))
+        and lr > 0
+        and type(warmup) is int
+        and (peft is None or type(rank) is int)
+        and (alpha is None or type(alpha) is int)
+    ):
+        raise Bad("train_config.json has a malformed optimizer, scheduler or PEFT value")
+    default = (lr, decay_lr, warmup) == DEFAULT_SCHEDULE
+    return {
+        "lr": None if default else lr,
+        "constant_lr": decay_lr == lr and warmup == 0,
+        "peft_r": rank,
+        "peft_alpha": alpha,
+    }
+
+
 def _copy_resume_checkpoint(
-    previous_train_dir: Path, train_dir: Path, *, target_steps: int, episodes: list[int]
+    previous_train_dir: Path, train_dir: Path, *, target_steps: int, episodes: list[int], lora: bool = False
 ) -> Path:
     checkpoints = previous_train_dir / "checkpoints"
     if not checkpoints.is_dir():
@@ -366,6 +395,7 @@ def _copy_resume_checkpoint(
     if step >= target_steps:
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
     _check_resumed_episodes(train_config, episodes)
+    _saved_training_options(train_config, lora=lora)  # refuse an unreadable one before anything is copied
     # a killed session never reached its frame check, so carry every earlier save point's weights along;
     # their optimizer state is left behind (about 0.4 of 1.3 GB each; Kaggle keeps about 20 GB of output)
     for earlier in complete_steps(checkpoints):
