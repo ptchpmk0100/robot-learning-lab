@@ -351,3 +351,75 @@ def test_the_noise_and_delay_scenes_do_not_change_what_an_image_policy_sees_but_
     assert all(np.abs(a["image"].astype(int) - b["image"].astype(int)).max() <= RENDER_TOLERANCE
                and np.array_equal(a["joint_pos"], b["joint_pos"]) for a, b in zip(standard.seen, scened.seen))
     assert not all(np.array_equal(a["cube_pose"], b["cube_pose"]) for a, b in zip(standard.seen, scened.seen))
+
+
+# ---- diagnosis seeds: --seeds list:S1,S2,... replays chosen training starts and is never a score (S1/P4) ------------
+
+def test_a_seed_list_scores_exactly_those_training_seeds_and_is_marked_a_diagnosis(tmp_path, capsys):
+    code, (folder,) = _score(tmp_path, "--policy", "do-nothing", "--task", "lift", "--seeds", "list:101,0,9999")
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 0 and result["diagnosis"] is True and result["seed_block"] == "list"
+    assert result["seed_list"] == [101, 0, 9999] and result["n"] == 3        # in the order given
+    assert result["cells"][0]["failed_seeds"] == [101, 0, 9999]
+    assert "diagnosis" in (folder / "table.txt").read_text() and "diagnosis" in capsys.readouterr().out
+
+
+def test_a_named_seed_block_is_not_marked_a_diagnosis(tmp_path, capsys):
+    _, (folder,) = _score(tmp_path, "--policy", "do-nothing", "--task", "lift")
+    result = json.loads((folder / "result.json").read_text())
+    assert "diagnosis" not in result and "seed_list" not in result
+    assert "diagnosis" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("seeds, message", [
+    ("list:10000", "below 10000"),
+    ("list:1,10000", "below 10000"),
+    ("list:20000", "below 10000"),
+    ("list:30000", "below 10000"),
+    ("list:40000", "below 10000"),
+    ("list:50000", "below 10000"),
+    ("list:" + "9" * 5000, "below 10000"),          # longer than int() accepts
+    ("list:", "wants whole numbers"),
+    ("list:1,,2", "wants whole numbers"),
+    ("list:1,2,", "wants whole numbers"),
+    ("list:one", "wants whole numbers"),
+    ("list:1.5", "wants whole numbers"),
+    ("list:1_000", "wants whole numbers"),
+    ("list:+5", "wants whole numbers"),
+    ("list:٣", "wants whole numbers"),          # a digit int() takes, but not 0-9
+    ("list:-1", "wants whole numbers"),
+    ("list:3,3", "names seed 3 twice"),
+    ("list:3,03", "names seed 3 twice"),
+])
+def test_a_bad_seed_list_prints_FAIL_and_exits_1_and_writes_no_folder(tmp_path, capsys, seeds, message):
+    code, folders = _score(tmp_path, "--policy", "do-nothing", "--task", "lift", "--seeds", seeds)
+    out = capsys.readouterr()
+    assert code == 1 and folders == [] and out.out.startswith("FAIL: ") and message in out.out
+    assert "Traceback" not in out.out + out.err
+
+
+def test_the_null_checks_run_on_the_listed_seeds_and_can_fail_a_diagnosis(tmp_path):
+    reset_seeds = []
+
+    class AlwaysSucceeds(Env):
+        def reset(self, seed):
+            reset_seeds.append(seed)
+            return super().reset(seed)
+
+        def success(self):
+            return True
+    code, (folder,) = _score(tmp_path, "--policy", "do-nothing", "--task", "lift", "--seeds", "list:7,8",
+                             env_factory=lambda task, scene: AlwaysSucceeds())
+    result = json.loads((folder / "result.json").read_text())
+    assert code == 1 and result["diagnosis"] is True and result["passed"] is False
+    assert result["null_checks"] == [{"task": "lift", "scene": "standard", "n": 2, "do_nothing": 2, "random": 2}]
+    assert reset_seeds == [7, 8] * 3                     # do-nothing, random, then the policy
+
+
+def test_compare_table_refuses_a_diagnosis_run_the_harness_wrote(tmp_path, capsys):
+    _, (folder,) = _score(tmp_path, "--policy", "do-nothing", "--task", "lift", "--seeds", "list:0,1")
+    capsys.readouterr()
+    tool = Path(__file__).parents[1] / "tools" / "compare_table.py"
+    done = subprocess.run([sys.executable, str(tool), str(folder)], capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and done.stdout.startswith("FAIL: ") and "diagnosis" in done.stdout
+    assert "Traceback" not in done.stdout + done.stderr

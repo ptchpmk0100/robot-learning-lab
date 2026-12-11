@@ -7,7 +7,8 @@ LeRobot policy on CPU), `lerobot-cuda:CHECKPOINT_DIR` (the same policy on CUDA, 
 pipe because LeRobot needs numpy<2.3) and `pipe:COMMAND` (any server
 that speaks `rll.policy_wire`). Seeds: `--seeds dev` (development v2, 40000-40099, the default) or `--seeds held-out`
 (held-out v2, 30000-30099), which needs `--checkpoint LABEL`, is recorded in the result, and runs the null checks on the
-held-out seeds too. The null checks (do-nothing 0 of 100, random at most 2 of 100) run on every (task, scene) asked for and
+held-out seeds too. `--seeds list:S1,S2,...` replays chosen TRAINING seeds (all below 10000) to diagnose a policy; the
+result says `diagnosis: true`, is not a score, and the table tools refuse it. The null checks (do-nothing 0 of 100, random at most 2 of 100) run on every (task, scene) asked for and
 their counts are printed; the command exits 1 if they fail, a low score is a measurement. Writes a new folder under runs/
 with result.json, table.txt and, for `--video SEED`, videos.json and the clips. The clips show what the policy camera sees,
 enlarged three times."""
@@ -17,6 +18,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -55,6 +57,8 @@ REPO = Path(__file__).resolve().parents[2]
 SEED_BLOCKS = {"dev": DEV_V2, "held-out": HELD_OUT_V2, "horizon-tune": ACT_HORIZON_TUNE_SEEDS}
 SCENES = {c.name: c for c in (STANDARD, TURNED, SIZE, HEAVY_SLIPPERY, START_POSE, PUSH, NOISE, DELAY)}
 BUILT_IN = ("do-nothing", "random", "expert")
+SEED_LIST = "list:"
+TRAINING_SEED_LIMIT = 10_000          # demos and training are below it; every held-out and development block is above
 VIDEO_SCALE = 3
 VIDEO_FPS = 20
 MAX_VIDEO_SEEDS = 10
@@ -207,6 +211,22 @@ def parse_policy(spec: str) -> tuple[str, str]:
                        "lerobot-cuda:CHECKPOINT_DIR or pipe:COMMAND")
 
 
+def parse_seed_list(spec: str) -> tuple[int, ...]:
+    """The training seeds of `list:S1,S2,...`, in the order given."""
+    seeds: list[int] = []
+    for item in spec.removeprefix(SEED_LIST).split(","):
+        if not re.fullmatch(r"[0-9]+", item):                 # int() would also take '+5', '1_000' and other digits
+            raise HarnessError(f"--seeds {SEED_LIST}S1,S2,... wants whole numbers of 0 or more, got {item[:20]!r}")
+        digits = item.lstrip("0") or "0"                      # length first: int() refuses very long strings
+        if len(digits) >= len(str(TRAINING_SEED_LIMIT)):
+            raise HarnessError(f"--seeds {SEED_LIST} takes training seeds only, below {TRAINING_SEED_LIMIT}, "
+                               f"got {digits[:20]}")
+        if int(digits) in seeds:
+            raise HarnessError(f"--seeds {SEED_LIST} names seed {int(digits)} twice")
+        seeds.append(int(digits))
+    return tuple(seeds)
+
+
 def _server_command(kind: str, rest: str, *, n_action_steps: int | None = None,
                     temporal_ensemble: float | None = None) -> list[str]:
     if kind == "pipe":
@@ -265,7 +285,8 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--task", action="append", default=[], help="lift or place, repeatable (default: both)")
     score.add_argument("--paraphrase", action="append", default=[], help="0, 1, 2 or all, repeatable (default: 0)")
     score.add_argument("--scene", action="append", default=[], help="a stress condition, repeatable (default: standard)")
-    score.add_argument("--seeds", default="dev", help="dev (default), held-out, or horizon-tune (choosing execution options only)")
+    score.add_argument("--seeds", default="dev", help="dev (default), held-out, horizon-tune (choosing execution options only), or "
+                            "list:S1,S2,... (training seeds below 10000, a diagnosis and not a score)")
     score.add_argument("--checkpoint", default=None, help="the name of the checkpoint a held-out score belongs to")
     score.add_argument("--video", default="", help="comma-separated seeds to record for every cell")
     score.add_argument("--n-action-steps", type=int, default=None,
@@ -289,6 +310,7 @@ class Plan:
     seeds: tuple[int, ...]
     video_seeds: frozenset[int]
     execution: dict | None = None
+    diagnosis: bool = False
 
 
 def _plan(args, seed_blocks) -> Plan:
@@ -298,11 +320,12 @@ def _plan(args, seed_blocks) -> Plan:
                            "lerobot-cuda:CHECKPOINT_DIR or pipe:COMMAND)")
     for spec in args.policy:
         parse_policy(spec)
-    if args.seeds not in seed_blocks:
-        raise HarnessError(f"unknown seed block {args.seeds!r}; choose from {', '.join(seed_blocks)}")
+    diagnosis = args.seeds.startswith(SEED_LIST)
+    if not diagnosis and args.seeds not in seed_blocks:
+        raise HarnessError(f"unknown seed block {args.seeds!r}; choose from {', '.join(seed_blocks)} or {SEED_LIST}S1,S2,...")
     if args.seeds == "held-out" and not args.checkpoint:
         raise HarnessError("held-out seeds need --checkpoint LABEL: they are scored once per chosen configuration, at a named checkpoint")
-    seeds = tuple(seed_blocks[args.seeds])
+    seeds = parse_seed_list(args.seeds) if diagnosis else tuple(seed_blocks[args.seeds])
     tasks = args.task or list(TASKS)
     for task in tasks:
         check_cell(task, 0, "standard")
@@ -335,7 +358,7 @@ def _plan(args, seed_blocks) -> Plan:
         other = [spec for spec in args.policy if parse_policy(spec)[0] not in ("lerobot", "lerobot-cuda")]
         if other:
             raise HarnessError(f"--n-action-steps and --temporal-ensemble apply to lerobot checkpoints only, not {other[0]!r}")
-    return Plan(list(args.policy), cells, seeds, video_seeds, execution or None)
+    return Plan(list(args.policy), cells, seeds, video_seeds, execution or None, diagnosis)
 
 
 def _run_null_checks(plan: Plan, env_factory) -> tuple[list[dict], list[str]]:
@@ -375,6 +398,8 @@ def _run(args, argv, seed_blocks, env_factory) -> int:
         null_checks, problems = _run_null_checks(plan, env_factory)
         results = _score_all(plan, env_factory, staging)
         table = _table(results, null_checks, problems)
+        if plan.diagnosis:
+            table += f"\ndiagnosis: training seeds {', '.join(map(str, plan.seeds))}; not a score"
         folder = new_run_folder(Path(args.runs_dir), "policy-harness")
         if plan.video_seeds:
             shutil.copytree(staging / "videos", folder / "videos", dirs_exist_ok=True)
@@ -389,7 +414,9 @@ def _run(args, argv, seed_blocks, env_factory) -> int:
     (folder / "result.json").write_text(json.dumps({
         "command": ["env", "-u", "PYTHONPATH", "uv", "run", "python", "-m", "rll.policy_harness",
                     *(argv if argv is not None else sys.argv[1:])],
-        "seed_block": args.seeds, "checkpoint": args.checkpoint, "seeds": [plan.seeds[0], plan.seeds[-1]],
+        "seed_block": "list" if plan.diagnosis else args.seeds, "checkpoint": args.checkpoint,
+        "seeds": [plan.seeds[0], plan.seeds[-1]],
+        **({"diagnosis": True, "seed_list": list(plan.seeds)} if plan.diagnosis else {}),
         "n": len(plan.seeds), "seconds": time.time() - started, "policies": plan.policies,
         "cells": [r.as_json() for r in results], "null_checks": null_checks, "null_problems": problems,
         "passed": passed, **({"execution": plan.execution} if plan.execution else {})}, indent=2) + "\n")
