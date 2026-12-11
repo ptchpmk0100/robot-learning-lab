@@ -9,7 +9,12 @@ import pytest
 from teleop_il.evaluation import wilson_interval
 
 from rll import sort_harness as s
-from rll.seeds import SORT_DEV_SEEDS, SORT_HELD_OUT_SEEDS, SORT_TUNE_SEEDS
+from rll.seeds import (
+    SORT_DEMO_SEEDS,
+    SORT_DEV_SEEDS,
+    SORT_HELD_OUT_SEEDS,
+    SORT_TUNE_SEEDS,
+)
 from rll.sort_expert import SortExpert
 from rll.sort_scene import CUBE_HALF, TRAYS, SortEnv, sentence_for
 
@@ -189,6 +194,34 @@ def test_a_chosen_seed_is_recorded_for_every_tray(tmp_path):
     assert code == 0 and [(c["tray"], c["seed"], c["label"]) for c in clips] == [
         (t, SORT_DEV_SEEDS[1], "failure") for t in TRAYS]
     assert all((folder / c["file"]).stat().st_size > 0 for c in clips)
+
+
+# ---- a list of demo seeds: the memorize test replays the demos' own starts, one tray at a time -------------------------
+
+def test_a_list_of_demo_seeds_is_replayed_on_the_named_tray_and_is_never_a_score(tmp_path, capsys):
+    seeds = f"{SORT_DEMO_SEEDS[0]},{SORT_DEMO_SEEDS[7]}"
+    code, (folder,) = _run(tmp_path, "--policy", "do-nothing", "--tray", "left", "--seeds", f"list:{seeds}")
+    result = _result(folder)
+    assert code == 1 and result["passed"] is False and result["seeds"] == [SORT_DEMO_SEEDS[0], SORT_DEMO_SEEDS[7]]
+    assert [t["tray"] for t in result["trays"]] == ["left"] and result["trays"][0]["null"]["do_nothing"] == 0
+    assert "DIAGNOSIS" in (folder / "table.txt").read_text() and "DIAGNOSIS" in capsys.readouterr().out
+    assert s.main(["check", str(folder / "result.json")], seed_blocks=FEW, max_steps=5) == 1
+
+
+@pytest.mark.parametrize("spec,tray", [
+    (f"list:{SORT_DEMO_SEEDS[0]}", None),                              # the demos belong to one tray each: say which
+    (f"list:{SORT_DEV_SEEDS[0]}", "left"), (f"list:{SORT_TUNE_SEEDS[0]}", "left"), ("list:70000", "left"),
+    ("list:5", "left"), (f"list:{SORT_DEMO_SEEDS[0]},{SORT_DEMO_SEEDS[0]}", "left"), ("list:", "left"), ("list:abc", "left")])
+def test_only_demo_seeds_with_a_tray_can_be_listed(tmp_path, capsys, spec, tray):
+    extra = ("--tray", tray) if tray else ()
+    code, folders = _run(tmp_path, "--policy", "do-nothing", "--seeds", spec, *extra)
+    assert code == 1 and folders == [] and capsys.readouterr().out.startswith("FAIL")
+
+
+def test_a_trial_cannot_be_combined_with_a_list_of_seeds(tmp_path, capsys):
+    code, folders = _run(tmp_path, "--policy", "do-nothing", "--tray", "left", "--trial", "1",
+                         "--seeds", f"list:{SORT_DEMO_SEEDS[0]}")
+    assert code == 1 and folders == [] and capsys.readouterr().out.startswith("FAIL")
 
 
 # ---- check: a malformed or inconsistent result file -----------------------------------------------------------------

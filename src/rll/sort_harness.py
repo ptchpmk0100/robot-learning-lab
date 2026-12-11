@@ -9,7 +9,8 @@ Policies: `do-nothing`, `random`, `expert` (scripted, reads the simulator state:
 (60000-60099, default), `tune` (9900-9999) or `held-out` (70000-70099, needs `--checkpoint LABEL`). `--trial N` runs the
 first N seeds of dev or tune to try things out: the result says so, cannot pass and the command exits 1. Do-nothing and
 random null checks run per tray on the same seeds. Writes a new folder under runs/ (result.json, table.txt, and for
-`--video SEED` videos.json and front-beside-wrist clips).
+`--seeds list:S1,S2,...` replays sorting demonstration seeds (9400-9899) on the one tray named by `--tray`, for the memorize test:
+a diagnosis that says so, cannot pass and exits 1, like `--trial`. `--video SEED` videos.json and front-beside-wrist clips).
 
 `python -m rll.sort_harness check RESULT.json` exits 0 only if a result file is a passing score that agrees with itself and
 with the seed blocks, episode length, tray sentences and null limits of the code. It does not re-run episodes, so the per-episode outcomes,
@@ -31,7 +32,12 @@ from rll import policy_harness as h
 from rll.gate import null_verdict
 from rll.pipe_policy import PipePolicy, PolicyServerError
 from rll.run_folder import new_run_folder
-from rll.seeds import SORT_DEV_SEEDS, SORT_HELD_OUT_SEEDS, SORT_TUNE_SEEDS
+from rll.seeds import (
+    SORT_DEMO_SEEDS,
+    SORT_DEV_SEEDS,
+    SORT_HELD_OUT_SEEDS,
+    SORT_TUNE_SEEDS,
+)
 from rll.sort_expert import SortExpert
 from rll.sort_scene import (
     _WALL_HALF_THICKNESS,
@@ -102,6 +108,8 @@ def _plan(args, seed_blocks) -> dict:
     h.parse_policy(args.policy)
     if args.tray is not None and args.tray not in TRAYS:
         raise h.HarnessError(f"no tray named {args.tray!r}; choose from {', '.join(TRAYS)}")
+    if args.seeds.startswith(h.SEED_LIST):
+        return _plan_listed(args)
     if args.seeds not in seed_blocks:
         raise h.HarnessError(f"unknown seed block {args.seeds!r}; choose from {', '.join(seed_blocks)}")
     seeds = tuple(int(x) for x in seed_blocks[args.seeds])
@@ -116,6 +124,21 @@ def _plan(args, seed_blocks) -> dict:
         seeds = seeds[:args.trial]
     return {"seeds": seeds, "trays": [args.tray] if args.tray else list(TRAYS),
             "video": h.parse_video_seeds(args.video, seeds),
+            "execution": h.execution_options(args.n_action_steps, args.temporal_ensemble, [args.policy]) or {}}
+
+
+def _plan_listed(args) -> dict:
+    """`--seeds list:S1,S2,...`: replay chosen demonstration seeds on one named tray, to diagnose a policy (the memorize test)."""
+    if args.tray is None:
+        raise h.HarnessError("--seeds list: needs --tray: each demonstration belongs to one tray; replay one tray's seeds at a time")
+    if args.trial is not None:
+        raise h.HarnessError("--trial does nothing with --seeds list:; name the seeds you want")
+    seeds = h.parse_seed_list(args.seeds)
+    outside = [x for x in seeds if x not in SORT_DEMO_SEEDS]
+    if outside:
+        raise h.HarnessError(f"--seeds list: takes sorting demonstration seeds ({SORT_DEMO_SEEDS[0]} to {SORT_DEMO_SEEDS[-1]}) only, "
+                             f"got {outside[0]}")
+    return {"seeds": seeds, "trays": [args.tray], "video": h.parse_video_seeds(args.video, seeds),
             "execution": h.execution_options(args.n_action_steps, args.temporal_ensemble, [args.policy]) or {}}
 
 
@@ -197,6 +220,8 @@ def _table(spec: str, rows, confusion, problems, plan, args) -> str:
     text += "\nnull checks: " + ("pass" if not problems else "FAIL: " + "; ".join(problems))
     if args.trial is not None:
         text += f"\nTRIAL: only {args.trial} seeds; not a score"
+    if args.seeds.startswith(h.SEED_LIST):
+        text += f"\nDIAGNOSIS: the demonstration seeds {', '.join(str(x) for x in plan['seeds'])} replayed on one tray; not a score"
     return text
 
 
@@ -220,7 +245,7 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
                  "clips": clips}, indent=2) + "\n")
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    passed = not problems and args.trial is None
+    passed = not problems and args.trial is None and not args.seeds.startswith(h.SEED_LIST)
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps({
         "command": ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", "-m", "rll.sort_harness",
@@ -243,6 +268,7 @@ def check_result(data, seed_blocks, max_steps: int) -> None:
     """Raise unless `data` is a passing, self-consistent score. A wrong type may raise TypeError or KeyError instead."""
     _need(data["task"] == "sort", "task is not 'sort'")
     block = data["seed_block"]
+    _need(not str(block).startswith(h.SEED_LIST), "a list of demonstration seeds is a diagnosis, not a score")
     _need(block in seed_blocks, f"unknown seed block {block!r}")
     _need(data["trial"] is None, "a trial run is not a score")
     _need(data["max_steps"] == max_steps, f"the episodes were not run for {max_steps} steps")
