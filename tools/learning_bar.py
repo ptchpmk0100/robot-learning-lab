@@ -14,15 +14,21 @@ TASKS = ("lift", "place")
 NO_VERDICT = "FRAME CHECK FAILED, no verdict"
 
 
-def _ratio(record: dict, samples: int, task: str) -> float | None:
+def judge_tasks(record: dict, name: str, tasks: tuple[str, ...]) -> tuple[dict, bool | None]:
+    """Bar 6 on each task (or sorting tray) of one checkpoint: the ratios, and met, or None when any ratio is missing."""
     results = record.get("results")
-    entry = results.get(f"s{samples}") if isinstance(results, dict) else None
-    tasks = entry.get("tasks") if isinstance(entry, dict) else None
-    task_row = tasks.get(task) if isinstance(tasks, dict) else None
-    real = task_row.get("real") if isinstance(task_row, dict) else None
-    ratio = real.get("hold_ratio") if isinstance(real, dict) else None
-    number = isinstance(ratio, (int, float)) and not isinstance(ratio, bool)
-    return ratio if number and math.isfinite(ratio) else None
+    entry = results.get(name) if isinstance(results, dict) else None
+    rows = entry.get("tasks") if isinstance(entry, dict) else None
+    ratios = {}
+    for task in tasks:
+        row = rows.get(task) if isinstance(rows, dict) else None
+        real = row.get("real") if isinstance(row, dict) else None
+        ratio = real.get("hold_ratio") if isinstance(real, dict) else None
+        number = isinstance(ratio, (int, float)) and not isinstance(ratio, bool)
+        ratios[task] = ratio if number and math.isfinite(ratio) else None
+    if not ratios or None in ratios.values():
+        return ratios, None
+    return ratios, all(ratio < BAR for ratio in ratios.values())
 
 
 def judge(frame_exit: int | None, record: dict | None, samples: list[int]) -> tuple[list[dict], str]:
@@ -30,7 +36,7 @@ def judge(frame_exit: int | None, record: dict | None, samples: list[int]) -> tu
     record = record if isinstance(record, dict) else {}
     rows = []
     for count in samples:
-        lift, place = (_ratio(record, count, task) for task in TASKS)
+        lift, place = judge_tasks(record, f"s{count}", TASKS)[0].values()
         met = lift is not None and place is not None and lift < BAR and place < BAR
         rows.append({"samples": count, "lift": lift, "place": place, "met": met})
     if frame_exit != 0 or not rows or any(row[task] is None for row in rows for task in TASKS):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 import re
@@ -14,6 +15,11 @@ RUNS = {
     "frozen_100": {"demos": 100, "config": "frozen", "batch_size": 8},
     "full_100": {"demos": 100, "config": "full", "batch_size": 2},
 }
+SORT_RUNS = {
+    "sort_frozen_100": {"demos": 100, "config": "frozen", "batch_size": 8},
+    "sort_memorize_2": {"demos": 2, "config": "frozen", "batch_size": 8},
+}
+ALL_RUNS = {**RUNS, **SORT_RUNS}
 REQUIRED = (
     "name",
     "demos_per_task",
@@ -41,6 +47,12 @@ CAMERA_INPUTS = {
     "observation.images.empty_camera_1",
 }
 EXPECTED_RENAME = {"observation.images.policy": "observation.images.camera1"}
+# camera3 stays declared in the saved config (it comes from the base model) but gets no image: as a real run saved it
+SORT_CAMERA_INPUTS = {"observation.images.camera1", "observation.images.camera2", "observation.images.camera3"}
+SORT_RENAME = {
+    "observation.images.front": "observation.images.camera1",
+    "observation.images.wrist": "observation.images.camera2",
+}
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
 _LOSS = re.compile(r"\bstep:\S+.*?\bloss:(\S+)")
 _LOGGED_CHECKPOINT = re.compile(r"'checkpoint_path': '([^']*)'")
@@ -64,6 +76,20 @@ def _is_finite_number(value) -> bool:
 
 def episodes_for(demos: int) -> list[int]:
     return [*range(demos), *range(100, 100 + demos)]
+
+
+def sort_episodes(filename: str, demos: int, data: Path | None) -> list[int]:
+    """The first `demos` episodes of each tray, as the dataset's own metadata says (read by colab_train.py)."""
+    if data is None:
+        raise Bad(f"{filename}: --data DATASET is needed, the dataset says which episodes belong to a tray")
+    spec = importlib.util.spec_from_file_location("colab_train_reader", Path(__file__).with_name("colab_train.py"))
+    colab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(colab)
+    try:
+        trays = colab.read_sort_trays(data)
+        return sorted(episode for tray in colab.TRAYS for episode in colab.first_of_tray(trays, tray, demos))
+    except colab.SortDataError as problem:
+        raise Bad(f"{filename}: {problem}") from None
 
 
 def read_object(path: Path) -> dict:
@@ -161,10 +187,10 @@ def _check_checkpoint_json(checkpoint: Path, filename: str) -> dict:
         raise Bad(f"checkpoint {problem}") from None
 
 
-def _check_policy_files(checkpoint: Path, filename: str, config: str) -> None:
+def _check_policy_files(checkpoint: Path, filename: str, config: str, *, sort: bool = False) -> None:
     saved = _check_checkpoint_json(checkpoint, "config.json")
     inputs = saved.get("input_features")
-    required_inputs = {"observation.state", *CAMERA_INPUTS}
+    required_inputs = {"observation.state", *(SORT_CAMERA_INPUTS if sort else CAMERA_INPUTS)}
     if not isinstance(inputs, dict):
         raise Bad(f"{filename}: checkpoint input_features must be an object")
     missing = sorted(required_inputs.difference(inputs))
@@ -191,8 +217,9 @@ def _check_policy_files(checkpoint: Path, filename: str, config: str) -> None:
         raise Bad(f"{filename}: policy preprocessor must have one rename_observations_processor step")
     step_config = rename_steps[0].get("config")
     rename_map = step_config.get("rename_map") if isinstance(step_config, dict) else None
-    if rename_map != EXPECTED_RENAME:
-        raise Bad(f"{filename}: policy preprocessor rename_map is {rename_map!r}, expected {EXPECTED_RENAME!r}")
+    expected_rename = SORT_RENAME if sort else EXPECTED_RENAME
+    if rename_map != expected_rename:
+        raise Bad(f"{filename}: policy preprocessor rename_map is {rename_map!r}, expected {expected_rename!r}")
 
     if config == "lora":
         _check_checkpoint_json(checkpoint, "adapter_config.json")
@@ -233,11 +260,12 @@ def _check_training_options(filename: str, row: dict, config: str) -> None:
             raise Bad(f"{filename}: the command has {part}, which is not the default plan")
 
 
-def check_row(run: Path, name: str) -> dict:
+def check_row(run: Path, name: str, data: Path | None = None) -> dict:
     filename = f"{name}.json"
     row = read_object(run / filename)
     _check_json_types(filename, row)
-    spec = RUNS[name]
+    spec = ALL_RUNS[name]
+    sort = name in SORT_RUNS
     if row["name"] != name:
         raise Bad(f"{filename}: name is {row['name']!r}, expected {name!r}")
     for field, expected in (
@@ -246,7 +274,7 @@ def check_row(run: Path, name: str) -> dict:
     ):
         if row[field] != expected:
             raise Bad(f"{filename}: {field} is {row[field]!r}, expected {expected!r}")
-    expected_episodes = episodes_for(spec["demos"])
+    expected_episodes = sort_episodes(filename, spec["demos"], data) if sort else episodes_for(spec["demos"])
     if row["episodes"] != expected_episodes:
         raise Bad(f"{filename}: episodes do not match the {name} plan")
     _check_training_options(filename, row, spec["config"])
@@ -291,13 +319,17 @@ def check_row(run: Path, name: str) -> dict:
         raise Bad(f"{filename}: checkpoint cannot be resolved") from None
     if not checkpoint.is_dir():
         raise Bad(f"{filename}: checkpoint folder {row['checkpoint']} is missing")
-    _check_policy_files(checkpoint, filename, spec["config"])
+    _check_policy_files(checkpoint, filename, spec["config"], sort=sort)
+    if sort:
+        dataset = _check_checkpoint_json(checkpoint, "train_config.json").get("dataset")
+        if not isinstance(dataset, dict) or dataset.get("episodes") != expected_episodes:
+            raise Bad(f"{filename}: checkpoint train_config.json was not trained on the planned episodes")
     return row
 
 
 def parse_expect(text: str) -> list[str]:
     names = text.split(",")
-    if not names or any(name not in RUNS for name in names) or len(set(names)) != len(names):
+    if not names or any(name not in ALL_RUNS for name in names) or len(set(names)) != len(names):
         raise Bad("expect must be a non-empty comma-separated list of distinct planned run names")
     return names
 
@@ -306,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="smolvla_summary.py")
     parser.add_argument("run_dir")
     parser.add_argument("--expect", default=",".join(RUNS))
+    parser.add_argument("--data", type=Path, help="the sorting dataset; required to check a sort_ run")
     args = parser.parse_args(argv)
     try:
         expected = parse_expect(args.expect)
@@ -320,17 +353,18 @@ def main(argv: list[str] | None = None) -> int:
     problems = []
     for name in expected:
         try:
-            rows.append(check_row(run, name))
+            rows.append(check_row(run, name, args.data))
         except Bad as problem:
             problems.append(str(problem))
 
+    width = max([12, *(len(row["name"]) + 1 for row in rows)])
     print(
-        f"{'name':<12}{'demos/task':>11}{'steps':>8}{'step_s':>10}{'peak_vram_gb':>15}"
+        f"{'name':<{width}}{'demos/task':>11}{'steps':>8}{'step_s':>10}{'peak_vram_gb':>15}"
         f"{'final_loss':>13}{'learnable':>13}{'total':>13}  checkpoint"
     )
     for row in rows:
         print(
-            f"{row['name']:<12}{row['demos_per_task']:>11}{row['steps_done']:>8}"
+            f"{row['name']:<{width}}{row['demos_per_task']:>11}{row['steps_done']:>8}"
             f"{row['step_s']:>10.3f}{row['peak_vram_gb']:>15.2f}{row['final_loss']:>13.4f}"
             f"{row['learnable_params']:>13}{row['total_params']:>13}  {row['checkpoint']}"
         )

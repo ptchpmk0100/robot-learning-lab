@@ -18,7 +18,14 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from colab_train import parse_log
+from colab_train import (
+    SORT_CAMERAS,
+    SORT_REPO_ID,
+    TRAYS,
+    first_of_tray,
+    parse_log,
+    read_sort_trays,
+)
 
 RUNS = {
     "lora_100": {"demos": 100, "config": "lora", "batch_size": 8},
@@ -26,6 +33,12 @@ RUNS = {
     "frozen_100": {"demos": 100, "config": "frozen", "batch_size": 8},
     "full_100": {"demos": 100, "config": "full", "batch_size": 2},
 }
+# Sorting: action expert only, as frozen_100. "demos" is per tray. Kept apart from RUNS, which is the lift and place plan.
+SORT_RUNS = {
+    "sort_frozen_100": {"demos": 100, "config": "frozen", "batch_size": 8},
+    "sort_memorize_2": {"demos": 2, "config": "frozen", "batch_size": 8},
+}
+ALL_RUNS = {**RUNS, **SORT_RUNS}
 TRAINER = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
 DEFAULT_SCHEDULE = (1e-4, 2.5e-6, 1000)  # SmolVLA's own lr, decay lr and warmup, as LeRobot 0.7.0 saves them
 RENAME_MAP = {"observation.images.policy": "observation.images.camera1"}
@@ -36,6 +49,12 @@ POLICY_INPUT_FEATURES = {
     "observation.images.camera3": {"type": "VISUAL", "shape": [3, 256, 256]},
     "observation.images.empty_camera_0": {"type": "VISUAL", "shape": [3, 480, 640]},
     "observation.images.empty_camera_1": {"type": "VISUAL", "shape": [3, 480, 640]},
+}
+# front and wrist take the base model's first two camera slots. Only those two are declared: no blank padding camera,
+# because each one is another image through the vision model (scripts/two_camera_probe.py).
+SORT_RENAME_MAP = dict(zip(SORT_CAMERAS, ("observation.images.camera1", "observation.images.camera2"), strict=True))
+SORT_INPUT_FEATURES = {
+    key: POLICY_INPUT_FEATURES[key] for key in ("observation.state", *SORT_RENAME_MAP.values())
 }
 _PARAMETER = re.compile(r"\b(num_learnable_params|num_total_params)=(\d+)\b")
 _SPEED = re.compile(r"\bstep_s:([-+0-9.eE]+)")
@@ -55,17 +74,34 @@ def episodes_for(demos: int) -> list[int]:
     return [*range(demos), *range(100, 100 + demos)]
 
 
-def parse_episodes(value: str) -> list[int]:
+def planned_episodes(name: str, data_root: Path) -> list[int]:
+    """The episodes a named run trains on; for a sorting run, the first N of each tray as the dataset's metadata says."""
+    demos = ALL_RUNS[name]["demos"]
+    if name not in SORT_RUNS:
+        return episodes_for(demos)
+    trays = read_sort_trays(data_root)
+    return sorted(episode for tray in TRAYS for episode in first_of_tray(trays, tray, demos))
+
+
+def parse_episodes(value: str, known: list[int] | None = None) -> list[int]:
     items = value.split(",")
     if not all(re.fullmatch(r"[0-9]{1,6}", item) for item in items):
         raise Bad("episodes must be comma-separated episode numbers, for example 0,1,100,101")
     episodes = [int(item) for item in items]
     if len(set(episodes)) != len(episodes):
         raise Bad("episodes lists an episode more than once")
-    unknown = next((episode for episode in episodes if episode not in episodes_for(100)), None)
+    held = set(episodes_for(100) if known is None else known)
+    unknown = next((episode for episode in episodes if episode not in held), None)
     if unknown is not None:
-        raise Bad(f"unknown episode {unknown}: the merged dataset holds 0-99 (lift) and 100-199 (place)")
+        holds = "0-99 (lift) and 100-199 (place)" if known is None else f"{len(held)} sorting episodes"
+        raise Bad(f"unknown episode {unknown}: the {'merged ' if known is None else ''}dataset holds {holds}")
     return episodes
+
+
+def demos_per_tray(episodes: list[int], data_root: Path) -> int | None:
+    """Demos of each tray among these episodes, or None when the trays differ."""
+    counts = {len(set(episodes).intersection(held)) for held in read_sort_trays(data_root).values()}
+    return counts.pop() if len(counts) == 1 else None
 
 
 def demos_per_task(episodes: list[int]) -> int | None:
@@ -93,15 +129,16 @@ def build_command(
     peft_r: int | None = None,
     peft_alpha: int | None = None,
 ) -> list[str]:
-    if name not in RUNS:
+    if name not in ALL_RUNS:
         raise ValueError(f"unknown run name: {name}")
-    spec = RUNS[name]
+    spec = ALL_RUNS[name]
+    sort = name in SORT_RUNS
     batch_size = spec["batch_size"] if batch_size is None else batch_size
-    episodes = ",".join(map(str, episodes_for(spec["demos"]) if episodes is None else episodes))
+    episodes = ",".join(map(str, planned_episodes(name, data_root) if episodes is None else episodes))
     train_dir = Path(out_dir) / f"{name}-train" if train_dir is None else Path(train_dir)
     save_freq = steps // checkpoints
     args = [
-        "--dataset.repo_id=local/s1_both_images",
+        f"--dataset.repo_id={SORT_REPO_ID if sort else 'local/s1_both_images'}",
         f"--dataset.root={Path(data_root)}",
         f"--dataset.episodes=[{episodes}]",
         f"--steps={steps}",
@@ -117,9 +154,10 @@ def build_command(
     if resume_checkpoint is None:
         args[3:3] = [
             "--policy.path=lerobot/smolvla_base",
-            f"--policy.input_features={json.dumps(POLICY_INPUT_FEATURES, separators=(',', ':'))}",
-            "--policy.empty_cameras=2",
-            f"--rename_map={json.dumps(RENAME_MAP, separators=(',', ':'))}",
+            "--policy.input_features="
+            + json.dumps(SORT_INPUT_FEATURES if sort else POLICY_INPUT_FEATURES, separators=(",", ":")),
+            f"--policy.empty_cameras={0 if sort else 2}",
+            f"--rename_map={json.dumps(SORT_RENAME_MAP if sort else RENAME_MAP, separators=(',', ':'))}",
             "--policy.push_to_hub=false",
         ]
     else:
@@ -189,9 +227,9 @@ def run_training(
     peft_r: int | None = None,
     peft_alpha: int | None = None,
 ) -> int:
-    if name not in RUNS:
+    if name not in ALL_RUNS:
         raise SystemExit(f"unknown run name: {name}")
-    spec = RUNS[name]
+    spec = ALL_RUNS[name]
     actual_batch_size = spec["batch_size"] if batch_size is None else batch_size
     out_dir = Path(out_dir)
     result_path = out_dir / f"{name}.json"
@@ -201,7 +239,13 @@ def run_training(
     if existing is not None:
         raise SystemExit(f"{existing} already exists; results are never overwritten")
 
-    sent_episodes = episodes_for(spec["demos"]) if episodes is None else episodes
+    sent_episodes = planned_episodes(name, Path(data_root)) if episodes is None else episodes
+    if episodes is None:
+        per_task = spec["demos"]
+    elif name in SORT_RUNS:
+        per_task = demos_per_tray(episodes, Path(data_root))
+    else:
+        per_task = demos_per_task(episodes)
     options = {"lr": lr, "constant_lr": constant_lr, "peft_r": peft_r, "peft_alpha": peft_alpha}
     resume_checkpoint = None
     if resume_from is not None:
@@ -274,7 +318,7 @@ def run_training(
         failure = _tail(text)
     row = {
         "name": name,
-        "demos_per_task": spec["demos"] if episodes is None else demos_per_task(episodes),
+        "demos_per_task": per_task,
         "episodes": sent_episodes,
         "config": spec["config"],
         **options,
@@ -495,15 +539,19 @@ def run_speed(
     return 0
 
 
-def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None) -> int:
+def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None, sort: bool = False) -> int:
+    """Zip a lift+place merge folder, or with `sort` a sorting export folder (its run.json is stored as export.json)."""
     merge_folder, out_zip = Path(merge_folder), Path(out_zip)
+    record, stored = ("run.json", "export.json") if sort else ("merge.json", "merge.json")
     root = Path(__file__).resolve().parents[1] if root is None else Path(root)
     if out_zip.exists():
         raise Bad(f"{out_zip} already exists; bundles are never overwritten")
-    if not (merge_folder / "dataset/meta/info.json").is_file() or not (merge_folder / "merge.json").is_file():
-        raise Bad(f"{merge_folder} must contain dataset/meta/info.json and merge.json")
-    _read_json_object(merge_folder / "merge.json")
+    if not (merge_folder / "dataset/meta/info.json").is_file() or not (merge_folder / record).is_file():
+        raise Bad(f"{merge_folder} must contain dataset/meta/info.json and {record}")
+    _read_json_object(merge_folder / record)
     _read_json_object(merge_folder / "dataset/meta/info.json")
+    if sort:
+        read_sort_trays(merge_folder / "dataset")
     tool_names = (
         "kaggle_smolvla.py", "colab_train.py", "smolvla_summary.py",
         "frame_check.py", "learning_bar.py", "lerobot_policy_server.py",
@@ -514,7 +562,7 @@ def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None) -> in
     if missing is not None:
         raise Bad(f"required bundle file is missing: {missing}")
     with zipfile.ZipFile(out_zip, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(merge_folder / "merge.json", "merge.json")
+        archive.write(merge_folder / record, stored)
         for path in sorted((merge_folder / "dataset").rglob("*")):
             if path.is_file():
                 archive.write(path, path.relative_to(merge_folder).as_posix())
@@ -529,7 +577,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="mode", required=True, parser_class=FailParser)
     subparsers.add_parser("plan")
     run = subparsers.add_parser("run")
-    run.add_argument("--name", required=True, choices=tuple(RUNS))
+    run.add_argument("--name", required=True, choices=tuple(ALL_RUNS))
     run.add_argument("--data", required=True)
     run.add_argument("--out", required=True)
     run.add_argument("--steps", type=int, default=2_000)
@@ -543,14 +591,16 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--peft-r", type=int, help="LoRA rank (LoRA runs only, default 16)")
     run.add_argument("--peft-alpha", type=int, help="LoRA alpha (LoRA runs only, default: PEFT's own)")
     speed = subparsers.add_parser("speed")
-    speed.add_argument("--name", required=True, choices=tuple(RUNS))
+    speed.add_argument("--name", required=True, choices=tuple(ALL_RUNS))
     speed.add_argument("--data", required=True)
     speed.add_argument("--out", required=True)
     speed.add_argument("--batches", default="8,32,64")
     speed.add_argument("--steps", type=int, default=100)
     speed.add_argument("--hours", type=float, default=8)
     pack = subparsers.add_parser("bundle")
-    pack.add_argument("--merge", required=True)
+    source = pack.add_mutually_exclusive_group(required=True)
+    source.add_argument("--merge", help="a lift+place merge folder")
+    source.add_argument("--sort-export", help="a sorting LeRobot export folder")
     pack.add_argument("--out", required=True)
     try:
         args = parser.parse_args(argv)
@@ -558,6 +608,8 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(RUNS))
             return 0
         if args.mode == "bundle":
+            if args.sort_export is not None:
+                return bundle(Path(args.sort_export), Path(args.out), sort=True)
             return bundle(Path(args.merge), Path(args.out))
         out = Path(args.out)
         if not out.is_dir():
@@ -576,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.steps < 1 or not math.isfinite(args.hours) or args.hours <= 0:
                 raise Bad("steps and hours must be positive")
             return run_speed(args.name, data, out, batches=batches, steps=args.steps, hours=args.hours)
-        batch_size = RUNS[args.name]["batch_size"] if args.batch_size is None else args.batch_size
+        batch_size = ALL_RUNS[args.name]["batch_size"] if args.batch_size is None else args.batch_size
         if args.steps < 1 or batch_size < 1 or not 0 <= args.seed < 10_000:
             raise Bad("steps and batch size must be positive; seed must be from 0 to 9999")
         if args.checkpoints < 1 or args.steps % args.checkpoints:
@@ -584,13 +636,16 @@ def main(argv: list[str] | None = None) -> int:
         resume_from = Path(args.resume_from) if args.resume_from else None
         if resume_from is not None and not resume_from.is_dir():
             raise Bad(f"resume folder {resume_from} does not exist")
-        episodes = None if args.episodes is None else parse_episodes(args.episodes)
+        known = None
+        if args.name in SORT_RUNS:
+            known = [episode for held in read_sort_trays(data).values() for episode in held]
+        episodes = None if args.episodes is None else parse_episodes(args.episodes, known)
         if args.lr is not None and not (math.isfinite(args.lr) and args.lr > 0):
             raise Bad("lr must be a positive number")
         if args.constant_lr and args.lr is None:
             raise Bad("--constant-lr needs --lr")
         lora_options = [value for value in (args.peft_r, args.peft_alpha) if value is not None]
-        if lora_options and RUNS[args.name]["config"] != "lora":
+        if lora_options and ALL_RUNS[args.name]["config"] != "lora":
             raise Bad("--peft-r and --peft-alpha are for LoRA runs only")
         if any(value < 1 for value in lora_options):
             raise Bad("--peft-r and --peft-alpha must be positive")
