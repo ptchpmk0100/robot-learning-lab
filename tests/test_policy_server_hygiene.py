@@ -179,9 +179,13 @@ def test_no_override_when_there_is_no_device_step_or_no_readable_processor_file(
 
 def test_the_server_device_defaults_to_cpu(monkeypatch):
     seen = {}
-    monkeypatch.setattr(server, "serve", lambda checkpoint, camera_key, device: seen.update(device=device) or 0)
+    def fake_serve(checkpoint, camera_key, device, n_action_steps, temporal_ensemble):
+        seen.update(device=device, n_action_steps=n_action_steps, temporal_ensemble=temporal_ensemble)
+        return 0
+
+    monkeypatch.setattr(server, "serve", fake_serve)
     monkeypatch.setattr(sys, "argv", [str(SERVER), "--checkpoint", "/checkpoint"])
-    assert server.main() == 0 and seen == {"device": "cpu"}
+    assert server.main() == 0 and seen == {"device": "cpu", "n_action_steps": None, "temporal_ensemble": None}
 
 
 def test_the_server_cli_accepts_only_cpu_or_cuda(monkeypatch):
