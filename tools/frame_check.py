@@ -14,6 +14,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -78,10 +79,28 @@ def _spread(items: list, count: int) -> list:
     return [items[int(position)] for position in positions]
 
 
-def sample_frames(episodes: list[dict], episodes_per_task: int, frames_per_episode: int) -> list[dict]:
+def parse_episodes(value: str) -> list[int]:
+    items = value.split(",")
+    if not all(re.fullmatch(r"[0-9]{1,6}", item) for item in items):
+        raise FrameCheckError("episodes must be comma-separated episode numbers, for example 0,1,100,101")
+    listed = [int(item) for item in items]
+    if len(set(listed)) != len(listed):
+        raise FrameCheckError("episodes lists an episode more than once")
+    return listed
+
+
+def sample_frames(
+    episodes: list[dict], episodes_per_task: int, frames_per_episode: int, only: list[int] | None = None
+) -> list[dict]:
     """Select evenly spread episodes and eligible frames, with deterministic counterfactual-image partners."""
     if episodes_per_task < 1 or frames_per_episode < 1:
         raise FrameCheckError("episodes-per-task and frames-per-episode must be positive")
+    if only is not None:
+        stored = {episode["episode"] for episode in episodes}
+        unknown = next((number for number in only if number not in stored), None)
+        if unknown is not None:
+            raise FrameCheckError(f"unknown episode {unknown}: the dataset does not have it")
+        episodes = [episode for episode in episodes if episode["episode"] in only]
     selected = {}
     for task in TASKS:
         candidates = [episode for episode in episodes if episode["task"] == task]
@@ -385,6 +404,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--checkpoint", action="append", required=True)
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cpu")
+    parser.add_argument(
+        "--episodes",
+        help="sample only from these episodes, e.g. 0,1,100,101 (at least two per task; --episodes-per-task still caps)",
+    )
     parser.add_argument("--episodes-per-task", type=int, default=10)
     parser.add_argument("--frames-per-episode", type=int, default=5)
     parser.add_argument("--horizon", type=int, default=50)
@@ -397,15 +420,19 @@ def run(args) -> Path:
     checkpoints = parse_checkpoints(args.checkpoint)
     if args.episodes_per_task < 1 or args.frames_per_episode < 1 or args.horizon < 1:
         raise FrameCheckError("sampling counts and horizon must be positive")
+    listed = None if args.episodes is None else parse_episodes(args.episodes)
     force_offline()
 
     root = Path(__file__).resolve().parents[1]
     run_folder_module = _load_path_module("frame_check_run_folder", root / "src" / "rll" / "run_folder.py")
-    output = run_folder_module.new_run_folder(Path(args.runs_dir), "frame-check")
+    if listed is None:
+        output = run_folder_module.new_run_folder(Path(args.runs_dir), "frame-check")
 
     dataset, episode_indices, sentences, states, actions = load_dataset_arrays(dataset_path)
     episodes = describe_episodes(episode_indices, sentences)
-    samples = sample_frames(episodes, args.episodes_per_task, args.frames_per_episode)
+    samples = sample_frames(episodes, args.episodes_per_task, args.frames_per_episode, listed)
+    if listed is not None:  # only the dataset can say a listed episode is unknown, so refuse before making a folder
+        output = run_folder_module.new_run_folder(Path(args.runs_dir), "frame-check")
     image_indices = {int(sample[key]) for sample in samples for key in ("index", "other_index")}
     images = load_sample_images(dataset, image_indices)
 
@@ -435,6 +462,8 @@ def run(args) -> Path:
         },
         "results": results,
     }
+    if listed is not None:
+        record["sampling"]["episodes"] = sorted({sample["episode"] for sample in samples})
     try:
         (output / "table.txt").write_text(table)
         (output / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")

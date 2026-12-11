@@ -27,6 +27,7 @@ RUNS = {
     "full_100": {"demos": 100, "config": "full", "batch_size": 2},
 }
 TRAINER = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
+DEFAULT_SCHEDULE = (1e-4, 2.5e-6, 1000)  # SmolVLA's own lr, decay lr and warmup, as LeRobot 0.7.0 saves them
 RENAME_MAP = {"observation.images.policy": "observation.images.camera1"}
 POLICY_INPUT_FEATURES = {
     "observation.state": {"type": "STATE", "shape": [6]},
@@ -54,6 +55,25 @@ def episodes_for(demos: int) -> list[int]:
     return [*range(demos), *range(100, 100 + demos)]
 
 
+def parse_episodes(value: str) -> list[int]:
+    items = value.split(",")
+    if not all(re.fullmatch(r"[0-9]{1,6}", item) for item in items):
+        raise Bad("episodes must be comma-separated episode numbers, for example 0,1,100,101")
+    episodes = [int(item) for item in items]
+    if len(set(episodes)) != len(episodes):
+        raise Bad("episodes lists an episode more than once")
+    unknown = next((episode for episode in episodes if episode not in episodes_for(100)), None)
+    if unknown is not None:
+        raise Bad(f"unknown episode {unknown}: the merged dataset holds 0-99 (lift) and 100-199 (place)")
+    return episodes
+
+
+def demos_per_task(episodes: list[int]) -> int | None:
+    """Demos of each task among these episodes, or None when lift (0-99) and place (100-199) differ."""
+    lift = sum(episode < 100 for episode in episodes)
+    return lift if 2 * lift == len(episodes) else None
+
+
 def build_command(
     name: str,
     data_root: Path,
@@ -67,12 +87,17 @@ def build_command(
     log_freq: int = 100,
     train_dir: Path | None = None,
     resume_checkpoint: Path | None = None,
+    episodes: list[int] | None = None,
+    lr: float | None = None,
+    constant_lr: bool = False,
+    peft_r: int | None = None,
+    peft_alpha: int | None = None,
 ) -> list[str]:
     if name not in RUNS:
         raise ValueError(f"unknown run name: {name}")
     spec = RUNS[name]
     batch_size = spec["batch_size"] if batch_size is None else batch_size
-    episodes = ",".join(map(str, episodes_for(spec["demos"])))
+    episodes = ",".join(map(str, episodes_for(spec["demos"]) if episodes is None else episodes))
     train_dir = Path(out_dir) / f"{name}-train" if train_dir is None else Path(train_dir)
     save_freq = steps // checkpoints
     args = [
@@ -106,9 +131,12 @@ def build_command(
                 "--policy.train_expert_only=false",
                 "--policy.use_peft=true",
                 "--peft.method_type=LORA",
-                "--peft.r=16",
             ]
         )
+        if resume_checkpoint is None:  # a resumed run uses the saved adapter's rank and alpha
+            args.append(f"--peft.r={16 if peft_r is None else peft_r}")
+            if peft_alpha is not None:
+                args.append(f"--peft.lora_alpha={peft_alpha}")
     elif spec["config"] == "full":
         args.extend(
             [
@@ -116,6 +144,11 @@ def build_command(
                 "--policy.train_expert_only=false",
             ]
         )
+    if lr is not None:
+        args.append(f"--policy.optimizer_lr={lr}")
+        if constant_lr:
+            # a cosine schedule that ends at its peak, with no warmup, is a constant rate
+            args.extend([f"--policy.scheduler_decay_lr={lr}", "--policy.scheduler_warmup_steps=0"])
     return args
 
 
@@ -150,6 +183,11 @@ def run_training(
     trainer: list[str] | None = None,
     checkpoints: int = 1,
     resume_from: Path | None = None,
+    episodes: list[int] | None = None,
+    lr: float | None = None,
+    constant_lr: bool = False,
+    peft_r: int | None = None,
+    peft_alpha: int | None = None,
 ) -> int:
     if name not in RUNS:
         raise SystemExit(f"unknown run name: {name}")
@@ -163,9 +201,16 @@ def run_training(
     if existing is not None:
         raise SystemExit(f"{existing} already exists; results are never overwritten")
 
+    sent_episodes = episodes_for(spec["demos"]) if episodes is None else episodes
+    options = {"lr": lr, "constant_lr": constant_lr, "peft_r": peft_r, "peft_alpha": peft_alpha}
     resume_checkpoint = None
     if resume_from is not None:
-        resume_checkpoint = _copy_resume_checkpoint(Path(resume_from), train_dir, target_steps=steps)
+        lora = spec["config"] == "lora"
+        resume_checkpoint = _copy_resume_checkpoint(
+            Path(resume_from), train_dir, target_steps=steps, episodes=sent_episodes, lora=lora
+        )
+        saved = _read_json_object(resume_checkpoint / "pretrained_model/train_config.json")
+        options = _saved_training_options(saved, lora=lora)
     args = build_command(
         name,
         Path(data_root),
@@ -175,6 +220,11 @@ def run_training(
         seed=seed,
         checkpoints=checkpoints,
         resume_checkpoint=resume_checkpoint,
+        episodes=episodes,
+        lr=lr,
+        constant_lr=constant_lr,
+        peft_r=peft_r,
+        peft_alpha=peft_alpha,
     )
     command = [*(trainer or TRAINER), *args]
     started = time.time()
@@ -224,9 +274,10 @@ def run_training(
         failure = _tail(text)
     row = {
         "name": name,
-        "demos_per_task": spec["demos"],
-        "episodes": episodes_for(spec["demos"]),
+        "demos_per_task": spec["demos"] if episodes is None else demos_per_task(episodes),
+        "episodes": sent_episodes,
         "config": spec["config"],
+        **options,
         "steps_requested": steps,
         "steps_done": parsed["steps_done"],
         "final_loss": parsed["final_loss"],
@@ -282,7 +333,48 @@ def complete_steps(checkpoints: Path) -> list[int]:
     return [step for step in numbered if step <= limit]
 
 
-def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target_steps: int) -> Path:
+def _check_resumed_episodes(train_config: dict, episodes: list[int]) -> None:
+    dataset = train_config.get("dataset")
+    saved = dataset.get("episodes") if isinstance(dataset, dict) else None
+    if not isinstance(saved, list) or not all(type(item) is int for item in saved):
+        raise Bad("train_config.json has no readable dataset.episodes list, so the resume cannot be checked")
+    if saved != episodes:
+        raise Bad(
+            f"train_config.json was trained on {len(saved)} episodes and this run would send {len(episodes)} "
+            "different ones; pass the same --episodes (or none) as the run being resumed"
+        )
+
+
+def _saved_training_options(train_config: dict, *, lora: bool) -> dict:
+    """The row's lr, constant_lr, peft_r and peft_alpha for a resumed run, which keeps what its checkpoint saved."""
+    try:
+        lr = train_config["optimizer"]["lr"]
+        decay_lr = train_config["scheduler"]["decay_lr"]
+        warmup = train_config["scheduler"]["num_warmup_steps"]
+        peft = train_config["peft"]
+        rank, alpha = (None, None) if peft is None and not lora else (peft["r"], peft["lora_alpha"])
+    except (KeyError, TypeError):
+        raise Bad("train_config.json lacks an optimizer, scheduler or PEFT field that a resume keeps") from None
+    if not (
+        all(type(value) is float and math.isfinite(value) for value in (lr, decay_lr))
+        and lr > 0
+        and type(warmup) is int
+        and (peft is None or type(rank) is int)
+        and (alpha is None or type(alpha) is int)
+    ):
+        raise Bad("train_config.json has a malformed optimizer, scheduler or PEFT value")
+    default = (lr, decay_lr, warmup) == DEFAULT_SCHEDULE
+    return {
+        "lr": None if default else lr,
+        "constant_lr": decay_lr == lr and warmup == 0,
+        "peft_r": rank,
+        "peft_alpha": alpha,
+    }
+
+
+def _copy_resume_checkpoint(
+    previous_train_dir: Path, train_dir: Path, *, target_steps: int, episodes: list[int], lora: bool = False
+) -> Path:
     checkpoints = previous_train_dir / "checkpoints"
     if not checkpoints.is_dir():
         raise Bad(f"resume folder {previous_train_dir} has no checkpoints folder")
@@ -295,13 +387,15 @@ def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target
         raise Bad(f"resume folder {previous_train_dir} has no complete saved checkpoint")
     source = candidates[-1]
     step = int(source.name)
-    _read_json_object(source / "pretrained_model/train_config.json")
+    train_config = _read_json_object(source / "pretrained_model/train_config.json")
     training_state = _read_json_object(source / "training_state/training_step.json")
     saved_step = training_state.get("step")
     if not isinstance(saved_step, int) or isinstance(saved_step, bool) or saved_step != step:
         raise Bad(f"training_step.json step {training_state.get('step')!r} does not match folder step {step}")
     if step >= target_steps:
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
+    _check_resumed_episodes(train_config, episodes)
+    _saved_training_options(train_config, lora=lora)  # refuse an unreadable one before anything is copied
     # a killed session never reached its frame check, so carry every earlier save point's weights along;
     # their optimizer state is left behind (about 0.4 of 1.3 GB each; Kaggle keeps about 20 GB of output)
     for earlier in complete_steps(checkpoints):
@@ -443,6 +537,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--checkpoints", type=int, default=1)
     run.add_argument("--resume-from")
+    run.add_argument("--episodes", help="train on these episodes only, e.g. 0,1,100,101 (default: the run's demos)")
+    run.add_argument("--lr", type=float, help="peak learning rate (default: the policy's own)")
+    run.add_argument("--constant-lr", action="store_true", help="hold --lr: no warmup and no decay")
+    run.add_argument("--peft-r", type=int, help="LoRA rank (LoRA runs only, default 16)")
+    run.add_argument("--peft-alpha", type=int, help="LoRA alpha (LoRA runs only, default: PEFT's own)")
     speed = subparsers.add_parser("speed")
     speed.add_argument("--name", required=True, choices=tuple(RUNS))
     speed.add_argument("--data", required=True)
@@ -485,9 +584,23 @@ def main(argv: list[str] | None = None) -> int:
         resume_from = Path(args.resume_from) if args.resume_from else None
         if resume_from is not None and not resume_from.is_dir():
             raise Bad(f"resume folder {resume_from} does not exist")
+        episodes = None if args.episodes is None else parse_episodes(args.episodes)
+        if args.lr is not None and not (math.isfinite(args.lr) and args.lr > 0):
+            raise Bad("lr must be a positive number")
+        if args.constant_lr and args.lr is None:
+            raise Bad("--constant-lr needs --lr")
+        lora_options = [value for value in (args.peft_r, args.peft_alpha) if value is not None]
+        if lora_options and RUNS[args.name]["config"] != "lora":
+            raise Bad("--peft-r and --peft-alpha are for LoRA runs only")
+        if any(value < 1 for value in lora_options):
+            raise Bad("--peft-r and --peft-alpha must be positive")
+        if resume_from is not None and (args.lr is not None or lora_options):
+            # LeRobot 0.7.0 keeps the saved optimizer, scheduler and adapter on resume
+            raise Bad("--lr, --constant-lr, --peft-r and --peft-alpha cannot change on --resume-from")
         return run_training(
             args.name, data, out, steps=args.steps, batch_size=batch_size, seed=args.seed,
-            checkpoints=args.checkpoints, resume_from=resume_from,
+            checkpoints=args.checkpoints, resume_from=resume_from, episodes=episodes, lr=args.lr,
+            constant_lr=args.constant_lr, peft_r=args.peft_r, peft_alpha=args.peft_alpha,
         )
     except (Bad, OSError, ValueError) as problem:
         print(f"FAIL: {problem}")

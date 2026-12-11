@@ -428,3 +428,73 @@ def test_resumed_log_without_its_checkpoint_path_fails(tmp_path):
     path = run / "lora_25.log"
     path.write_text("\n".join(path.read_text().splitlines()[1:]) + "\n")
     assert_fails(summary(run))
+
+
+def rewrite_row(run: Path, name: str, change) -> None:
+    path = run / f"{name}.json"
+    row = json.loads(path.read_text())
+    change(row)
+    path.write_text(json.dumps(row))
+
+
+DEFAULT_PLAN = {"lr": None, "constant_lr": False, "peft_r": None, "peft_alpha": None}
+
+
+@pytest.mark.parametrize(
+    "fields", [{}, DEFAULT_PLAN, {**DEFAULT_PLAN, "peft_r": 16}], ids=["older-row", "unset", "default-rank"]
+)
+def test_a_row_on_the_default_plan_passes(tmp_path, fields):
+    run = make_run(tmp_path)
+    rewrite_row(run, "lora_25", lambda row: row.update(fields))
+    result = summary(run)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("lr", 1e-3),
+        ("constant_lr", True),
+        ("peft_r", 64),
+        ("peft_alpha", 64),
+        ("lr", "fast"),
+        ("lr", {}),
+        ("constant_lr", 0),
+        ("constant_lr", None),
+        ("peft_r", 16.0),
+        ("peft_r", [16]),
+        ("peft_alpha", False),
+    ],
+)
+def test_a_changed_or_malformed_training_option_fails(tmp_path, field, value):
+    run = make_run(tmp_path)
+    rewrite_row(run, "lora_25", lambda row: row.update({**DEFAULT_PLAN, field: value}))
+    result = summary(run)
+    assert_fails(result)
+    assert field in result.stdout
+
+
+def test_a_default_rank_is_refused_on_a_run_that_is_not_lora(tmp_path):
+    run = make_run(tmp_path, ("frozen_100",))
+    rewrite_row(run, "frozen_100", lambda row: row.update({**DEFAULT_PLAN, "peft_r": 16}))
+    result = summary(run, "frozen_100")
+    assert_fails(result)
+    assert "peft_r" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--policy.optimizer_lr=0.001",
+        "--policy.scheduler_decay_lr=0.001",
+        "--policy.scheduler_warmup_steps=0",
+        "--peft.r=64",
+        "--peft.lora_alpha=64",
+    ],
+)
+def test_a_command_with_a_changed_training_flag_fails_even_if_the_row_is_silent(tmp_path, flag):
+    run = make_run(tmp_path)
+    rewrite_row(run, "lora_25", lambda row: row["command"].append(flag))
+    result = summary(run)
+    assert_fails(result)
+    assert flag in result.stdout

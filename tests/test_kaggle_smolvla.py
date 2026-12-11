@@ -201,7 +201,7 @@ def test_resume_copies_last_complete_checkpoint_and_builds_native_resume_command
     for step in (100, 200):
         checkpoint = previous / "checkpoints" / f"{step:06d}"
         (checkpoint / "pretrained_model").mkdir(parents=True)
-        (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+        (checkpoint / "pretrained_model/train_config.json").write_text(saved_train_config())
         (checkpoint / "training_state").mkdir()
         (checkpoint / "training_state/training_step.json").write_text(json.dumps({"step": step}))
     (previous / "checkpoints/last").symlink_to("000200")
@@ -250,7 +250,7 @@ def test_resume_rejects_malformed_training_state_before_copying(tmp_path):
     train_dir = tmp_path / "new-train"
 
     with pytest.raises(module.Bad, match="does not match folder step 200"):
-        module._copy_resume_checkpoint(previous, train_dir, target_steps=300)
+        module._copy_resume_checkpoint(previous, train_dir, target_steps=300, episodes=FULL_EPISODES)
     assert not train_dir.exists()
 
 
@@ -518,16 +518,35 @@ def test_resume_rejects_deep_or_non_integer_training_step(tmp_path, contents):
     train_dir = tmp_path / "new-train"
 
     with pytest.raises(module.Bad):
-        module._copy_resume_checkpoint(previous, train_dir, target_steps=5)
+        module._copy_resume_checkpoint(previous, train_dir, target_steps=5, episodes=FULL_EPISODES)
     assert not train_dir.exists()
 
 
-def save_like_lerobot(train_dir: Path, step: int, *, finished: bool = True, last: str = "link") -> Path:
+FULL_EPISODES = [*range(200)]
+
+
+def train_config(episodes=FULL_EPISODES, *, lr=1e-4, decay_lr=2.5e-6, warmup=1000, peft=None) -> dict:
+    """The fields of a LeRobot 0.7.0 train_config.json that a resume reads; `peft` is None on a run without LoRA."""
+    return {
+        "dataset": {"episodes": list(episodes)},
+        "optimizer": {"type": "adamw", "lr": lr},
+        "scheduler": {"type": "cosine_decay_with_warmup", "num_warmup_steps": warmup, "decay_lr": decay_lr},
+        "peft": peft,
+    }
+
+
+def saved_train_config(episodes=FULL_EPISODES) -> str:
+    return json.dumps(train_config(episodes))
+
+
+def save_like_lerobot(
+    train_dir: Path, step: int, *, finished: bool = True, last: str = "link", episodes=FULL_EPISODES
+) -> Path:
     """LeRobot 0.7.0 writes pretrained_model, then training_step.json, then the optimizer state, and
     moves checkpoints/last only after the whole save (lerobot/common/train_utils.py, scripts/lerobot_train.py)."""
     checkpoint = train_dir / "checkpoints" / f"{step:06d}"
     (checkpoint / "pretrained_model").mkdir(parents=True)
-    (checkpoint / "pretrained_model/train_config.json").write_text("{}")
+    (checkpoint / "pretrained_model/train_config.json").write_text(saved_train_config(episodes))
     (checkpoint / "pretrained_model/model.safetensors").write_bytes(b"weights")
     (checkpoint / "training_state").mkdir()
     (checkpoint / "training_state/training_step.json").write_text(json.dumps({"step": step}))
@@ -554,7 +573,7 @@ def test_resume_skips_a_checkpoint_whose_save_did_not_finish(tmp_path, last):
     save_like_lerobot(previous, 300, finished=False)  # killed between training_step.json and the optimizer state
     train_dir = tmp_path / "new-train"
 
-    copied = module._copy_resume_checkpoint(previous, train_dir, target_steps=500)
+    copied = module._copy_resume_checkpoint(previous, train_dir, target_steps=500, episodes=FULL_EPISODES)
 
     assert copied.name == "000200"
     assert (copied / "training_state/optimizer_state.safetensors").is_file()
@@ -567,7 +586,7 @@ def test_resume_without_last_and_one_checkpoint_refuses_it(tmp_path):
     previous = tmp_path / "previous-train"
     save_like_lerobot(previous, 100, last="none")
     with pytest.raises(module.Bad, match="no complete saved checkpoint"):
-        module._copy_resume_checkpoint(previous, tmp_path / "new-train", target_steps=500)
+        module._copy_resume_checkpoint(previous, tmp_path / "new-train", target_steps=500, episodes=FULL_EPISODES)
 
 
 def test_result_omits_a_checkpoint_after_last(tmp_path):
@@ -634,11 +653,11 @@ def test_a_second_resume_starts_from_the_newest_full_checkpoint(tmp_path):
     for step in (100, 200):
         save_like_lerobot(first, step)
     second = tmp_path / "second-train"
-    module._copy_resume_checkpoint(first, second, target_steps=500)
+    module._copy_resume_checkpoint(first, second, target_steps=500, episodes=FULL_EPISODES)
     save_like_lerobot(second, 300)
     save_like_lerobot(second, 400, finished=False)
 
-    copied = module._copy_resume_checkpoint(second, tmp_path / "third-train", target_steps=500)
+    copied = module._copy_resume_checkpoint(second, tmp_path / "third-train", target_steps=500, episodes=FULL_EPISODES)
 
     assert copied.name == "000300"
     assert sorted(path.name for path in copied.parent.iterdir()) == ["000100", "000200", "000300", "last"]
@@ -720,3 +739,319 @@ def test_frame_check_cell_packages_the_evidence_and_then_fails_after_a_failed_tr
 
     assert "DOWNLOAD EVIDENCE ZIP" in capfd.readouterr().out
     assert (tmp_path / "run-evidence.zip").is_file()
+
+
+LR_PREFIXES = ("--policy.optimizer_lr", "--policy.scheduler_", "--peft.lora_alpha")
+
+
+def test_chosen_episodes_and_a_constant_learning_rate_reach_the_command(tmp_path):
+    module = load_module()
+    args = module.build_command(
+        "frozen_100", tmp_path / "dataset", tmp_path / "out", episodes=[0, 1, 100, 101], lr=1e-4, constant_lr=True
+    )
+    assert [arg for arg in args if arg.startswith("--dataset.episodes=")] == ["--dataset.episodes=[0,1,100,101]"]
+    assert [arg for arg in args if arg.startswith(LR_PREFIXES)] == [
+        "--policy.optimizer_lr=0.0001",
+        "--policy.scheduler_decay_lr=0.0001",
+        "--policy.scheduler_warmup_steps=0",
+    ]
+
+
+def test_a_learning_rate_alone_leaves_the_schedule_as_it_was(tmp_path):
+    module = load_module()
+    args = module.build_command("frozen_100", tmp_path / "dataset", tmp_path / "out", lr=3e-4)
+    assert [arg for arg in args if arg.startswith(LR_PREFIXES)] == ["--policy.optimizer_lr=0.0003"]
+
+
+def test_lora_rank_and_alpha_replace_the_defaults(tmp_path):
+    module = load_module()
+    args = module.build_command("lora_100", tmp_path / "dataset", tmp_path / "out", peft_r=64, peft_alpha=64)
+    assert [arg for arg in args if arg.startswith("--peft.")] == [
+        "--peft.method_type=LORA", "--peft.r=64", "--peft.lora_alpha=64"
+    ]
+
+
+def test_the_new_options_unset_leave_every_command_as_it_was(tmp_path):
+    module = load_module()
+    for name in module.RUNS:
+        plain = module.build_command(name, tmp_path / "dataset", tmp_path / "out")
+        explicit = module.build_command(
+            name, tmp_path / "dataset", tmp_path / "out",
+            episodes=None, lr=None, constant_lr=False, peft_r=None, peft_alpha=None,
+        )
+        assert plain == explicit
+        assert not any(arg.startswith(LR_PREFIXES) for arg in plain)
+
+
+def run_main(module, monkeypatch, tmp_path, name: str, *extra: str):
+    """The command-line path with a fake trainer that finishes its two steps."""
+    fake = tmp_path / "fake_ok.py"
+    fake.write_text("print('step:2 loss:1 step_s:2 mem_gb:3')\nprint('Training: 2/2 [done]')\n")
+    monkeypatch.setattr(module, "TRAINER", [sys.executable, str(fake)])
+    out = tmp_path / "out"
+    out.mkdir()
+    code = module.main(
+        ["run", "--name", name, "--data", str(make_dataset(tmp_path)), "--out", str(out), "--steps", "2", *extra]
+    )
+    return code, out
+
+
+def test_cli_passes_the_new_options_on_and_records_the_episodes_trained_on(tmp_path, monkeypatch):
+    module = load_module()
+    code, out = run_main(
+        module, monkeypatch, tmp_path, "lora_100", "--episodes", "0,1,100,101", "--lr", "1e-3",
+        "--constant-lr", "--peft-r", "64", "--peft-alpha", "64",
+    )
+    assert code == 0
+    row = json.loads((out / "lora_100.json").read_text())
+    assert row["episodes"] == [0, 1, 100, 101]
+    assert row["demos_per_task"] == 2
+    for flag in (
+        "--dataset.episodes=[0,1,100,101]", "--policy.optimizer_lr=0.001", "--policy.scheduler_decay_lr=0.001",
+        "--policy.scheduler_warmup_steps=0", "--peft.r=64", "--peft.lora_alpha=64",
+    ):
+        assert flag in row["command"]
+
+
+def test_unequal_episode_counts_record_no_demos_per_task(tmp_path, monkeypatch):
+    module = load_module()
+    code, out = run_main(module, monkeypatch, tmp_path, "frozen_100", "--episodes", "0,1,100")
+    assert code == 0
+    assert json.loads((out / "frozen_100.json").read_text())["demos_per_task"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "extra", "message"),
+    [
+        ("frozen_100", ["--episodes", ""], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,,1"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,one"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,1.5"], "episodes must be"),
+        ("frozen_100", ["--episodes", "-1,100"], "--episodes"),
+        ("frozen_100", ["--episodes=-1,100"], "episodes must be"),
+        ("frozen_100", ["--episodes", "0,0,100"], "more than once"),
+        ("frozen_100", ["--episodes", "0,200"], "unknown episode 200"),
+        ("frozen_100", ["--lr", "0"], "lr must be"),
+        ("frozen_100", ["--lr", "nan"], "lr must be"),
+        ("frozen_100", ["--lr", "fast"], "--lr"),
+        ("frozen_100", ["--constant-lr"], "--constant-lr needs --lr"),
+        ("lora_100", ["--peft-r", "0"], "must be positive"),
+        ("lora_100", ["--peft-alpha", "-4"], "must be positive"),
+        ("frozen_100", ["--peft-r", "64"], "LoRA runs only"),
+        ("full_100", ["--peft-alpha", "64"], "LoRA runs only"),
+    ],
+)
+def test_cli_refuses_a_bad_new_option_with_one_fail_line(tmp_path, monkeypatch, capsys, name, extra, message):
+    module = load_module()
+    code, out = run_main(module, monkeypatch, tmp_path, name, *extra)
+    assert code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and message in lines[0], lines
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("extra", [["--lr", "1e-4"], ["--peft-r", "64"], ["--peft-alpha", "64"]])
+def test_cli_refuses_an_option_a_resumed_trainer_would_ignore(tmp_path, monkeypatch, capsys, extra):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    save_like_lerobot(previous, 1)
+    code, out = run_main(module, monkeypatch, tmp_path, "lora_100", "--resume-from", str(previous), *extra)
+    assert code == 1
+    assert "cannot change on --resume-from" in capsys.readouterr().out
+    assert list(out.iterdir()) == []
+
+
+SUBSET = [0, 1, 100, 101]
+
+
+@pytest.mark.parametrize(
+    ("saved", "extra"),
+    [(SUBSET, []), (FULL_EPISODES, ["--episodes", "0,1,100,101"]), (SUBSET, ["--episodes", "0,1,100,102"])],
+    ids=["subset-then-no-flag", "full-then-subset", "other-subset"],
+)
+def test_resume_refuses_a_different_episode_list(tmp_path, monkeypatch, capsys, saved, extra):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    save_like_lerobot(previous, 1, episodes=saved)
+    code, out = run_main(module, monkeypatch, tmp_path, "frozen_100", "--resume-from", str(previous), *extra)
+    assert code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and "episodes" in lines[0], lines
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "{}",
+        '{"dataset": null}',
+        '{"dataset": []}',
+        '{"dataset": {}}',
+        '{"dataset": {"episodes": null}}',
+        '{"dataset": {"episodes": "0,1"}}',
+        '{"dataset": {"episodes": [false, true, 100, 101]}}',
+        '{"dataset": {"episodes": [0.0, 1.0, 100.0, 101.0]}}',
+        "[0, 1]",
+        "{bad",
+    ],
+)
+def test_resume_refuses_a_missing_or_malformed_saved_episode_list(tmp_path, monkeypatch, capsys, contents):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    checkpoint = save_like_lerobot(previous, 1, episodes=SUBSET)
+    (checkpoint / "pretrained_model/train_config.json").write_text(contents)
+    code, out = run_main(
+        module, monkeypatch, tmp_path, "frozen_100", "--resume-from", str(previous), "--episodes", "0,1,100,101"
+    )
+    assert code == 1
+    result = capsys.readouterr()
+    lines = result.out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and "train_config.json" in lines[0], lines
+    assert "Traceback" not in result.out + result.err
+    assert list(out.iterdir()) == []
+
+
+def test_resume_with_the_same_subset_goes_ahead(tmp_path, monkeypatch):
+    module = load_module()
+    previous = tmp_path / "previous-train"
+    save_like_lerobot(previous, 1, episodes=SUBSET)
+    fake = tmp_path / "fake_resume_ok.py"
+    fake.write_text("print('step:2 loss:1 step_s:2 mem_gb:3')\nprint('Training: 1/1 [done]')\n")
+    monkeypatch.setattr(module, "TRAINER", [sys.executable, str(fake)])
+    out = tmp_path / "out"
+    out.mkdir()
+    assert module.main([
+        "run", "--name", "frozen_100", "--data", str(make_dataset(tmp_path)), "--out", str(out), "--steps", "2",
+        "--resume-from", str(previous), "--episodes", "0,1,100,101",
+    ]) == 0
+    assert "--dataset.episodes=[0,1,100,101]" in json.loads((out / "frozen_100.json").read_text())["command"]
+
+
+def test_a_resumed_lora_command_leaves_rank_and_alpha_to_the_saved_adapter(tmp_path):
+    module = load_module()
+    args = module.build_command(
+        "lora_100", tmp_path / "dataset", tmp_path / "out", resume_checkpoint=tmp_path / "checkpoints/000100"
+    )
+    assert "--resume=true" in args and "--peft.method_type=LORA" in args
+    assert not any(arg.startswith(("--peft.r=", "--peft.lora_alpha=")) for arg in args)
+
+
+@pytest.mark.parametrize(
+    ("name", "extra", "expected"),
+    [
+        ("lora_100", [], (None, False, None, None)),
+        ("lora_100", ["--lr", "1e-3", "--constant-lr", "--peft-r", "64", "--peft-alpha", "32"], (1e-3, True, 64, 32)),
+        ("frozen_100", ["--lr", "3e-4"], (3e-4, False, None, None)),
+    ],
+)
+def test_the_result_row_records_the_learning_rate_and_lora_options(tmp_path, monkeypatch, name, extra, expected):
+    module = load_module()
+    code, out = run_main(module, monkeypatch, tmp_path, name, *extra)
+    assert code == 0
+    row = json.loads((out / f"{name}.json").read_text())
+    assert (row["lr"], row["constant_lr"], row["peft_r"], row["peft_alpha"]) == expected
+
+
+def resume_from_saved(module, monkeypatch, tmp_path, name: str, saved: dict):
+    """Resume a one-step checkpoint holding this train_config to two steps with a fake trainer."""
+    previous = tmp_path / "previous-train"
+    checkpoint = save_like_lerobot(previous, 1)
+    (checkpoint / "pretrained_model/train_config.json").write_text(json.dumps(saved))
+    fake = tmp_path / "fake_resumed_ok.py"
+    fake.write_text("print('step:2 loss:1 step_s:2 mem_gb:3')\nprint('Training: 1/1 [done]')\n")
+    monkeypatch.setattr(module, "TRAINER", [sys.executable, str(fake)])
+    out = tmp_path / "out"
+    out.mkdir()
+    code = module.main([
+        "run", "--name", name, "--data", str(make_dataset(tmp_path)), "--out", str(out), "--steps", "2",
+        "--resume-from", str(previous),
+    ])
+    return code, out
+
+
+def load_summary():
+    spec = importlib.util.spec_from_file_location("smolvla_summary_for_resume", ROOT / "tools/smolvla_summary.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LORA_16 = {"r": 16, "lora_alpha": None}
+
+
+@pytest.mark.parametrize(
+    ("name", "saved", "recorded", "on_plan"),
+    [
+        ("frozen_100", train_config(), (None, False, None, None), True),
+        ("lora_100", train_config(peft=LORA_16), (None, False, 16, None), True),
+        ("frozen_100", train_config(lr=3e-4, decay_lr=3e-4, warmup=0), (3e-4, True, None, None), False),
+        ("frozen_100", train_config(lr=3e-4), (3e-4, False, None, None), False),
+        ("frozen_100", train_config(warmup=0), (1e-4, False, None, None), False),
+        ("frozen_100", train_config(decay_lr=1e-4), (1e-4, False, None, None), False),
+        ("lora_100", train_config(peft={"r": 64, "lora_alpha": None}), (None, False, 64, None), False),
+        ("lora_100", train_config(peft={"r": 16, "lora_alpha": 32}), (None, False, 16, 32), False),
+        ("frozen_100", train_config(peft=LORA_16), (None, False, 16, None), False),
+    ],
+    ids=["default", "default-lora", "constant", "lr", "warmup", "decay", "rank", "alpha", "lora-saved-as-frozen"],
+)
+def test_a_resumed_row_records_what_the_saved_run_has_in_force(tmp_path, monkeypatch, name, saved, recorded, on_plan):
+    module = load_module()
+    code, out = resume_from_saved(module, monkeypatch, tmp_path, name, saved)
+    assert code == 0
+    row = json.loads((out / f"{name}.json").read_text())
+    assert (row["lr"], row["constant_lr"], row["peft_r"], row["peft_alpha"]) == recorded
+    summary = load_summary()
+    config = module.RUNS[name]["config"]
+    if on_plan:
+        summary._check_training_options(f"{name}.json", row, config)
+    else:
+        with pytest.raises(summary.Bad, match="not the default plan"):
+            summary._check_training_options(f"{name}.json", row, config)
+
+
+def broken(section: str, key: str | None = None, value=..., peft=LORA_16) -> dict:
+    """A saved LoRA config with one section or field removed (no value) or replaced."""
+    saved = train_config(peft=None if peft is None else dict(peft))
+    target, name = (saved, section) if key is None else (saved[section], key)
+    if value is ...:
+        del target[name]
+    else:
+        target[name] = value
+    return saved
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        broken("optimizer"),
+        broken("optimizer", value=None),
+        broken("optimizer", "lr"),
+        broken("optimizer", "lr", "1e-4"),
+        broken("optimizer", "lr", True),
+        broken("optimizer", "lr", float("nan")),
+        broken("optimizer", "lr", 0),
+        broken("scheduler"),
+        broken("scheduler", value=[]),
+        broken("scheduler", "decay_lr"),
+        broken("scheduler", "decay_lr", None),
+        broken("scheduler", "num_warmup_steps"),
+        broken("scheduler", "num_warmup_steps", 0.5),
+        broken("scheduler", "num_warmup_steps", False),
+        broken("peft"),
+        broken("peft", value=None),
+        broken("peft", value=16),
+        broken("peft", "r"),
+        broken("peft", "r", "16"),
+        broken("peft", "lora_alpha"),
+        broken("peft", "lora_alpha", 8.0),
+    ],
+)
+def test_resume_refuses_missing_or_malformed_saved_training_options(tmp_path, monkeypatch, capsys, saved):
+    module = load_module()
+    code, out = resume_from_saved(module, monkeypatch, tmp_path, "lora_100", saved)
+    assert code == 1
+    result = capsys.readouterr()
+    lines = result.out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("FAIL:") and "train_config.json" in lines[0], lines
+    assert "Traceback" not in result.out + result.err
+    assert list(out.iterdir()) == []
