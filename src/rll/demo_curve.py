@@ -1,0 +1,225 @@
+"""Build the S1 data-efficiency table from policy-harness run folders.
+
+Success is independently recomputed from failed seeds.  Demo count and policy
+come from training output and are checked against its episode list; checkpoint
+is checked against the harness path and filesystem.  Harness sentence and
+latency have no independent source and are validated only for shared consumers.
+
+python -m rll.demo_curve table <inputs>
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+DEV_SEEDS = set(range(40000, 40100))
+BUILT_INS = {"do-nothing", "random", "expert"}
+
+
+class Bad(Exception):
+    """An invalid input, safe to print after ``FAIL:``."""
+
+
+def read_object(path: Path) -> dict:
+    if not path.is_file():
+        raise Bad(f"{path} is missing")
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise Bad(f"{path} is not valid JSON ({type(error).__name__})") from None
+    if not isinstance(value, dict):
+        raise Bad(f"{path} must contain a JSON object")
+    return value
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def checked_cell(cell: object, source: Path) -> dict:
+    if not isinstance(cell, dict):
+        raise Bad(f"{source}: every cell must be an object")
+    required = ("policy", "task", "sentence", "scene", "n", "successes", "failed_seeds", "latency_ms")
+    missing = next((field for field in required if field not in cell), None)
+    if missing:
+        raise Bad(f"{source}: cell field {missing} is missing")
+    if not all(isinstance(cell[field], str) and cell[field] for field in ("policy", "task", "sentence", "scene")):
+        raise Bad(f"{source}: policy, task, sentence, and scene must be non-empty strings")
+    if cell["task"] not in {"lift", "place"}:
+        raise Bad(f"{source}: unknown task {cell['task']!r}")
+    if cell["scene"] != "standard":
+        raise Bad(f"{source}: comparison cells must use the standard scene")
+    paraphrase = cell.get("paraphrase")
+    if isinstance(paraphrase, bool) or not isinstance(paraphrase, int) or paraphrase < 0:
+        raise Bad(f"{source}: paraphrase must be a non-negative integer")
+    if cell["n"] != 100 or isinstance(cell["successes"], bool) or not isinstance(cell["successes"], int):
+        raise Bad(f"{source}: cell n must be 100 and successes must be an integer")
+    failed = cell["failed_seeds"]
+    if (
+        not isinstance(failed, list)
+        or any(isinstance(seed, bool) or not isinstance(seed, int) for seed in failed)
+        or len(failed) != len(set(failed))
+        or set(failed) - DEV_SEEDS
+    ):
+        raise Bad(f"{source}: failed_seeds must contain distinct development-v2 seeds")
+    computed = 100 - len(failed)
+    if cell["successes"] != computed:
+        raise Bad(f"{source}: successes is {cell['successes']}, but failed_seeds independently gives {computed}")
+    latency = cell["latency_ms"]
+    if not isinstance(latency, dict) or not all(_finite(latency.get(field)) for field in ("p50", "p95")):
+        raise Bad(f"{source}: latency_ms needs finite p50 and p95 values")
+    if latency["p50"] < 0 or latency["p95"] < latency["p50"]:
+        raise Bad(f"{source}: latency percentiles are invalid")
+    return cell
+
+
+def read_harness(folder: Path) -> tuple[dict, list[dict]]:
+    if not folder.is_dir():
+        raise Bad(f"named harness folder {folder} is missing")
+    source = folder / "result.json"
+    data = read_object(source)
+    if data.get("seed_block") != "dev" or data.get("seeds") != [40000, 40099] or data.get("n") != 100:
+        raise Bad(f"{source}: seeds must be exactly development v2 40000-40099")
+    if data.get("passed") is not True or data.get("null_problems") != []:
+        raise Bad(f"{source}: null checks did not pass")
+    raw_cells = data.get("cells")
+    checks = data.get("null_checks")
+    if not isinstance(raw_cells, list) or not raw_cells:
+        raise Bad(f"{source}: cells must be a non-empty list")
+    if not isinstance(checks, list):
+        raise Bad(f"{source}: null_checks must be a list")
+    cells = [checked_cell(cell, source) for cell in raw_cells]
+    pairs = set()
+    for index, check in enumerate(checks):
+        if not isinstance(check, dict):
+            raise Bad(f"{source}: null check {index} must be an object")
+        if (
+            check.get("task") not in {"lift", "place"}
+            or check.get("scene") != "standard"
+            or check.get("n") != 100
+            or isinstance(check.get("do_nothing"), bool)
+            or not isinstance(check.get("do_nothing"), int)
+            or check.get("do_nothing") != 0
+            or isinstance(check.get("random"), bool)
+            or not isinstance(check.get("random"), int)
+            or not 0 <= check["random"] <= 2
+        ):
+            raise Bad(f"{source}: null check {index} does not pass the declared 0/100 and at-most-2/100 bars")
+        pairs.add((check["task"], check["scene"]))
+    missing = {(cell["task"], cell["scene"]) for cell in cells} - pairs
+    if missing:
+        task, scene = min(missing)
+        raise Bad(f"{source}: no passing null check for {task}/{scene}")
+    policies = data.get("policies")
+    if not isinstance(policies, list) or any(not isinstance(policy, str) for policy in policies):
+        raise Bad(f"{source}: policies must be a list of strings")
+    if {cell["policy"] for cell in cells} - set(policies):
+        raise Bad(f"{source}: a cell policy is absent from the run's policy list")
+    return data, cells
+
+
+def checkpoint_from_policy(policy: str, source: Path) -> Path:
+    kind, separator, value = policy.partition(":")
+    if separator != ":" or kind not in {"lerobot", "lerobot-cuda"} or not value:
+        raise Bad(f"{source}: scored policy {policy!r} does not name a LeRobot checkpoint")
+    return Path(value)
+
+
+def training_row(checkpoint: Path, task: str) -> tuple[dict, Path, Path]:
+    if checkpoint.name != "pretrained_model" or len(checkpoint.parents) < 4:
+        raise Bad(f"checkpoint path {checkpoint} does not have the recorded training-run layout")
+    train_folder = checkpoint.parents[3]
+    stem = checkpoint.parents[2].name.removesuffix("-train")
+    source = train_folder / f"{stem}.json"
+    row = read_object(source)
+    if not checkpoint.is_dir():
+        raise Bad(f"checkpoint folder {checkpoint} is missing")
+    try:
+        relative = str(checkpoint.relative_to(train_folder))
+    except ValueError:
+        raise Bad(f"checkpoint {checkpoint} is not inside training run {train_folder}") from None
+    if row.get("checkpoint") != relative:
+        raise Bad(f"{source}: checkpoint does not match the harness policy path")
+    demos = row.get("demos", row.get("demos_per_task"))
+    if isinstance(demos, bool) or not isinstance(demos, int) or demos < 1:
+        raise Bad(f"{source}: demo count must be a positive integer")
+    policy = row.get("policy", "smolvla" if "config" in row else None)
+    if policy not in {"act", "smolvla"}:
+        raise Bad(f"{source}: policy type is missing or unknown")
+    if policy == "act" and row.get("task") != task:
+        raise Bad(f"{source}: task does not match the harness cell")
+    expected_episodes = list(range(demos)) if policy == "act" else [*range(demos), *range(100, 100 + demos)]
+    if row.get("episodes") != expected_episodes:
+        raise Bad(f"{source}: episodes do not independently agree with the demo count")
+    return row, source, train_folder
+
+
+def curve_rows(folders: list[Path]) -> list[dict]:
+    rows = []
+    seen = set()
+    for folder in folders:
+        _, cells = read_harness(folder)
+        trained = [cell for cell in cells if cell["policy"] not in BUILT_INS]
+        if not trained:
+            raise Bad(f"{folder}/result.json: no trained policy cell")
+        for cell in trained:
+            if cell["paraphrase"] != 0:
+                raise Bad(f"{folder}/result.json: data-efficiency points must use paraphrase 0")
+            checkpoint = checkpoint_from_policy(cell["policy"], folder / "result.json")
+            training, source, _ = training_row(checkpoint, cell["task"])
+            demos = training.get("demos", training.get("demos_per_task"))
+            policy = training.get("policy", "smolvla")
+            key = (policy, cell["task"], demos)
+            if key in seen:
+                raise Bad(f"duplicate curve point for {policy}/{cell['task']}/{demos} demos")
+            seen.add(key)
+            rows.append(
+                {
+                    "policy": "ACT" if policy == "act" else "SmolVLA",
+                    "task": cell["task"],
+                    "demos": demos,
+                    "success": cell["successes"],
+                    "n": cell["n"],
+                    "checkpoint": training["checkpoint"],
+                    "harness": folder.name,
+                    "source": source.name,
+                }
+            )
+    return sorted(rows, key=lambda row: (row["policy"], row["task"], -row["demos"]))
+
+
+def _table(rows: list[dict]) -> str:
+    lines = [
+        "| Policy | Task | Demos | Success | Checkpoint | Harness run |",
+        "|---|---|---:|---:|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['policy']} | {row['task']} | {row['demos']} | {row['success']}/{row['n']} | "
+            f"{row['checkpoint']} | {row['harness']} |"
+        )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m rll.demo_curve")
+    sub = parser.add_subparsers(dest="command", required=True)
+    table = sub.add_parser("table")
+    table.add_argument("inputs", nargs="+", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        rows = curve_rows(args.inputs)
+    except Bad as error:
+        print(f"FAIL: {error}")
+        return 1
+    print(_table(rows))
+    for source in sorted({row["source"] for row in rows}):
+        print(f"NOTE: demo count, policy, and checkpoint come from {source}; success is recomputed from harness failed_seeds")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

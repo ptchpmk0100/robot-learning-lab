@@ -1,0 +1,114 @@
+import importlib.util
+import json
+from pathlib import Path
+
+
+def _module():
+    path = Path(__file__).parents[1] / "tools/compare_table.py"
+    spec = importlib.util.spec_from_file_location("compare_table", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+
+
+def _harness(tmp_path: Path) -> Path:
+    folder = tmp_path / "score-policy-harness"
+    policy = "lerobot:/checkpoint"
+    _write(
+        folder / "result.json",
+        {
+            "seed_block": "dev",
+            "seeds": [40000, 40099],
+            "n": 100,
+            "policies": [policy],
+            "cells": [
+                {
+                    "policy": policy,
+                    "task": "lift",
+                    "paraphrase": 0,
+                    "sentence": "Pick up the cube.",
+                    "scene": "standard",
+                    "n": 100,
+                    "successes": 58,
+                    "failed_seeds": list(range(40058, 40100)),
+                    "latency_ms": {"p50": 2.98, "p95": 17.82, "calls": 123},
+                }
+            ],
+            "null_checks": [{"task": "lift", "scene": "standard", "n": 100, "do_nothing": 0, "random": 0}],
+            "null_problems": [],
+            "passed": True,
+        },
+    )
+    return folder
+
+
+def test_without_diff_prints_markdown_table(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    assert module.main([str(harness)]) == 0
+    assert capsys.readouterr().out == (
+        "| Policy | Task | Sentence | Success | p50 ms | p95 ms | Harness run |\n"
+        "|---|---|---|---:|---:|---:|---|\n"
+        f"| lerobot:/checkpoint | lift | Pick up the cube. | 58/100 | 2.98 | 17.82 | {harness.name} |\n"
+    )
+
+
+def test_table_keeps_a_separate_row_for_each_sentence(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    result = json.loads((harness / "result.json").read_text())
+    second = dict(result["cells"][0])
+    second.update({"paraphrase": 1, "sentence": "Lift the cube.", "successes": 60})
+    second["failed_seeds"] = list(range(40060, 40100))
+    result["cells"].append(second)
+    _write(harness / "result.json", result)
+
+    assert module.main([str(harness)]) == 0
+    output = capsys.readouterr().out
+    assert "| lerobot:/checkpoint | lift | Pick up the cube. | 58/100 |" in output
+    assert "| lerobot:/checkpoint | lift | Lift the cube. | 60/100 |" in output
+
+
+def test_diff_fails_clearly_when_readme_has_no_markers(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    readme = tmp_path / "README.md"
+    readme.write_text("# no table here\n")
+    assert module.main(["--diff", str(readme), str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL: README.md has no complete compare-table marker block")
+
+
+def test_diff_accepts_exact_marker_contents(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    assert module.main([str(harness)]) == 0
+    table = capsys.readouterr().out.rstrip("\n")
+    readme = tmp_path / "README.md"
+    readme.write_text(f"before\n<!-- compare-table -->\n{table}\n<!-- /compare-table -->\nafter\n")
+    assert module.main(["--diff", str(readme), str(harness)]) == 0
+    assert capsys.readouterr().out == "PASS: compare table matches README.md\n"
+
+
+def test_malformed_readme_marker_block_fails_loudly(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    readme = tmp_path / "README.md"
+    readme.write_bytes(b"\xff")
+    assert module.main(["--diff", str(readme), str(harness)]) == 1
+    assert capsys.readouterr().out.startswith("FAIL: ")
+
+
+def test_malformed_compared_harness_fails_without_traceback(tmp_path, capsys):
+    module = _module()
+    harness = _harness(tmp_path)
+    (harness / "result.json").write_text("{")
+    assert module.main([str(harness)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out.startswith("FAIL: ")
+    assert "Traceback" not in captured.out + captured.err
