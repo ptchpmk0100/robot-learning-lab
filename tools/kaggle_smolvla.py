@@ -130,11 +130,12 @@ def build_command(
                 "--policy.train_expert_only=false",
                 "--policy.use_peft=true",
                 "--peft.method_type=LORA",
-                f"--peft.r={16 if peft_r is None else peft_r}",
             ]
         )
-        if peft_alpha is not None:
-            args.append(f"--peft.lora_alpha={peft_alpha}")
+        if resume_checkpoint is None:  # a resumed run uses the saved adapter's rank and alpha
+            args.append(f"--peft.r={16 if peft_r is None else peft_r}")
+            if peft_alpha is not None:
+                args.append(f"--peft.lora_alpha={peft_alpha}")
     elif spec["config"] == "full":
         args.extend(
             [
@@ -199,9 +200,12 @@ def run_training(
     if existing is not None:
         raise SystemExit(f"{existing} already exists; results are never overwritten")
 
+    sent_episodes = episodes_for(spec["demos"]) if episodes is None else episodes
     resume_checkpoint = None
     if resume_from is not None:
-        resume_checkpoint = _copy_resume_checkpoint(Path(resume_from), train_dir, target_steps=steps)
+        resume_checkpoint = _copy_resume_checkpoint(
+            Path(resume_from), train_dir, target_steps=steps, episodes=sent_episodes
+        )
     args = build_command(
         name,
         Path(data_root),
@@ -266,8 +270,12 @@ def run_training(
     row = {
         "name": name,
         "demos_per_task": spec["demos"] if episodes is None else demos_per_task(episodes),
-        "episodes": episodes_for(spec["demos"]) if episodes is None else episodes,
+        "episodes": sent_episodes,
         "config": spec["config"],
+        "lr": lr,
+        "constant_lr": constant_lr,
+        "peft_r": peft_r,
+        "peft_alpha": peft_alpha,
         "steps_requested": steps,
         "steps_done": parsed["steps_done"],
         "final_loss": parsed["final_loss"],
@@ -323,7 +331,21 @@ def complete_steps(checkpoints: Path) -> list[int]:
     return [step for step in numbered if step <= limit]
 
 
-def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target_steps: int) -> Path:
+def _check_resumed_episodes(train_config: dict, episodes: list[int]) -> None:
+    dataset = train_config.get("dataset")
+    saved = dataset.get("episodes") if isinstance(dataset, dict) else None
+    if not isinstance(saved, list) or not all(type(item) is int for item in saved):
+        raise Bad("train_config.json has no readable dataset.episodes list, so the resume cannot be checked")
+    if saved != episodes:
+        raise Bad(
+            f"train_config.json was trained on {len(saved)} episodes and this run would send {len(episodes)} "
+            "different ones; pass the same --episodes (or none) as the run being resumed"
+        )
+
+
+def _copy_resume_checkpoint(
+    previous_train_dir: Path, train_dir: Path, *, target_steps: int, episodes: list[int]
+) -> Path:
     checkpoints = previous_train_dir / "checkpoints"
     if not checkpoints.is_dir():
         raise Bad(f"resume folder {previous_train_dir} has no checkpoints folder")
@@ -336,13 +358,14 @@ def _copy_resume_checkpoint(previous_train_dir: Path, train_dir: Path, *, target
         raise Bad(f"resume folder {previous_train_dir} has no complete saved checkpoint")
     source = candidates[-1]
     step = int(source.name)
-    _read_json_object(source / "pretrained_model/train_config.json")
+    train_config = _read_json_object(source / "pretrained_model/train_config.json")
     training_state = _read_json_object(source / "training_state/training_step.json")
     saved_step = training_state.get("step")
     if not isinstance(saved_step, int) or isinstance(saved_step, bool) or saved_step != step:
         raise Bad(f"training_step.json step {training_state.get('step')!r} does not match folder step {step}")
     if step >= target_steps:
         raise Bad(f"resume checkpoint step {step} must be below requested steps {target_steps}")
+    _check_resumed_episodes(train_config, episodes)
     # a killed session never reached its frame check, so carry every earlier save point's weights along;
     # their optimizer state is left behind (about 0.4 of 1.3 GB each; Kaggle keeps about 20 GB of output)
     for earlier in complete_steps(checkpoints):

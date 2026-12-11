@@ -213,6 +213,26 @@ def _check_policy_files(checkpoint: Path, filename: str, config: str) -> None:
             raise Bad(f"{filename}: checkpoint model.safetensors is missing or empty")
 
 
+def _check_training_options(filename: str, row: dict, config: str) -> None:
+    """The plan trains at the policy's own rate and schedule, with LoRA rank 16. Rows written before these fields
+    existed lack them; the command is checked as well, so a row cannot pass by leaving them out."""
+    default_ranks = (None, 16) if config == "lora" else (None,)
+    for field, is_default in (
+        ("lr", lambda value: value is None),
+        ("constant_lr", lambda value: value is False),
+        ("peft_r", lambda value: (value is None or _is_int(value)) and value in default_ranks),
+        ("peft_alpha", lambda value: value is None),
+    ):
+        if field in row and not is_default(row[field]):
+            raise Bad(f"{filename}: {field} is {row[field]!r}, which is not the default plan")
+    for part in row["command"]:
+        changed = part.startswith(("--policy.optimizer_lr", "--policy.scheduler_", "--peft.lora_alpha"))
+        if part.startswith("--peft.r="):
+            changed = config != "lora" or part != "--peft.r=16"
+        if changed:
+            raise Bad(f"{filename}: the command has {part}, which is not the default plan")
+
+
 def check_row(run: Path, name: str) -> dict:
     filename = f"{name}.json"
     row = read_object(run / filename)
@@ -229,6 +249,7 @@ def check_row(run: Path, name: str) -> dict:
     expected_episodes = episodes_for(spec["demos"])
     if row["episodes"] != expected_episodes:
         raise Bad(f"{filename}: episodes do not match the {name} plan")
+    _check_training_options(filename, row, spec["config"])
     if row["exit"] != 0:
         raise Bad(f"{filename}: trainer exit is {row['exit']}, expected 0")
     if row["steps_requested"] < 1:
