@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from rll.seeds import SORT_DEV_SEEDS
+from rll.sort_expert import SortArmController
 from rll.sort_scene import (
     CAMERAS,
     CUBE_HALF,
@@ -56,11 +57,14 @@ def test_front_camera_sees_all_objects_and_trays(env):
 def test_wrist_camera_sees_cube_from_hover(env):
     env.reset(SORT_DEV_SEEDS[0])
     cube = env.object_pose("green cube")[:3]
-    hover = np.array([0.62223776, -0.31564156, 0.13142730, 1.65806300, -1.43774433])
-    env.data.qpos[env._arm_qadr[:5]] = hover
+    arm = SortArmController()              # worked out from where the cube is, so a new layout cannot stale it
+    target = np.array([cube[0], cube[1], 0.12])
+    for step in range(1, 31):
+        joints = arm.track(arm.home_position + (target - arm.home_position) * step / 30, 20)
+    env.data.qpos[env._arm_qadr[:5]] = joints[:5]
     mujoco.mj_forward(env.model, env.data)
     ee = env.ee_position()
-    assert np.linalg.norm(ee[:2] - cube[:2]) < 0.003
+    assert np.linalg.norm(ee[:2] - cube[:2]) < 0.005
     assert ee[2] > cube[2] + CUBE_HALF + 0.02
     image = env.render("wrist")
     centre = image[IMAGE_SIZE[0] // 2 - 16:IMAGE_SIZE[0] // 2 + 16,

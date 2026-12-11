@@ -186,3 +186,14 @@ def test_every_seed_of_every_sort_block_has_a_layout():
         except RuntimeError:
             failed.append(seed)
     assert failed == []
+
+
+def test_no_object_starts_inside_a_wall_or_another_object():
+    # Layouts once ignored the wall thickness and a turned box's corners, so objects were pushed out after reset.
+    env = SortEnv()
+    deep = []
+    for seed in (*SORT_DEMO_SEEDS, *SORT_TUNE_SEEDS, *SORT_DEV_SEEDS, *SORT_HELD_OUT_SEEDS):
+        env.reset(seed)
+        if any(contact.dist < -0.0005 for contact in env.data.contact[:env.data.ncon]):
+            deep.append(seed)
+    assert deep == [], f"{len(deep)} seeds start with overlapping geoms"

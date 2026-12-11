@@ -30,6 +30,8 @@ _MAX_FAILED_DRAWS = 100_000
 
 @dataclass(frozen=True)
 class ObjectSpec:
+    """`footprint_radius` must hold the object at any yaw it can be given: a turned box needs its corner distance."""
+
     name: str
     shape: str
     half_size: tuple[float, float, float]
@@ -48,10 +50,10 @@ class TraySpec:
 
 OBJECTS = (
     ObjectSpec(TARGET_OBJECT, "box", (0.020, 0.020, 0.020), (0.0, 0.75, 0.1, 1.0), 0.020, True),
-    ObjectSpec("red cube", "box", (0.012, 0.012, 0.012), (0.85, 0.05, 0.05, 1.0), 0.012, False),
+    ObjectSpec("red cube", "box", (0.012, 0.012, 0.012), (0.85, 0.05, 0.05, 1.0), math.hypot(0.012, 0.012), False),
     ObjectSpec("yellow cylinder", "cylinder", (0.017, 0.017, 0.030), (0.95, 0.8, 0.0, 1.0), 0.017, False),
     ObjectSpec("orange cup", "cup", (0.022, 0.022, 0.023), (1.0, 0.45, 0.0, 1.0), 0.022, False),
-    ObjectSpec("blue block", "box", (0.035, 0.016, 0.014), (0.05, 0.2, 0.9, 1.0), 0.035, False),
+    ObjectSpec("blue block", "box", (0.035, 0.016, 0.014), (0.05, 0.2, 0.9, 1.0), math.hypot(0.035, 0.016), False),
 )
 CUBE_HALF = next(obj.half_size[2] for obj in OBJECTS if obj.name == TARGET_OBJECT)
 
@@ -218,7 +220,8 @@ class SortEnv(Env):
 
     def _layout(self, seed: int) -> dict[str, tuple[np.ndarray, float]]:
         rng = np.random.default_rng(np.random.SeedSequence([int(seed), _LAYOUT_STREAM]))
-        centre, half = np.array(SOURCE_TRAY.center_xy), np.array(SOURCE_TRAY.half_xy)
+        centre = np.array(SOURCE_TRAY.center_xy)
+        half = np.array(SOURCE_TRAY.half_xy) - _WALL_HALF_THICKNESS        # the walls reach this far inwards
         order = sorted(OBJECTS,
                        key=lambda value: (value.name == TARGET_OBJECT, value.footprint_radius),
                        reverse=True)
