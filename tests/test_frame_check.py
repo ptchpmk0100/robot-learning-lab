@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -269,3 +270,89 @@ def test_table_keeps_checkpoint_specific_baselines():
 def test_help_is_not_reported_as_a_failure(capsys):
     assert load_tool().main(["--help"]) == 0
     assert "FAIL" not in capsys.readouterr().out
+
+
+def eight_episodes():
+    """Episodes 0-3 lift and 100-103 place, five frames each."""
+    episode_index = np.repeat([0, 1, 2, 3, 100, 101, 102, 103], 5)
+    sentences = np.array(["lift the cube"] * 20 + ["place the cube on the marker"] * 20, dtype=object)
+    return episode_index, sentences
+
+
+def run_with_fake_data(tool, monkeypatch, tmp_path, *extra: str):
+    """main() with the LeRobot loaders replaced; the dataset and checkpoint files are real and well formed."""
+    dataset = tmp_path / "dataset"
+    checkpoint = tmp_path / "checkpoint"
+    (dataset / "meta").mkdir(parents=True)
+    checkpoint.mkdir()
+    features = {key: {} for key in (tool.IMAGE_KEY, tool.STATE_KEY, tool.ACTION_KEY)}
+    (dataset / "meta" / "info.json").write_text(json.dumps({"features": features}))
+    for filename in ("config.json", "policy_preprocessor.json"):
+        (checkpoint / filename).write_text("{}")
+    episode_index, sentences = eight_episodes()
+    zeros = np.zeros((len(episode_index), 6))
+    monkeypatch.setattr(tool, "load_dataset_arrays", lambda folder: (None, episode_index, sentences, zeros, zeros))
+    monkeypatch.setattr(
+        tool, "load_sample_images",
+        lambda data, indices: {index: np.zeros((1, 1, 3), dtype=np.uint8) for index in indices},
+    )
+
+    def predictor(image, state, sentence, k, seed):
+        return np.zeros((k, 6))
+
+    monkeypatch.setattr(tool, "make_policy_predictor", lambda folder, device: (None, None, predictor, 1))
+    for name in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        monkeypatch.setenv(name, "1")
+    runs = tmp_path / "runs"
+    code = tool.main(
+        ["--dataset", str(dataset), "--checkpoint", f"mem={checkpoint}", "--runs-dir", str(runs), *extra]
+    )
+    return code, runs
+
+
+def read_sampling(runs: Path) -> dict:
+    return json.loads(next(runs.glob("*/result.json")).read_text())["sampling"]
+
+
+def test_only_listed_episodes_are_sampled_and_used_as_other_images(tmp_path, monkeypatch):
+    tool = load_tool()
+    code, runs = run_with_fake_data(tool, monkeypatch, tmp_path, "--episodes", "0,1,100,101")
+    assert code == 0
+    sampling = read_sampling(runs)
+    assert sampling["episodes"] == [0, 1, 100, 101]
+    assert {sample["episode"] for sample in sampling["samples"]} == {0, 1, 100, 101}
+    assert {sample["other_episode"] for sample in sampling["samples"]} == {0, 1, 100, 101}
+    assert all(sample["other_index"] // 5 in (0, 1, 4, 5) for sample in sampling["samples"])
+
+
+def test_without_episodes_the_sampling_is_unchanged(tmp_path, monkeypatch):
+    tool = load_tool()
+    code, runs = run_with_fake_data(tool, monkeypatch, tmp_path)
+    assert code == 0
+    sampling = read_sampling(runs)
+    assert "episodes" not in sampling
+    assert {sample["episode"] for sample in sampling["samples"]} == {0, 1, 2, 3, 100, 101, 102, 103}
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("", "episodes must be"),
+        ("0,,1", "episodes must be"),
+        ("0,one,100,101", "episodes must be"),
+        ("0,1.5,100,101", "episodes must be"),
+        ("0,0,1,100,101", "more than once"),
+        ("0,1,100,999", "unknown episode 999"),
+        ("0,100,101", "at least two"),
+        ("0,1,100", "at least two"),
+        ("0,1", "at least two"),
+    ],
+)
+def test_a_bad_episode_list_fails_without_creating_a_run_folder(tmp_path, monkeypatch, capsys, value, message):
+    tool = load_tool()
+    code, runs = run_with_fake_data(tool, monkeypatch, tmp_path, "--episodes", value)
+    assert code == 1
+    output = capsys.readouterr().out
+    assert output.count("FAIL:") == 1 and message in output, output
+    assert "PASS" not in output
+    assert not runs.exists()
