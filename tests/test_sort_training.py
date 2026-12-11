@@ -392,7 +392,7 @@ def test_frame_check_applies_the_learning_bar_to_each_tray(tmp_path, monkeypatch
     (line,) = [line for line in out.splitlines() if line.startswith("LEARNING BAR")]
     assert "NOT MET" in line and "left=0.000" in line and "middle=1.000" in line and "right=1.000" in line
     record = json.loads(next(runs.glob("*/result.json")).read_text())
-    assert record["learning_bar"]["s1"] == {"ratios": {"left": 0.0, "middle": 1.0, "right": 1.0}, "met": False}
+    assert record["learning_bar"]["s1"] == {"ratios": {"left": 0.0, "middle": 1.0, "right": 1.0}, "met": False, "bar": 0.5}
     assert record["cameras"] == [FRONT, WRIST]
 
 
@@ -633,3 +633,27 @@ def test_smolvla_sort_run_cannot_pass_without_its_independent_sources(tmp_path, 
         next(run.rglob("train_config.json")).write_text('{"dataset": null}')
     result = vla_summary(run, None if problem == "no --data" else data)
     assert_fail(result)
+
+
+def test_frame_check_can_apply_the_stricter_memorize_bar_and_records_it(tmp_path, monkeypatch, capsys):
+    frame = load("frame_check")
+    code, runs = run_frame(frame, monkeypatch, tmp_path, "--trays", "left", "--bar", "0.2")
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "real/hold < 0.2 on each tray" in out and "LEARNING BAR MET s1" in out
+    record = json.loads(next(runs.glob("*/result.json")).read_text())
+    assert record["learning_bar"]["s1"]["bar"] == 0.2
+
+
+def test_frame_check_without_a_bar_option_keeps_half_and_records_it(tmp_path, monkeypatch, capsys):
+    frame = load("frame_check")
+    code, runs = run_frame(frame, monkeypatch, tmp_path, "--trays", "left")
+    assert code == 0, capsys.readouterr().out
+    assert json.loads(next(runs.glob("*/result.json")).read_text())["learning_bar"]["s1"]["bar"] == 0.5
+
+
+@pytest.mark.parametrize("value", ["0", "-0.1", "1.5", "nan", "inf", "abc"])
+def test_frame_check_refuses_a_bar_outside_zero_to_one(tmp_path, monkeypatch, capsys, value):
+    frame = load("frame_check")
+    code, runs = run_frame(frame, monkeypatch, tmp_path, "--trays", "left", "--bar", value)
+    assert code == 1 and capsys.readouterr().out.lstrip().startswith("FAIL") and not runs.exists()

@@ -58,3 +58,13 @@ def test_one_save_point_without_ratios_gives_no_verdict_for_the_run():
 
 def test_no_save_point_gives_no_verdict():
     assert load().judge(0, record(s40=(0.1, 0.1)), [])[1] == "FRAME CHECK FAILED, no verdict"
+
+
+def test_a_stricter_bar_can_be_asked_for_and_defaults_to_half():
+    module = load()
+    ratios = {"left": {"real": {"hold_ratio": 0.3}}, "middle": {"real": {"hold_ratio": 0.1}}}
+    rec = {"results": {"s1": {"tasks": ratios}}}
+    assert module.judge_tasks(rec, "s1", ("left", "middle"))[1] is True
+    assert module.judge_tasks(rec, "s1", ("left", "middle"), bar=0.2)[1] is False
+    assert module.judge_tasks(rec, "s1", ("middle",), bar=0.2)[1] is True
+    assert module.judge_tasks(rec, "s1", ("left",), bar=0.3)[1] is False       # below, not at or below
