@@ -248,3 +248,24 @@ def test_an_unreadable_result_file_prints_FAIL_and_exits_1(tmp_path, capsys, con
         path.write_bytes(contents.encode("utf-8", "surrogateescape"))
     assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
     assert capsys.readouterr().out.startswith("FAIL")
+
+
+@pytest.mark.parametrize("fed", ["front", "wrist", None])
+def test_a_checkpoint_not_fed_both_cameras_is_refused_before_any_score(tmp_path, capsys, monkeypatch, fed):
+    command = [sys.executable, str(FAKE), *(["--cameras", fed] if fed else [])]
+    monkeypatch.setattr(s, "server_command", lambda *a: command)
+    runs, checkpoint = tmp_path / "runs", tmp_path / "ckpt"
+    checkpoint.mkdir()
+    code, folders = _run(runs, "--policy", f"lerobot:{checkpoint}", "--tray", "left")
+    assert code == 1 and folders == [] and "must be fed the cameras" in capsys.readouterr().out
+
+
+def test_a_checkpoint_fed_both_cameras_is_scored_and_the_check_requires_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "server_command", lambda *a: [sys.executable, str(FAKE), "--cameras", "front,wrist"])
+    (tmp_path / "ckpt").mkdir()
+    code, (folder,) = _run(tmp_path / "runs", "--policy", f"lerobot:{tmp_path / 'ckpt'}", "--tray", "left")
+    data, path = _result(folder), folder / "result.json"
+    assert code == 0 and s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 0
+    for broken in (None, {"observation.images.front": "front"}, ["front", "wrist"]):
+        path.write_text(json.dumps({**data, "camera_map": broken}))
+        assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1

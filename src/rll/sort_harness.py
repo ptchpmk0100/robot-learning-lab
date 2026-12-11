@@ -129,6 +129,14 @@ def _null_checks(env, plan, max_steps) -> tuple[dict, list[str]]:
     return checks, problems
 
 
+CHECKPOINT_KINDS = ("lerobot", "lerobot-cuda")
+
+
+def _need_both_cameras(camera_map) -> None:
+    fed = set(camera_map.values()) if isinstance(camera_map, dict) else set()
+    _need(fed == set(CAMERAS), f"the checkpoint must be fed the cameras {', '.join(CAMERAS)}; it was fed {sorted(fed) or 'none'}")
+
+
 def _score(env, spec: str, plan: dict, staging: Path, max_steps: int):
     kind, rest = h.parse_policy(spec)
     if kind == "do-nothing":
@@ -141,6 +149,11 @@ def _score(env, spec: str, plan: dict, staging: Path, max_steps: int):
         policy = PipePolicy(server_command(kind, rest, plan["execution"]))
     rows, clips, camera_map = [], [], None
     try:
+        if isinstance(policy, PipePolicy):
+            policy.reset(plan["seeds"][0])          # the reply to a reset names the cameras the server feeds
+            camera_map = policy.last_reply.get("cameras")
+            if kind in CHECKPOINT_KINDS:
+                _need_both_cameras(camera_map)      # before any episode: a one-camera score is not this task's score
         for tray in plan["trays"]:
             episodes, call_ms = [], []
             for seed in plan["seeds"]:
@@ -159,9 +172,6 @@ def _score(env, spec: str, plan: dict, staging: Path, max_steps: int):
                          "ci": list(wilson_interval(successes, len(episodes))), "episodes": episodes,
                          "latency_ms": {"p50": float(np.percentile(call_ms, 50)), "p95": float(np.percentile(call_ms, 95)),
                                         "calls": len(call_ms)}})
-        if isinstance(policy, PipePolicy):
-            policy.reset(plan["seeds"][0])          # the reply to a reset names the cameras the server feeds
-            camera_map = policy.last_reply.get("cameras")
     finally:
         if isinstance(policy, PipePolicy):
             policy.close()
@@ -239,6 +249,8 @@ def check_result(data, seed_blocks, max_steps: int) -> None:
     seeds = [int(s) for s in seed_blocks[block]]
     _need(data["seeds"] == seeds, f"the seeds are not the whole {block} block")
     _need(block != "held-out" or bool((data["checkpoint"] or "").strip()), "a held-out score names no checkpoint")
+    if str(data["policy"]).split(":", 1)[0] in CHECKPOINT_KINDS:
+        _need_both_cameras(data["camera_map"])
     rows = data["trays"]
     names = [row["tray"] for row in rows]
     _need(names == list(TRAYS) or (len(names) == 1 and names[0] in TRAYS), "the trays are not all three or one of them")
