@@ -99,6 +99,22 @@ def test_images_column_is_png_struct_and_lossless(episodes):
     assert np.array_equal(np.asarray(Image.open(io.BytesIO(row["bytes"]))), images[0][0])
 
 
+def test_two_named_camera_columns_keep_full_resolution(episodes):
+    cameras = {
+        name: [np.zeros((e.steps, 240, 320, 3), dtype=np.uint8) + value for e in episodes]
+        for name, value in (("front", 17), ("wrist", 29))
+    }
+    table = lx.frame_table(episodes, SENTENCES, images=cameras)
+    for name, value in (("front", 17), ("wrist", 29)):
+        feature = f"observation.images.{name}"
+        row = table.column(feature)[0].as_py()
+        assert np.asarray(Image.open(io.BytesIO(row["bytes"]))).shape == (240, 320, 3)
+        assert np.asarray(Image.open(io.BytesIO(row["bytes"]))).mean() == value
+    info = lx.info_json(episodes, SENTENCES, images=cameras)
+    assert info["features"]["observation.images.front"]["shape"] == [240, 320, 3]
+    assert info["features"]["observation.images.wrist"]["shape"] == [240, 320, 3]
+
+
 def test_export_without_images_preserves_dataset_file_hashes(tmp_path, episodes):
     root = tmp_path / "dataset"
     lx.write_dataset(root, episodes, SENTENCES)
@@ -216,3 +232,23 @@ def test_write_dataset_never_writes_into_an_existing_folder(tmp_path, episodes):
     root.mkdir()
     with pytest.raises(FileExistsError):
         lx.write_dataset(root, episodes, SENTENCES)
+
+
+def test_rendered_export_holds_one_episode_of_images_at_a_time(tmp_path, episodes):
+    # 300 two-camera demos are tens of GB of raw pixels, so images are rendered and written episode by episode.
+    def pixels(i):
+        return {name: np.full((episodes[i].steps, 240, 320, 3), 10 * i + k, np.uint8)
+                for k, name in enumerate(("front", "wrist"))}
+
+    asked = []
+    lx.write_dataset(tmp_path / "streamed", episodes, SENTENCES, render=lambda i: asked.append(i) or pixels(i))
+    lx.write_dataset(tmp_path / "whole", episodes, SENTENCES,
+                     images={n: [pixels(i)[n] for i in range(len(episodes))] for n in ("front", "wrist")})
+    assert asked == [0, 1, 2]
+    data = pq.ParquetFile(tmp_path / "streamed" / lx.DATA_FILE)
+    assert data.num_row_groups == len(episodes)
+    assert data.read().equals(pq.read_table(tmp_path / "whole" / lx.DATA_FILE))
+    for rel in (lx.EPISODES_FILE, lx.TASKS_FILE):
+        assert pq.read_table(tmp_path / "streamed" / rel).equals(pq.read_table(tmp_path / "whole" / rel))
+    for rel in (lx.INFO_FILE, lx.STATS_FILE):
+        assert (tmp_path / "streamed" / rel).read_text() == (tmp_path / "whole" / rel).read_text()

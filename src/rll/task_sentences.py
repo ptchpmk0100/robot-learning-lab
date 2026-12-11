@@ -99,7 +99,7 @@ def _problems(data: dict) -> list[str]:
             problems.append(f"{file}: sentence {entry.get('sentence')!r} is not one of the {task} sentences")
         if held_out is not None and entry.get("sentence") == held_out:
             problems.append(f"{file}: sentence is the held-out sentence {held_out!r}")
-        if not performs(task, episode):
+        if not performs(task, episode, entry.get("sentence")):
             problems.append(f"{file}: the episode's arrays do not perform {task!r}")
     return problems
 
@@ -122,7 +122,12 @@ def check(sidecar_path: Path) -> int:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
         print(f"FAIL: cannot read {sidecar_path}: {err}")
         return 1
-    return _report(_problems(data), len(data["episodes"]) if _shape_problem(data) is None else 0, str(sidecar_path))
+    try:
+        problems = _problems(data)
+    except Exception as err:  # noqa: BLE001  malformed input must be a failed check, never a traceback
+        print(f"FAIL: cannot check {sidecar_path}: {type(err).__name__}: {err}")
+        return 1
+    return _report(problems, len(data["episodes"]) if _shape_problem(data) is None else 0, str(sidecar_path))
 
 
 def label(dataset: Path, task: str, runs_dir: Path, argv: list[str], hold_out: int | None = None) -> int:

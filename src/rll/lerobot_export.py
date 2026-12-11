@@ -62,6 +62,15 @@ _WIDTH = {STATE: 6, ENV_STATE: 7, ACTION: 6}
 IMAGES = "observation.images.policy"
 
 
+def _image_features(images) -> dict[str, list[np.ndarray]]:
+    if images is None:
+        return {}
+    if not isinstance(images, dict):
+        return {IMAGES: images}
+    return {(name if name.startswith("observation.images.") else f"observation.images.{name}"): value
+            for name, value in images.items()}
+
+
 def _validate_images(folder: Path, dataset: Path, entries, episodes) -> list[np.ndarray]:
     try:
         manifest_path = folder / "images_manifest.json"
@@ -83,6 +92,24 @@ def _validate_images(folder: Path, dataset: Path, entries, episodes) -> list[np.
         return out
     except Exception as err:
         raise ValueError(f"invalid images input: {err}") from err
+
+
+def _sort_renderer(episodes):
+    """A function of the episode index that renders both sorting cameras from its stored pre-action states."""
+    from rll.sort_scene import CAMERAS, SortEnv
+
+    env = SortEnv()
+
+    def render(i: int) -> dict[str, np.ndarray]:
+        frames = {camera: [] for camera in CAMERAS}
+        for qpos, qvel in zip(episodes[i].qpos, episodes[i].qvel, strict=True):
+            env.data.qpos[:] = qpos
+            env.data.qvel[:] = qvel
+            for camera in CAMERAS:
+                frames[camera].append(env.render(camera))
+        return {camera: np.asarray(frames[camera], dtype=np.uint8) for camera in CAMERAS}
+
+    return render
 
 
 def task_indices(sentences: list[str]) -> dict[str, int]:
@@ -124,19 +151,23 @@ def _all_arrays(episodes, sentences) -> list[dict[str, np.ndarray]]:
     return out
 
 
-def _hf_features(include_images: bool = False) -> dict:
+def _hf_features(images=None) -> dict:
     feats = {}
     for name in STAT_FEATURES:
         value = {"dtype": _DTYPE[name], "_type": "Value"}
         feats[name] = {"feature": value, "length": _WIDTH[name], "_type": "List"} if name in _WIDTH else value
-    if include_images:
-        feats[IMAGES] = {"_type": "Image"}
+    for name in _image_features(images):
+        feats[name] = {"_type": "Image"}
     return feats
 
 
 def frame_table(episodes, sentences, images=None) -> pa.Table:
     """One row per frame, all episodes in order. Carries the `huggingface` schema metadata LeRobot's loader reads."""
-    parts = _all_arrays(episodes, sentences)
+    return _table(_all_arrays(episodes, sentences), _image_features(images))
+
+
+def _table(parts, images) -> pa.Table:
+    """The frame table of `parts` (per-episode arrays); `images` maps a feature name to one array per part."""
     columns, fields = [], []
     for name in STAT_FEATURES:
         data = np.concatenate([p[name] for p in parts])
@@ -148,16 +179,17 @@ def frame_table(episodes, sentences, images=None) -> pa.Table:
             col = pa.array(data, type=typ)
         columns.append(col)
         fields.append(pa.field(name, typ))
-    if images is not None:
+    for name, camera_images in _image_features(images).items():
         encoded = []
-        for episode_images in images:
+        for episode_images in camera_images:
             for frame in episode_images:
                 buf = io.BytesIO()
                 Image.fromarray(frame).save(buf, format="PNG")
                 encoded.append({"bytes": buf.getvalue(), "path": None})
-        columns.append(pa.array(encoded, type=pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])))
-        fields.append(pa.field(IMAGES, pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])))
-    schema = pa.schema(fields, metadata={"huggingface": json.dumps({"info": {"features": _hf_features(images is not None)}})})
+        image_type = pa.struct([pa.field("bytes", pa.binary()), pa.field("path", pa.string())])
+        columns.append(pa.array(encoded, type=image_type))
+        fields.append(pa.field(name, image_type))
+    schema = pa.schema(fields, metadata={"huggingface": json.dumps({"info": {"features": _hf_features(images)}})})
     return pa.Table.from_arrays(columns, schema=schema)
 
 
@@ -167,7 +199,8 @@ def tasks_table(sentences: list[str]) -> pa.Table:
     return pa.Table.from_pandas(frame, preserve_index=True)
 
 
-def episode_stats(arrays: dict[str, np.ndarray], image_array: np.ndarray | None = None) -> dict[str, dict[str, np.ndarray]]:
+def episode_stats(arrays: dict[str, np.ndarray], image_array: np.ndarray | None = None,
+                  image_name: str = IMAGES) -> dict[str, dict[str, np.ndarray]]:
     """LeRobot's per-episode stats: min, max, mean, population std, count and exact quantiles, per feature.
 
     Scalar features keep a length-1 axis, as in LeRobot."""
@@ -189,7 +222,7 @@ def episode_stats(arrays: dict[str, np.ndarray], image_array: np.ndarray | None 
                  "count": np.array([len(image_array)])}
         for key, q in _QUANTILES.items():
             stats[key] = np.quantile(reduced, q, axis=1).reshape(3, 1, 1)
-        out[IMAGES] = stats
+        out[image_name] = stats
     return out
 
 
@@ -218,27 +251,35 @@ def _stat_columns(stats: dict[str, dict[str, np.ndarray]]) -> dict[str, list]:
     return {f"stats/{name}/{key}": stats[name][key].tolist() for name in stats for key in _STAT_KEYS}
 
 
-def episodes_table(episodes, sentences, images=None) -> pa.Table:
+def _image_stats(arrays, images) -> dict:
+    """Stats of one episode's images; `images` maps a feature name to that episode's frames."""
+    return {name: episode_stats(arrays, frames, name)[name] for name, frames in images.items()}
+
+
+def episodes_table(episodes, sentences, images=None, image_stats=None) -> pa.Table:
     parts = _all_arrays(episodes, sentences)
     rows = []
     for i, (e, s, arrays) in enumerate(zip(episodes, sentences, parts, strict=True)):
         start = int(arrays["index"][0])
-        stats = episode_stats(arrays, None if images is None else images[i])
+        stats = episode_stats(arrays)
+        stats.update(image_stats[i] if image_stats is not None
+                     else _image_stats(arrays, {name: frames[i] for name, frames in _image_features(images).items()}))
         rows.append({"episode_index": i, "tasks": [s], "length": e.steps, "data/chunk_index": 0, "data/file_index": 0,
                      "dataset_from_index": start, "dataset_to_index": start + e.steps,
                      **_stat_columns(stats), "meta/episodes/chunk_index": 0, "meta/episodes/file_index": 0})
     return pa.Table.from_pylist(rows)
 
 
-def info_json(episodes, sentences, include_images: bool = False) -> dict:
+def info_json(episodes, sentences, images=None) -> dict:
     _check_pairing(episodes, sentences)
     features = {STATE: {"dtype": "float32", "shape": [6], "names": JOINT_NAMES},
                 ENV_STATE: {"dtype": "float32", "shape": [7], "names": CUBE_NAMES},
                 ACTION: {"dtype": "float32", "shape": [6], "names": JOINT_NAMES}}
     for name in SCALARS:
         features[name] = {"dtype": _DTYPE[name], "shape": [1], "names": None}
-    if include_images:
-        features[IMAGES] = {"dtype": "image", "shape": [96, 128, 3], "names": ["height", "width", "channels"]}
+    for name, camera_images in _image_features(images).items():
+        shape = list(np.asarray(camera_images[0]).shape[1:])
+        features[name] = {"dtype": "image", "shape": shape, "names": ["height", "width", "channels"]}
     return {"codebase_version": CODEBASE_VERSION, "fps": FPS, "features": features, "total_episodes": len(episodes),
             "total_frames": sum(e.steps for e in episodes), "total_tasks": len(task_indices(sentences)),
             "chunks_size": 1000, "data_files_size_in_mb": 100, "video_files_size_in_mb": 200,
@@ -246,18 +287,35 @@ def info_json(episodes, sentences, include_images: bool = False) -> dict:
             "robot_type": "so101_sim", "splits": {"train": f"0:{len(episodes)}"}}
 
 
-def write_dataset(root, episodes, sentences, images=None) -> Path:
-    """Write the LeRobot dataset into `root`, which must not exist (a stage never writes twice)."""
+def write_dataset(root, episodes, sentences, images=None, render=None) -> Path:
+    """Write the LeRobot dataset into `root`, which must not exist (a stage never writes twice).
+
+    Give `images` (all episodes at once) or `render` (episode index -> {camera: frames}), which holds only one episode's
+    pixels in memory and writes one parquet row group per episode."""
     root = Path(root)
-    tables = {DATA_FILE: frame_table(episodes, sentences, images), EPISODES_FILE: episodes_table(episodes, sentences, images),
-              TASKS_FILE: tasks_table(sentences)}
-    info = info_json(episodes, sentences, images is not None)
-    stats = aggregate_stats([episode_stats(a, None if images is None else images[i]) for i, a in enumerate(_all_arrays(episodes, sentences))])
+    parts = _all_arrays(episodes, sentences)
     root.mkdir(parents=True, exist_ok=False)
-    for rel, table in tables.items():
+    for rel in (DATA_FILE, EPISODES_FILE, TASKS_FILE, INFO_FILE, STATS_FILE):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(table, root / rel)
-    (root / INFO_FILE).write_text(json.dumps(info, indent=4) + "\n")
+    image_stats = None
+    if render is None:
+        pq.write_table(frame_table(episodes, sentences, images), root / DATA_FILE)
+        sample = images
+    else:
+        image_stats, writer, sample = [], None, None
+        for i, arrays in enumerate(parts):
+            frames = _image_features(render(i))
+            table = _table([arrays], {name: [value] for name, value in frames.items()})
+            if writer is None:
+                writer = pq.ParquetWriter(root / DATA_FILE, table.schema)
+                sample = {name: [value[:1].copy()] for name, value in frames.items()}      # only its shape is used
+            writer.write_table(table)
+            image_stats.append(_image_stats(arrays, frames))
+        writer.close()
+    pq.write_table(episodes_table(episodes, sentences, images, image_stats), root / EPISODES_FILE)
+    pq.write_table(tasks_table(sentences), root / TASKS_FILE)
+    (root / INFO_FILE).write_text(json.dumps(info_json(episodes, sentences, sample), indent=4) + "\n")
+    stats = aggregate_stats([episode_stats(a) for a in parts])
     (root / STATS_FILE).write_text(json.dumps({n: {k: v.tolist() for k, v in s.items()} for n, s in stats.items()}, indent=4) + "\n")
     return root
 
@@ -286,8 +344,12 @@ def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str], ima
         return _fail(f"{tasks_json} labelled {labels['source']['folder']}, not {dataset}")
     source = read_dataset(dataset)
     entries = source.manifest["episodes"]
-    images = None
-    if images_dir is not None:
+    images, render = None, None
+    if labels["task"] == "sort":
+        if images_dir is not None:
+            return _fail("sorting images are rendered from stored states; do not pass --images")
+        render = _sort_renderer(source.episodes)
+    elif images_dir is not None:
         try:
             images = _validate_images(Path(images_dir), dataset, entries, source.episodes)
         except ValueError as err:
@@ -298,7 +360,7 @@ def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str], ima
     sentence = {e["file"]: e["sentence"] for e in labels["episodes"]}
     sentences = [sentence[m["file"]] for m in entries]
     folder = new_run_folder(Path(runs_dir), "lerobot-export")
-    root = write_dataset(folder / "dataset", source.episodes, sentences, images)
+    root = write_dataset(folder / "dataset", source.episodes, sentences, images, render=render)
     sidecar = {"format_version": SIDECAR_VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "lerobot_codebase_version": CODEBASE_VERSION,
                "source": {"folder": str(dataset.resolve()), "manifest_sha256": _sha256(dataset / MANIFEST),
@@ -306,7 +368,9 @@ def export(dataset: Path, tasks_json: Path, runs_dir: Path, argv: list[str], ima
                "episodes": [{"episode_index": i, "file": m["file"], "sha256": m["sha256"], "seed": m["seed"],
                              "source": m["source"], "success": bool(m["success"]), "task": labels["task"],
                              "sentence": sentences[i]} for i, m in enumerate(entries)]}
-    if images_dir is not None:
+    if labels["task"] == "sort":
+        sidecar["images"] = {"rendered_from_states": True, "cameras": ["front", "wrist"]}
+    elif images_dir is not None:
         sidecar["images"] = {"folder": str(Path(images_dir).resolve())}
     (root / SIDECAR_FILE).write_text(json.dumps(sidecar, indent=1) + "\n")
     (folder / "run.json").write_text(json.dumps(

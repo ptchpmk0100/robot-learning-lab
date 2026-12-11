@@ -5,14 +5,29 @@ from synthetic_episodes import TARGET, episode, lift_episode, place_episode
 from teleop_il.env import LIFT_THRESHOLD
 
 from rll.place import MAX_BOTTOM, TOLERANCE
+from rll.sort_scene import CUBE_HALF as SORT_CUBE_HALF
+from rll.sort_scene import TRAYS
+from rll.sort_scene import sentence_for as sort_sentence
 from rll.tasks import TASKS, performs, sentence_for
 
 
-def test_registry_has_lift_and_place_with_three_distinct_sentences_each():
-    assert set(TASKS) == {"lift", "place"}
+def test_registry_has_lift_place_and_sort_with_three_distinct_sentences_each():
+    assert set(TASKS) == {"lift", "place", "sort"}
     for task in TASKS.values():
         assert len(task.sentences) == 3 and len(set(task.sentences)) == 3
     assert not set(TASKS["lift"].sentences) & set(TASKS["place"].sentences)
+    assert TASKS["sort"].sentences == tuple(sort_sentence(tray) for tray in TRAYS)
+
+
+def test_sort_sentence_checks_the_named_tray_from_the_cube_array():
+    e = episode(1, final_bottom=0.0)
+    for tray, spec in TRAYS.items():
+        pose = e.cube_pose.copy()
+        pose[-1, :3] = (*spec.center_xy, spec.floor_top + SORT_CUBE_HALF)
+        placed = type(e)(**{**e.__dict__, "cube_pose": pose})
+        assert performs("sort", placed, sort_sentence(tray))
+        for other in set(TRAYS) - {tray}:
+            assert not performs("sort", placed, sort_sentence(other))
 
 
 def test_a_lifted_cube_performs_lift_and_not_place():

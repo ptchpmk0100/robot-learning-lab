@@ -31,13 +31,14 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")       # the export is local; never ask the Hub
+os.environ.setdefault("HF_DATASETS_CACHE", "/tmp/rll-hf-datasets-cache")
 
 import numpy as np
 
 TOLERANCE = 1e-6
 SHOWN = 10
 FEATURES = {"observation.state": "state", "action": "action", "observation.environment_state": "environment state"}
-IMAGE_FEATURE = "observation.images.policy"
+SORT_IMAGES = ("observation.images.front", "observation.images.wrist")
 STAT_FEATURES = (*FEATURES, "timestamp", "frame_index", "episode_index", "index", "task_index")
 QUANTILES = {"q01": 0.01, "q10": 0.10, "q50": 0.50, "q90": 0.90, "q99": 0.99}
 ENTRY_KEYS = ("episode_index", "file", "sha256", "seed", "source", "success", "task", "sentence")
@@ -199,8 +200,15 @@ def run(folder: Path) -> int:
     task, sentences = load_labels(side, problems)
     check_sidecar(side, entries, arrays, task, sentences, problems)
     info = read_json(root / "meta/info.json", "info.json")
-    has_images = isinstance(info, dict) and isinstance(info.get("features"), dict) and IMAGE_FEATURE in info["features"]
-    source_images = load_source_images(side, entries, arrays, problems) if has_images else None
+    info_features = info.get("features", {}) if isinstance(info, dict) else {}
+    image_features = [name for name, value in info_features.items()
+                      if isinstance(value, dict) and value.get("dtype") == "image"]
+    rendered = isinstance(side.get("images"), dict) and side["images"].get("rendered_from_states") is True
+    if rendered and set(image_features) != set(SORT_IMAGES):
+        problems.append(f"rendered sorting images are {sorted(image_features)}, expected {sorted(SORT_IMAGES)}")
+    if rendered and side["images"].get("cameras") != ["front", "wrist"]:
+        problems.append(f"rendered sorting sidecar cameras are {side['images'].get('cameras')!r}, expected front and wrist")
+    source_images = load_source_images(side, entries, arrays, problems) if image_features and not rendered else None
 
     from lerobot.datasets import LeRobotDataset  # (a)
     from lerobot.datasets.compute_stats import aggregate_stats, compute_episode_stats
@@ -235,30 +243,28 @@ def run(folder: Path) -> int:
             problems.append(f"episode {i}: {hi - lo} frames in the export (length {ep['length']}), {n} frames in the source")
             continue
         sl = slice(lo, hi)
-        if source_images is not None:
+        for image_feature in image_features:
             try:
-                got_images = table[IMAGE_FEATURE][sl]
-                src_images = source_images[i]
+                got_images = table[image_feature][sl]
+                src_images = source_images[i] if source_images is not None else None
                 if len(got_images) != n:
-                    problems.append(f"episode {i}: image frame count differs from source")
+                    problems.append(f"episode {i}: {image_feature} frame count differs")
                 else:
-                    # with_format("numpy") hands back the decoded PNG as uint8 HWC: compare it as it is, no rescaling.
                     decoded = np.asarray(got_images)
-                    if decoded.dtype != np.uint8 or decoded.shape != src_images.shape:
-                        problems.append(f"episode {i}: image dtype {decoded.dtype} shape {decoded.shape}, "
-                                        f"source uint8 {src_images.shape}")
-                    elif not np.array_equal(decoded, src_images):
+                    expected_shape = src_images.shape if src_images is not None else (n, 240, 320, 3)
+                    if decoded.dtype != np.uint8 or decoded.shape != expected_shape:
+                        problems.append(f"episode {i}: {image_feature} dtype {decoded.dtype} shape {decoded.shape}, "
+                                        f"expected uint8 {expected_shape}")
+                    elif src_images is not None and not np.array_equal(decoded, src_images):
                         bad = np.argwhere((decoded != src_images).reshape(n, -1).any(axis=1))[0]
-                        problems.append(f"episode {i}: image differs from source at frame {int(bad[0])}")
+                        problems.append(f"episode {i}: {image_feature} differs from source at frame {int(bad[0])}")
                     else:
-                        # What a trainer sees: the loader's own item is a float32 CHW tensor in [0, 1]. First, middle and
-                        # last frame of the episode must equal the source pixels after scaling back to uint8.
                         for k in sorted({0, n // 2, n - 1}):
-                            item = ds[lo + k][IMAGE_FEATURE].numpy().transpose(1, 2, 0)
-                            if not np.array_equal(np.rint(item * 255).astype(np.uint8), src_images[k]):
-                                problems.append(f"episode {i}: the loader's image at frame {k} differs from source")
+                            item = ds[lo + k][image_feature].numpy().transpose(1, 2, 0)
+                            if not np.array_equal(np.rint(item * 255).astype(np.uint8), decoded[k]):
+                                problems.append(f"episode {i}: loader {image_feature} at frame {k} differs from parquet")
             except Exception as err:
-                raise Fail(f"episode {i}: cannot decode image column: {type(err).__name__}: {err}") from err
+                raise Fail(f"episode {i}: cannot decode {image_feature}: {type(err).__name__}: {err}") from err
         for name, label in FEATURES.items():                                            # (d)
             got = np.asarray(table[name][sl], dtype=np.float64)
             if got.shape != arr[label].shape:
@@ -326,7 +332,8 @@ def run(folder: Path) -> int:
     print(f"PASS: {n_src} episodes, {ds.num_frames} frames in {folder}: LeRobot {ds.meta.info.codebase_version} loader opened "
           f"it offline; {diffs}; timestamps within one float32 step; sentences equal tasks.json; per-episode stats equal a "
           f"numpy recomputation and LeRobot's compute_episode_stats; stats.json equals aggregate_stats"
-          + (f"; {ds.num_frames} images equal the source pixels exactly" if source_images is not None else ""))
+          + (f"; {ds.num_frames * len(image_features)} images decode identically through the loader"
+             if image_features else ""))
     return 0
 
 

@@ -18,6 +18,9 @@ import numpy as np
 from teleop_il.env import CUBE_HALF, LIFT_THRESHOLD
 
 from rll.place import MAX_BOTTOM, TOLERANCE
+from rll.sort_scene import CUBE_HALF as SORT_CUBE_HALF
+from rll.sort_scene import TRAYS
+from rll.sort_scene import sentence_for as sort_sentence
 
 _SENTENCE_STREAM = 0x4B31       # "K1": the choice of paraphrase has its own stream; it is not a seed block
 
@@ -51,6 +54,27 @@ def _performs_place(episode) -> bool:
     return bool(distance is not None and _last_bottom(episode) <= MAX_BOTTOM and distance <= TOLERANCE)
 
 
+def _performs_sort(episode, sentence: str | None = None) -> bool:
+    """Whether the last recorded cube pose is inside the tray named by ``sentence``."""
+    trays = {sort_sentence(name): tray for name, tray in TRAYS.items()}
+    tray = trays.get(sentence)
+    if tray is None:
+        return False
+    pose = np.asarray(episode.cube_pose)
+    if pose.ndim != 2 or pose.shape[1] != 7 or len(pose) == 0 or not np.isfinite(pose[-1]).all():
+        return False
+    xy = pose[-1, :2]
+    if np.any(np.abs(xy - np.asarray(tray.center_xy)) > np.asarray(tray.half_xy)):
+        return False
+    qw, qx, qy, qz = pose[-1, 3:]
+    vertical_extent = SORT_CUBE_HALF * (
+        abs(2 * (qx * qz - qw * qy))
+        + abs(2 * (qy * qz + qw * qx))
+        + abs(1 - 2 * (qx * qx + qy * qy))
+    )
+    return bool(pose[-1, 2] - vertical_extent < tray.wall_height)
+
+
 TASKS: dict[str, Task] = {
     "lift": Task("lift", ("Pick up the green cube and lift it.",
                           "Lift the green cube off the table.",
@@ -58,12 +82,14 @@ TASKS: dict[str, Task] = {
     "place": Task("place", ("Put the green cube on the blue marker.",
                             "Move the green cube onto the blue marker.",
                             "Pick up the green cube and set it down on the blue marker."), _performs_place),
+    "sort": Task("sort", tuple(sort_sentence(tray) for tray in TRAYS), _performs_sort),
 }
 
 
-def performs(task: str, episode) -> bool:
+def performs(task: str, episode, sentence: str | None = None) -> bool:
     """True if the episode's arrays perform `task` (KeyError for a name that is not in the registry)."""
-    return bool(TASKS[task].performs(episode))
+    predicate = TASKS[task].performs
+    return bool(predicate(episode, sentence) if task == "sort" else predicate(episode))
 
 
 def sentence_for(task: str, seed: int, index: int, hold_out: int | None = None) -> str:
