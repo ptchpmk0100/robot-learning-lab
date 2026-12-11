@@ -18,6 +18,7 @@ def main() -> int:
     parser.add_argument("--no-action", action="store_true")
     parser.add_argument("--list-reply", action="store_true")
     parser.add_argument("--noise", action="store_true")
+    parser.add_argument("--cameras", default=None, help="comma-separated cameras a reset reply says are fed")
     args = parser.parse_args()
     resets, acts = 0, 0
     if args.noise:
@@ -32,7 +33,8 @@ def main() -> int:
             return 0
         if header["op"] == "reset":
             resets += 1
-            wire.write_frame(stdout, wire.encode_reply(ok=True))
+            fed = {} if args.cameras is None else {"cameras": {f"observation.images.{c}": c for c in args.cameras.split(",")}}
+            wire.write_frame(stdout, wire.encode_reply(ok=True, **fed))
             continue
         acts += 1
         if args.die_after >= 0 and acts > args.die_after:
@@ -50,8 +52,9 @@ def main() -> int:
             wire.write_frame(stdout, wire.encode_reply(ok=False, error="the policy refused"))
             continue
         action = [float(x) + resets for x in header["state"]]
-        wire.write_frame(stdout, wire.encode_reply(ok=True, action=action, sentence=header["sentence"],
-                                                   image_sum=int(image.sum()) if image is not None else None))
+        seen = ({"image_sums": {k: int(v.sum()) for k, v in image.items()}, "header_keys": sorted(header)}
+                if isinstance(image, dict) else {"image_sum": int(image.sum()) if image is not None else None})
+        wire.write_frame(stdout, wire.encode_reply(ok=True, action=action, sentence=header["sentence"], **seen))
 
 
 if __name__ == "__main__":

@@ -5,9 +5,12 @@ does for `--policy lerobot:CHECKPOINT_DIR` (CPU) or `--policy lerobot-cuda:CHECK
 
 DIR is a LeRobot pretrained_model folder (`config.json`, weights, and the saved pre- and post-processors). The wire format is
 `src/rll/policy_wire.py`, loaded by path so this file never imports the `rll` package (it needs numpy 2.5, LeRobot needs
-numpy<2.3). Each request carries the six joint positions, the 96x128 policy-camera image and the sentence; the reply is the six
-joint targets. The camera: if the policy has exactly one image input it is fed that one whatever it is called (a SmolVLA trained with
-`--rename_map` has `camera1`); with several, name the real one with `--camera-key`. LoRA adapter checkpoints are loaded on
+numpy<2.3). Each request carries the six joint positions, the camera image or images and the sentence; the reply is the six
+joint targets. One camera (the default): if the policy has exactly one image input it is fed that one whatever it is called (a
+SmolVLA trained with `--rename_map` has `camera1`); with several, name the real one with `--camera-key`. Named cameras
+(`--cameras front,wrist`, the sorting task): camera NAME is fed as `observation.images.NAME`, which the checkpoint's saved
+rename map may turn into another input (`camera1`). A checkpoint with an image input that no camera fills, or that two cameras
+fill, is refused; only SmolVLA's placeholder slots may stay empty. LoRA adapter checkpoints are loaded on
 their configured base model and served without merging the adapter."""
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -84,6 +88,41 @@ def resolve_camera_key(image_features: list[str], rename_map: dict[str, str], ca
     raise SystemExit(f"the policy camera is ambiguous; use --camera-key with one of {choices}")
 
 
+def parse_cameras(text: str) -> list[str]:
+    names = text.split(",")
+    if not all(re.fullmatch(r"[A-Za-z0-9_]+", n) for n in names) or len(set(names)) != len(names):
+        raise SystemExit(f"--cameras wants distinct camera names separated by commas, got {text!r}")
+    return names
+
+
+def resolve_camera_map(policy_type: str, image_features: list[str], rename_map: dict[str, str],
+                       cameras: list[str]) -> dict[str, str]:
+    """{observation key the server feeds: camera name}. The saved preprocessor renames keys before the policy sees them, so a
+    camera reaches the input its key is renamed to, or the input of the same name. Every image input must get exactly one
+    camera, except SmolVLA's placeholder slots (cameraN, empty_camera_N) that no rename points to: it pads those itself. A
+    camera that no input takes is not fed."""
+    keys = {f"observation.images.{name}": name for name in cameras}
+    feeds: dict[str, str] = {}
+    for target in image_features:
+        renamed = [source for source, to in rename_map.items() if to == target]
+        sources = [source for source in renamed if source in keys]
+        if target in keys and target not in rename_map:
+            sources.append(target)
+        if len(sources) > 1:
+            raise SystemExit(f"the camera mapping is ambiguous: {target} is fed by {sources}")
+        if sources:
+            feeds[sources[0]] = keys[sources[0]]
+            continue
+        placeholder = re.fullmatch(r"observation\.images\.(camera|empty_camera_)\d+", target)
+        if renamed or not (policy_type == "smolvla" and placeholder):
+            raise SystemExit(f"the checkpoint needs a camera the request lacks: input {target}"
+                             f"{f' (renamed from {renamed})' if renamed else ''}; the request has {cameras}")
+    if not feeds:
+        raise SystemExit(f"no image input of the checkpoint matches the cameras {cameras}: inputs {image_features}, "
+                         f"rename map {rename_map}")
+    return feeds
+
+
 def read_adapter_base(folder: Path) -> str:
     """The base model a LoRA adapter was trained on (adapter_config.json, `base_model_name_or_path`). A missing or unusable file
     ends the server with the reason, never a wrong load."""
@@ -122,7 +161,8 @@ def execution_overrides(chunk_size: int, n_action_steps: int | None, temporal_en
 
 
 def load(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_steps: int | None = None,
-         temporal_ensemble: float | None = None):
+         temporal_ensemble: float | None = None, cameras: list[str] | None = None):
+    """The fifth item returned is the one image key to feed or, with `cameras`, the map of resolve_camera_map."""
     import torch
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import get_policy_class, make_pre_post_processors
@@ -154,7 +194,12 @@ def load(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_
     policy.eval()
     pre, post = make_pre_post_processors(cfg, pretrained_path=str(folder), **device_overrides(folder, cfg.device))
     images = list(cfg.image_features)
-    camera_key = resolve_camera_key(images, read_rename_map(folder), camera_key)
+    if cameras is None:
+        camera_key = resolve_camera_key(images, read_rename_map(folder), camera_key)
+    else:
+        camera_key = resolve_camera_map(cfg.type, images, read_rename_map(folder), cameras)
+        unused = [name for name in cameras if name not in camera_key.values()]
+        print(f"cameras fed: {camera_key}" + (f"; not used by this checkpoint: {unused}" if unused else ""), file=sys.stderr)
     state_keys = [k for k, f in cfg.input_features.items() if f.type.name == "STATE"]
     if len(state_keys) != 1:
         raise SystemExit(f"expected one state input, the policy has {state_keys}")
@@ -162,11 +207,13 @@ def load(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_
 
 
 def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_steps: int | None = None,
-          temporal_ensemble: float | None = None) -> int:
+          temporal_ensemble: float | None = None, cameras: list[str] | None = None) -> int:
     import numpy as np
 
     stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
-    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device, n_action_steps, temporal_ensemble)
+    named = () if cameras is None else (cameras,)
+    torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device, n_action_steps, temporal_ensemble,
+                                                           *named)
     stdin = sys.stdin.buffer
     episode_seed, action_position = None, 0
     while True:
@@ -187,16 +234,29 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action
                     raise ValueError("reset request has no integer episode_seed")
                 action_position = 0
                 policy.reset()
-                wire.write_frame(stdout, wire.encode_reply(ok=True))
+                fed = {} if cameras is None else {"cameras": camera_key}
+                wire.write_frame(stdout, wire.encode_reply(ok=True, **fed))
                 continue
             if episode_seed is None:
                 raise ValueError("act request arrived before a reset with an episode_seed")
+            if cameras is None:
+                if isinstance(image, dict):
+                    raise ValueError("the request carries named images; this server was started without --cameras")
+                feeds = {camera_key: image}
+            else:
+                if not isinstance(image, dict):
+                    raise ValueError("the request carries no named images; this server was started with --cameras")
+                lacking = sorted(set(camera_key.values()) - set(image))
+                if lacking:
+                    raise ValueError(f"the checkpoint needs camera(s) the request lacks: {lacking}")
+                feeds = {key: image[name] for key, name in camera_key.items()}
             seed_bytes = f"{episode_seed}:{action_position}".encode()
             action_seed = int.from_bytes(hashlib.blake2b(seed_bytes, digest_size=8).digest(), "little")
             torch.manual_seed(action_seed)
             action_position += 1
             batch = {state_key: torch.tensor(header["state"], dtype=torch.float32),
-                     camera_key: torch.from_numpy(image.copy()).permute(2, 0, 1).float() / 255.0,
+                     **{key: torch.from_numpy(value.copy()).permute(2, 0, 1).float() / 255.0
+                        for key, value in feeds.items()},
                      "task": header["sentence"]}
             with torch.no_grad():
                 action = post(policy.select_action(pre(batch)))
@@ -210,13 +270,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--camera-key", default=None)
+    parser.add_argument("--cameras", default=None, help="comma-separated names of the cameras each request carries")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--n-action-steps", type=int, default=None,
                         help="actions executed per prediction (default: the checkpoint's own)")
     parser.add_argument("--temporal-ensemble", type=float, default=None,
                         help="temporal ensemble coefficient (ACT); executes one action per prediction")
     args = parser.parse_args()
-    return serve(args.checkpoint, args.camera_key, args.device, args.n_action_steps, args.temporal_ensemble)
+    if args.cameras is not None and args.camera_key is not None:
+        parser.error("--cameras and --camera-key cannot be used together")
+    named = {} if args.cameras is None else {"cameras": parse_cameras(args.cameras)}
+    return serve(args.checkpoint, args.camera_key, args.device, args.n_action_steps, args.temporal_ensemble, **named)
 
 
 if __name__ == "__main__":
