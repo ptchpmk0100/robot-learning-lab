@@ -1,4 +1,5 @@
-"""Scenery around the sorting cell: a workbench in a white research lab. Visual only, nothing here collides.
+"""Scenery around the sorting cell: a robotics research lab (grey benches with dark bases, other arms, wall screens,
+a dark band under the ceiling, strip lights). Visual only, nothing here collides.
 
 Colours stay muted on purpose: the pickable and distractor objects must remain the only saturated things in view."""
 from __future__ import annotations
@@ -6,71 +7,97 @@ from __future__ import annotations
 import mujoco
 
 FLOOR_Z = -0.75                      # the lab floor, below the work surface at z = 0
-_STEEL = (0.60, 0.62, 0.66, 1.0)
-_BENCH = (0.82, 0.83, 0.85, 1.0)
-_CONCRETE = (0.72, 0.73, 0.75, 1.0)     # light lab floor
-_WALL = (0.93, 0.93, 0.93, 1.0)
-_DADO = (0.82, 0.84, 0.87, 1.0)
-_CARDBOARD = (0.84, 0.81, 0.76, 1.0)
-_CRATE = (0.72, 0.75, 0.79, 1.0)
-_GLASS = (0.86, 0.92, 0.97, 1.0)
-_GLOW = 0.20                            # how much the room surfaces shine by themselves, so they read white, not grey
+_TOP = (0.60, 0.61, 0.63, 1.0)       # bench tops
+_BASE = (0.22, 0.23, 0.25, 1.0)      # bench bases, chairs, screen frames, upper wall band
+_METAL = (0.66, 0.68, 0.70, 1.0)
+_FLOOR = (0.74, 0.73, 0.70, 1.0)
+_WALL = (0.90, 0.90, 0.89, 1.0)
+_ARM = (0.88, 0.88, 0.87, 1.0)
+_SCREEN = (0.36, 0.45, 0.55, 1.0)
+_LAMP = (1.0, 1.0, 0.98, 1.0)
 
 
-def add_factory_lab(spec: mujoco.MjSpec) -> None:
+def add_research_lab(spec: mujoco.MjSpec) -> None:
     world = spec.worldbody
-
     materials = {}
 
-    def box(name, pos, half, rgba):
-        if rgba not in materials:
-            materials[rgba] = f"decor_material_{len(materials)}"
-            spec.add_material(name=materials[rgba], rgba=rgba, emission=_GLOW, specular=0.0)
-        world.add_geom(name=f"decor_{name}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=pos, size=half, rgba=rgba,
-                       material=materials[rgba], contype=0, conaffinity=0)
+    def material(rgba, glow):
+        if (rgba, glow) not in materials:
+            materials[rgba, glow] = f"decor_material_{len(materials)}"
+            spec.add_material(name=materials[rgba, glow], rgba=rgba, emission=glow, specular=0.1)
+        return materials[rgba, glow]
 
-    # Workbench: a thick top under the cell's table plate, four legs, a lower shelf.
-    box("bench_top", [0.12, 0.0, -0.036], [0.40, 0.34, 0.024], _BENCH)
-    box("bench_edge", [0.12, -0.342, -0.036], [0.40, 0.004, 0.024], _STEEL)
-    for i, (x, y) in enumerate(((-0.24, -0.30), (0.48, -0.30), (-0.24, 0.30), (0.48, 0.30))):
-        box(f"bench_leg_{i}", [x, y, (FLOOR_Z - 0.06) / 2], [0.025, 0.025, (-0.06 - FLOOR_Z) / 2], _STEEL)
-    box("bench_shelf", [0.12, 0.0, -0.52], [0.37, 0.31, 0.012], _STEEL)
-    box("bench_crate_0", [-0.04, 0.0, -0.44], [0.13, 0.17, 0.068], _CRATE)
-    box("bench_crate_1", [0.30, 0.02, -0.45], [0.11, 0.15, 0.058], _CARDBOARD)
+    def geom(name, kind, rgba, glow=0.12, **shape):
+        world.add_geom(name=f"decor_{name}", type=kind, rgba=rgba, material=material(rgba, glow),
+                       contype=0, conaffinity=0, **shape)
 
-    # Room: concrete floor with joints, back and side walls with a painted lower band, high windows.
-    box("floor", [0.12, -0.55, FLOOR_Z - 0.02], [2.2, 2.2, 0.02], _CONCRETE)
-    for i, x in enumerate((-1.2, -0.3, 0.6, 1.5)):
-        box(f"floor_joint_x{i}", [x, 0.2, FLOOR_Z + 0.001], [0.006, 1.9, 0.001], _STEEL)
-    for i, y in enumerate((-0.8, 0.1, 1.0)):
-        box(f"floor_joint_y{i}", [0.12, y, FLOOR_Z + 0.001], [2.2, 0.006, 0.001], _STEEL)
-    box("back_wall", [0.12, 1.55, 0.45], [2.2, 0.03, 1.2], _WALL)
-    box("back_dado", [0.12, 1.515, -0.55], [2.2, 0.006, 0.20], _DADO)
-    for side, x in (("left", -1.95), ("right", 2.19)):
-        box(f"{side}_wall", [x, -0.55, 0.45], [0.03, 2.13, 1.2], _WALL)
-        box(f"{side}_dado", [x - 0.036 if x > 0 else x + 0.036, -0.55, -0.55], [0.006, 2.13, 0.20], _DADO)
-    for i, x in enumerate((-0.9, 0.12, 1.14)):
-        box(f"window_{i}", [x, 1.515, 0.72], [0.38, 0.006, 0.17], _GLASS)
-        box(f"window_bar_{i}", [x, 1.505, 0.72], [0.008, 0.004, 0.17], _STEEL)
+    def box(name, pos, half, rgba, glow=0.12):
+        geom(name, mujoco.mjtGeom.mjGEOM_BOX, rgba, glow, pos=pos, size=half)
 
-    # Pallet shelving on one side of the back wall, a control cabinet on the other.
-    for i, x in enumerate((-1.45, -0.65)):
-        box(f"rack_post_{i}", [x, 1.30, -0.15], [0.02, 0.02, 0.60], _STEEL)
-    for level, z in enumerate((-0.55, -0.15, 0.25)):
-        box(f"rack_shelf_{level}", [-1.05, 1.30, z], [0.42, 0.17, 0.012], _STEEL)
-        for j, x in enumerate((-1.27, -0.85)):
-            box(f"rack_box_{level}_{j}", [x, 1.30, z + 0.11], [0.16, 0.13, 0.095],
-                _CARDBOARD if (level + j) % 2 else _CRATE)
-    # A second bench against the back wall and a stacked pallet, so the room reads as a workshop from the cell's cameras.
-    box("far_bench_top", [0.12, 1.28, -0.16], [0.48, 0.20, 0.022], _BENCH)
-    for i, x in enumerate((-0.32, 0.56)):
-        box(f"far_bench_leg_{i}", [x, 1.28, -0.47], [0.025, 0.17, 0.29], _STEEL)
-    for i, (x, hx, hz, colour) in enumerate(((-0.18, 0.12, 0.08, _CRATE), (0.14, 0.09, 0.06, _CARDBOARD),
-                                             (0.42, 0.10, 0.10, _BENCH))):
-        box(f"far_bench_item_{i}", [x, 1.30, -0.138 + hz], [hx, 0.13, hz], colour)
-    box("pallet", [1.35, 0.55, FLOOR_Z + 0.04], [0.28, 0.24, 0.04], _CARDBOARD)
-    box("pallet_load_0", [1.35, 0.55, FLOOR_Z + 0.22], [0.25, 0.21, 0.14], _CRATE)
-    box("pallet_load_1", [1.30, 0.55, FLOOR_Z + 0.45], [0.18, 0.18, 0.09], _CARDBOARD)
-    box("cabinet", [1.25, 1.34, -0.20], [0.30, 0.16, 0.55], _BENCH)
-    box("cabinet_door", [1.25, 1.176, -0.18], [0.25, 0.004, 0.48], _STEEL)
-    box("cabinet_panel", [1.25, 1.17, 0.12], [0.09, 0.003, 0.06], _GLASS)
+    def link(name, start, end, radius, rgba):
+        geom(name, mujoco.mjtGeom.mjGEOM_CAPSULE, rgba, fromto=[*start, *end], size=[radius, 0, 0])
+
+    def drum(name, pos, radius, half, rgba):
+        geom(name, mujoco.mjtGeom.mjGEOM_CYLINDER, rgba, pos=pos, size=[radius, half, 0])
+
+    def bench(name, x, y, hx, hy, top_z):
+        """A grey top on a dark pedestal with two metal posts at each end."""
+        box(f"{name}_top", [x, y, top_z - 0.022], [hx, hy, 0.022], _TOP)
+        middle = (FLOOR_Z + top_z - 0.044) / 2
+        half = (top_z - 0.044 - FLOOR_Z) / 2
+        box(f"{name}_pedestal", [x, y, middle], [hx * 0.62, hy * 0.72, half], _BASE)
+        for i, sx in enumerate((-1, 1)):
+            for j, sy in enumerate((-1, 1)):
+                box(f"{name}_post_{i}{j}", [x + sx * (hx - 0.04), y + sy * (hy - 0.04), middle], [0.018, 0.018, half], _METAL)
+
+    def arm(name, x, y, z, lean):
+        """A resting white arm, a silhouette only; `lean` is +1 or -1 for the side it reaches to."""
+        shoulder = (x, y, z + 0.10)
+        elbow = (x - 0.07 * lean, y, z + 0.30)
+        wrist = (x + 0.10 * lean, y, z + 0.34)
+        drum(f"{name}_base", [x, y, z + 0.035], 0.07, 0.035, _ARM)
+        link(f"{name}_column", (x, y, z + 0.05), shoulder, 0.045, _ARM)
+        link(f"{name}_upper", shoulder, elbow, 0.036, _ARM)
+        link(f"{name}_fore", elbow, wrist, 0.028, _ARM)
+        link(f"{name}_hand", wrist, (wrist[0] + 0.06 * lean, y, wrist[2] - 0.08), 0.020, _BASE)
+        for i, joint in enumerate((shoulder, elbow, wrist)):
+            geom(f"{name}_joint_{i}", mujoco.mjtGeom.mjGEOM_SPHERE, _METAL, pos=joint, size=[0.046 - 0.008 * i, 0, 0])
+
+    # The bench the cell stands on.
+    bench("cell", 0.12, 0.0, 0.42, 0.36, -0.012)
+
+    # Neighbouring benches with their arms.
+    for name, x, y, lean in (("back_a", -0.55, 1.05, 1), ("back_b", 0.62, 1.12, -1), ("side_r", 1.45, 0.05, -1),
+                             ("side_l", -1.30, -0.05, 1)):
+        bench(name, x, y, 0.36, 0.22, -0.10)
+        arm(f"{name}_arm", x - 0.05 * lean, y, -0.10, lean)
+        box(f"{name}_unit", [x + 0.24 * lean, y, -0.05], [0.07, 0.09, 0.05], _BASE)
+
+    # Chairs pulled up to the side benches.
+    for i, (x, y) in enumerate(((1.30, -0.62), (-1.12, 0.62))):
+        drum(f"chair_{i}_seat", [x, y, -0.30], 0.13, 0.025, _BASE)
+        box(f"chair_{i}_back", [x, y - 0.13 if y < 0 else y + 0.13, -0.12], [0.11, 0.018, 0.14], _BASE)
+        drum(f"chair_{i}_post", [x, y, -0.53], 0.022, 0.21, _METAL)
+        drum(f"chair_{i}_foot", [x, y, FLOOR_Z + 0.02], 0.15, 0.02, _BASE)
+
+    # Room: light floor, white walls with a dark band high up, ceiling with strip lights.
+    box("floor", [0.12, -0.55, FLOOR_Z - 0.02], [2.2, 2.2, 0.02], _FLOOR, glow=0.32)
+    box("back_wall", [0.12, 1.55, 0.55], [2.2, 0.03, 1.30], _WALL, glow=0.22)
+    box("back_band", [0.12, 1.515, 1.00], [2.2, 0.006, 0.20], _BASE)
+    for side, x, inner in (("left", -1.95, -1.914), ("right", 2.19, 2.154)):
+        box(f"{side}_wall", [x, -0.55, 0.55], [0.03, 2.13, 1.30], _WALL, glow=0.22)
+        box(f"{side}_band", [inner, -0.55, 1.00], [0.006, 2.13, 0.20], _BASE)
+    box("ceiling", [0.12, -0.55, 1.88], [2.2, 2.2, 0.02], _WALL, glow=0.22)
+    for i, x in enumerate((-1.1, 0.12, 1.34)):
+        box(f"strip_light_{i}", [x, -0.2, 1.855], [0.035, 1.5, 0.006], _LAMP, glow=1.0)
+
+    # Wall screens and counter cabinets along the back and the sides.
+    for i, x in enumerate((-1.15, 0.12, 1.39)):
+        box(f"screen_{i}_frame", [x, 1.505, 0.30], [0.36, 0.008, 0.22], _BASE)
+        box(f"screen_{i}", [x, 1.494, 0.30], [0.33, 0.004, 0.19], _SCREEN, glow=0.45)
+    for i, x in enumerate((-1.30, -0.45, 0.40, 1.25)):
+        box(f"counter_{i}", [x, 1.40, -0.47], [0.40, 0.12, 0.28], _METAL)
+        box(f"counter_{i}_top", [x, 1.39, -0.175], [0.42, 0.14, 0.015], _BASE)
+    for side, x in (("left", -1.89), ("right", 2.13)):
+        box(f"{side}_screen_frame", [x, 0.25, 0.30], [0.012, 0.36, 0.22], _BASE)
+        box(f"{side}_screen", [x - 0.014 if x > 0 else x + 0.014, 0.25, 0.30], [0.004, 0.33, 0.19], _SCREEN, glow=0.45)

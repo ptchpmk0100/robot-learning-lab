@@ -1,7 +1,7 @@
-"""Four views of the sorting scene for a human look check: front, top, left side, right side.
+"""Front and top view of the sorting scene, for a human look check.
 
 Run with `memgate run 4000 -- env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_scene_preview.py`.
-The side views are for this picture only; the policy sees the front and wrist cameras.
+The top view is for this picture only; the policy sees the front and wrist cameras.
 """
 from __future__ import annotations
 
@@ -16,14 +16,6 @@ from rll.seeds import SORT_DEV_SEEDS
 from rll.sort_scene import SortEnv
 
 SIZE = (600, 800)                                     # height, width of one view
-_LOOK_AT = (0.12, 0.0, -0.18)
-
-
-def _side(azimuth: float) -> mujoco.MjvCamera:
-    camera = mujoco.MjvCamera()
-    camera.lookat[:] = _LOOK_AT
-    camera.distance, camera.azimuth, camera.elevation = 1.75, azimuth, -24.0
-    return camera
 
 
 def main(argv=None) -> int:
@@ -36,15 +28,15 @@ def main(argv=None) -> int:
         env.reset(SORT_DEV_SEEDS[0], tray="middle")
         renderer = mujoco.Renderer(env.model, *SIZE)
         height, width = SIZE
-        preview = Image.new("RGB", (2 * width, 2 * height))
-        views = (("front", "front"), ("top", "top"), ("left side", _side(35.0)), ("right side", _side(145.0)))
+        preview = Image.new("RGB", (2 * width, height))
+        views = (("front", "front"), ("top", "top"))
         for index, (label, camera) in enumerate(views):
             renderer.update_scene(env.data, camera=camera)
             panel = Image.fromarray(renderer.render())
             draw = ImageDraw.Draw(panel)
             draw.rectangle((0, 0, 110, 22), fill=(20, 20, 20))
             draw.text((6, 5), label, fill=(255, 255, 255))
-            preview.paste(panel, ((index % 2) * width, (index // 2) * height))
+            preview.paste(panel, (index * width, 0))
         path = new_run_folder(Path("runs"), "sort-preview") / "preview.png"
         preview.save(path)
         print(path)

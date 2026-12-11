@@ -9,7 +9,7 @@ import numpy as np
 import teleop_il.env as _foundation
 from teleop_il.env import Env
 
-from rll.sort_decor import add_factory_lab
+from rll.sort_decor import add_research_lab
 
 SORT_HOME = (-0.0227, -1.4849, 0.9102, 1.1856, -1.5551, 0.7277)
 EPISODE_STEPS = 400
@@ -166,7 +166,7 @@ def build_sort_model() -> mujoco.MjModel:
     world.add_light(pos=[0.1, -0.1, 1.0], dir=[0, 0, -1], diffuse=[0.35, 0.35, 0.35])
     spec.visual.headlight.ambient = [0.35, 0.35, 0.35]
     spec.visual.headlight.diffuse = [0.45, 0.45, 0.45]
-    add_factory_lab(spec)
+    add_research_lab(spec)
     # Keep the view extent of the bare cell: the scenery must not move the cameras' near clipping or coarsen shadows.
     spec.stat.extent = 1.278
     spec.stat.center = [0.12, 0.0, 0.251]
