@@ -114,11 +114,27 @@ def test_served_actions_are_reproducible_per_episode_seed_and_action_position(mo
     assert first != second and first != other
 
 
-def test_a_malformed_served_request_prints_FAIL_and_exits_1_without_a_traceback(monkeypatch, capsys):
+@pytest.mark.parametrize(("payload", "message"), [
+    (b'{"op":"reset","episode_seed":17}', "missing the newline separator"),
+    (b'{"op":"reset","episode_seed":17}\n\x01', "trailing bytes without an image declaration"),
+    (b'{"op":"reset","episode_seed":17,"images":["front"],"image_shape":[240,320,3]}\n' + bytes(240 * 320 * 3),
+     "declares both images and image_shape"),
+])
+def test_a_rejected_request_gets_an_error_reply_and_the_server_keeps_serving(monkeypatch, payload, message):
+    from rll import policy_wire as wire
+
+    error, reset = _served_replies(monkeypatch, [payload, wire.encode_request("reset", episode_seed=17),
+                                                wire.encode_request("close")])
+    assert error["ok"] is False and message in error["error"]
+    assert reset == {"ok": True}
+
+
+@pytest.mark.parametrize("payload", [b"{not json\n", b"{not json"])
+def test_a_malformed_served_request_prints_FAIL_and_exits_1_without_a_traceback(monkeypatch, capsys, payload):
     from rll import policy_wire as wire
 
     incoming, outgoing = io.BytesIO(), io.BytesIO()
-    wire.write_frame(incoming, b"{not json\n")
+    wire.write_frame(incoming, payload)
     incoming.seek(0)
     torch = _FakeTorch()
     monkeypatch.setattr(server, "isolate_protocol_stdout", lambda: outgoing)

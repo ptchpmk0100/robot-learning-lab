@@ -45,25 +45,19 @@ def test_decode_request_rejects_single_image_bytes_that_do_not_fit_the_shape():
         wire.decode_request(b'{"image_shape":[1,1,3]}\n\x00\x01')
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
-                   reason="decode_request accepts a header without its newline separator")
 def test_decode_request_requires_the_newline_after_the_header():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="missing the newline separator"):
         wire.decode_request(b'{"op":"close"}')
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
-                   reason="decode_request discards trailing bytes when no image is declared")
 def test_decode_request_refuses_image_bytes_on_a_close_request():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="trailing bytes without an image declaration"):
         wire.decode_request(b'{"op":"close"}\n\x01')
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
-                   reason="decode_request silently prefers named cameras when both image formats are declared")
 def test_decode_request_refuses_both_image_formats_in_one_header():
     payload = b'{"images":["front"],"image_shape":[240,320,3]}\n' + bytes(240 * 320 * 3)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="declares both images and image_shape"):
         wire.decode_request(payload)
 
 
@@ -78,8 +72,6 @@ def test_decode_reply_raises_on_invalid_json():
         wire.decode_reply(b'{"ok":')
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
-                   reason="decode_reply returns non-object JSON despite its dictionary contract")
 def test_decode_reply_refuses_a_json_array():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="reply is not a JSON object"):
         wire.decode_reply(b"[1,2]")

@@ -222,6 +222,9 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action
             if payload is None:
                 return 0
             header, image = wire.decode_request(payload)
+        except wire.WireFormatError as err:
+            wire.write_frame(stdout, wire.encode_reply(ok=False, error=str(err)))
+            continue
         except Exception as err:  # noqa: BLE001  malformed protocol input must end cleanly, without a traceback
             print(f"FAIL malformed policy request: {type(err).__name__}: {err}", file=sys.stderr)
             return 1

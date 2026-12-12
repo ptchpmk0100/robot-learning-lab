@@ -20,6 +20,10 @@ MAX_FRAME = 64 * 1024 * 1024    # a request is a few images and numbers (under 1
 CAMERA_SHAPE = (240, 320, 3)    # of each named camera image
 
 
+class WireFormatError(ValueError):
+    """A wire-format violation that can be reported to the peer."""
+
+
 def write_frame(stream, payload: bytes) -> None:
     stream.write(_LENGTH.pack(len(payload)) + payload)
     stream.flush()
@@ -70,9 +74,13 @@ def encode_request(op: str, state=None, sentence: str = "", image=None, episode_
 
 def decode_request(payload: bytes):
     """(header dict, image): an array, a dict of name -> array for named cameras, or None."""
-    head, _, body = payload.partition(b"\n")
+    head, separator, body = payload.partition(b"\n")
     header = json.loads(head)
     names = header.get("images")
+    if not separator:
+        raise WireFormatError("request header is missing the newline separator")
+    if "images" in header and "image_shape" in header:
+        raise WireFormatError("request header declares both images and image_shape")
     if names is not None:
         size = int(np.prod(CAMERA_SHAPE))
         if (not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names)
@@ -83,8 +91,11 @@ def decode_request(payload: bytes):
         return header, {name: np.frombuffer(body, np.uint8, size, i * size).reshape(CAMERA_SHAPE)
                         for i, name in enumerate(names)}
     shape = header.get("image_shape")
-    image = None if shape is None else np.frombuffer(body, np.uint8).reshape(shape)
-    return header, image
+    if shape is None:
+        if body:
+            raise WireFormatError("request has trailing bytes without an image declaration")
+        return header, None
+    return header, np.frombuffer(body, np.uint8).reshape(shape)
 
 
 def encode_reply(**fields) -> bytes:
@@ -92,4 +103,7 @@ def encode_reply(**fields) -> bytes:
 
 
 def decode_reply(payload: bytes) -> dict:
-    return json.loads(payload)
+    reply = json.loads(payload)
+    if not isinstance(reply, dict):
+        raise WireFormatError("reply is not a JSON object")
+    return reply

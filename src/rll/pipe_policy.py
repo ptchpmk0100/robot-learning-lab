@@ -47,10 +47,10 @@ class PipePolicy:
             raise PolicyServerError(f"the policy server ended without a reply (exit status {status})")
         try:
             reply = wire.decode_reply(payload)
+        except wire.WireFormatError as err:
+            raise PolicyServerError(f"the policy server sent an invalid reply: {err} ({payload[:60]!r})") from err
         except ValueError as err:
             raise PolicyServerError(f"the policy server sent a reply that is not valid JSON: {payload[:60]!r} ({err})") from err
-        if not isinstance(reply, dict):
-            raise PolicyServerError(f"the policy server sent a reply that is not a JSON object: {payload[:60]!r}")
         if not reply.get("ok"):
             raise PolicyServerError(f"the policy server reported an error: {reply.get('error', 'no reason given')}")
         self.last_reply = reply
