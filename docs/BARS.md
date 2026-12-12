@@ -129,3 +129,15 @@ the arm cannot be brought to the tray in 20 s by hand. These values are chosen, 
   slower human demos may finish too slowly for the cap. Idle time is trimmed or the demos are sped up before training, and
   the scored policy is judged only by the unchanged bars above.
 - Every kept episode must replay (`python -m rll.sort_replay_check`, at least 95 percent), or the set is rejected.
+
+## Changed 2026-12-12, after the practice sessions: human demonstrations are for a showcase, not for training
+
+The two human-pilot bars above (the 20 s one in the plan and the 40 s one added earlier today) are **withdrawn, not met and not
+failed**: no counted pilot was run. Reason, from the owner: the webcam sees only part of the hand's travel, so the arm cannot be
+steered to the trays by hand in a reasonable time. The practice sessions kept 0 of 20 or more attempts; none of them counts.
+- The training data stays the 300 scripted demonstrations. The comparison "scripted only against scripted plus human" is **not
+  run**, so the repo makes no claim that human demonstrations improve a policy.
+- A few successful human attempts, if the owner gets them, are kept only as short demonstration videos of webcam teleoperation in the
+  sorting scene (`python -m rll.sort_teleop record`; replay and rendering from the stored episodes). Each shown episode must pass
+  `python -m rll.sort_replay_check`.
+- The recorder, its replay check and the labeller stay in the repo as built and tested tools.
