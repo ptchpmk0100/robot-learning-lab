@@ -156,3 +156,19 @@ left one, so the human demonstrations are recorded for the **right** tray. This 
   claim** that the human demonstrations helped or did not help.
 - The scripted demos may be re-recorded first if the still-phase fix of the scripted expert is approved; the run then says which set it used.
 - The two human-pilot bars above stay withdrawn.
+
+## Added 2026-12-12 (afternoon), before the reactive-demo runs: what is judged and how
+
+Values are chosen, not measured. The reactive scripted expert (no long still phase) was checked on 80 tune seeds it was not tuned on:
+79 of 80 sorted, 2 episodes kept a 19-step still stretch (`runs/20261212T111707Z-sort-expert-reactive-check`). It re-recorded the demos:
+`runs/20261212T112334Z-sort-demos` (300, 100 per tray) and `runs/20261212T112022Z-sort-demos` (6, 2 per tray).
+- **Still-stretch rule for every demo source:** no episode with a run of more than 5 steps where the joints move less than 0.002 rad in the
+  first 100 steps (`scripts/early_trace.py --part a`). In the 300 reactive demos four episodes break it (seeds 9408, 9573, 9653, 9668);
+  they are left out of training by the episode list. The human demos are not trimmed.
+- **M, memorize, again (6 reactive demos, SmolVLA, 1000 steps, batch 8, the first run's recipe).** Bar M above is unchanged and is judged as run
+  by default (the whole 50-action chunk is executed). The same checkpoint is also scored with `--n-action-steps 10` as a **diagnosis, not a pass**.
+- **ACT, right tray, one run:** the reactive right-tray demos (minus the episodes above) plus the 9 human demos repeated 3 times, 40000 steps,
+  batch 8, a checkpoint every 10000 steps. The checkpoint is chosen on tune seeds 9900-9999 by the score of the closed loop on the
+  right tray (never on development seeds), then scored once on development seeds with the one-tray ACT bars above (30 to go on, 80 working)
+  and the null checks. No scripted-only right-tray run exists, so no claim is made about the effect of the human demos.
+- Held-out seeds are not used.
