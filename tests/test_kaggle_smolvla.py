@@ -1164,3 +1164,25 @@ def test_cell_5_fails_in_words_when_the_speed_test_recommends_nothing(tmp_path, 
 
     with pytest.raises(AssertionError, match="no recommendation"):
         sort_cell(tmp_path, "## Cell 5", {"MODE": "speed", "RUN_FOLDER": tmp_path})
+
+
+@pytest.mark.parametrize("name, content", [
+    ("sort_frozen_100", None),                                    # no run record at all
+    ("sort_frozen_100", "{not json"),                             # malformed
+    ("sort_frozen_100", "[]"),                                    # a list, not an object
+    ("sort_frozen_100", '{"checkpoints": 5}'),                    # checkpoints not a list
+    ("sort_frozen_100", '{"checkpoints": [null]}'),               # an entry that is not an object
+    ("sort_frozen_100", '{"checkpoints": [{"samples": 40}]}'),    # an entry without its checkpoint folder
+    ("sort_memorize_2", '{"checkpoints": []}'),                   # memorize run without its episode list
+    ("sort_memorize_2", '{"checkpoints": [], "episodes": "0,1"}'),  # episode list is not a list
+])
+def test_cell_5_prints_fail_not_a_traceback_on_a_bad_run_record(tmp_path, content, name):
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    if content is not None:
+        (run_folder / f"{name}.json").write_text(content)
+
+    with pytest.raises(AssertionError, match="^FAIL: .*sort_"):
+        sort_cell(tmp_path, "## Cell 5", {"MODE": "train", "RUN_NAME": name, "RUN_FOLDER": run_folder,
+                                           "TOOLS": tmp_path / "tools", "DATASET": tmp_path,
+                                           "train": subprocess.CompletedProcess([], 0)})
