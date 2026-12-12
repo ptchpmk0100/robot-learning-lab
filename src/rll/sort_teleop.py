@@ -131,7 +131,8 @@ class SortDisplay(Display):
 
 
 @contextmanager
-def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float, device: int = 0, size: tuple[int, int] = (640, 480)):
+def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float, device: int = 0, size: tuple[int, int] = (640, 480),
+                   *, pinch_close: bool = False):
     import cv2
     from teleop_il import live
     with ExitStack() as cleanup:
@@ -161,10 +162,13 @@ def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float, device: int = 0, 
                 now = time.monotonic()
                 last_ms = max(last_ms + 1, int(now * 1000))
                 result = tracker.detect(image, last_ms) if ok else None
+                gripper_line = "Close requested" if state["key_closed"] else "Gripper open"
+                if pinch_close:
+                    gripper_line = "Pinch thumb and index to close"
                 lines = [env.task, f"{max(0.0, deadline - now):.1f} s left",
                          "SPACE clutch  G gripper  W/S forward/back  Q quit",
                          "Clutch engaged" if state["engaged"] else "Clutch released",
-                         "Close requested" if state["key_closed"] else "Gripper open"]
+                         gripper_line]
                 cv2.imshow("Sort teleop", display.compose(image if ok else None, lines))
                 key = cv2.waitKey(1) & 0xFF
                 if key not in (ord("r"), ord("R"), ord("n"), ord("N")):
@@ -248,7 +252,7 @@ def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
     folder = new_run_folder(args.out, suffix)
     writer = DatasetWriter(folder / "dataset")
     config = replace(SORT_TELEOP_CONFIG, gain_y=SORT_TELEOP_CONFIG.gain_y * args.gain_scale,
-                     gain_z=SORT_TELEOP_CONFIG.gain_z * args.gain_scale)
+                     gain_z=SORT_TELEOP_CONFIG.gain_z * args.gain_scale, pinch_closes_gripper=args.pinch_close)
     teleop, assist = SortTeleop(config), SortAssist()
     source = "synthetic" if args.dry_run else "human"
     kept = 0
@@ -281,12 +285,18 @@ def _parse_size(text: str) -> tuple[int, int]:
     return int(parts[0]), int(parts[1])
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="rll.sort_teleop", description=__doc__)
+    parser = _ArgumentParser(prog="rll.sort_teleop", description=__doc__)
     record = parser.add_subparsers(dest="command", required=True).add_parser("record")
     record.add_argument("--attempt-secs", required=True, type=float)
     record.add_argument("--tray", required=True, choices=TRAYS)
     record.add_argument("--dry-run", action="store_true", help="use synthetic hand frames")
+    record.add_argument("--pinch-close", action="store_true", help="let a thumb-index pinch request a gripper close")
     record.add_argument("--out", type=Path, default=Path("runs"), help="parent of the new run folder")
     record.add_argument("--gain-scale", type=float, default=1.0,
                         help="multiply the hand-to-arm gains (sideways and up): a smaller hand movement covers the workspace")
@@ -295,8 +305,8 @@ def main(argv=None) -> int:
     record.add_argument("--camera-device", type=int, default=0, help="webcam number, /dev/videoN (default: %(default)s)")
     record.add_argument("--camera-size", default="640x480", help="webcam picture size WxH; a larger size can show more of the room")
     record.add_argument("--episodes", type=int, default=5, help="number of attempts (default: %(default)s)")
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         steps = args.attempt_secs * CONTROL_HZ
         if not math.isfinite(steps) or steps < 1:
             raise ValueError(f"--attempt-secs must be finite and at least {CONTROL_DT:g}")
@@ -313,7 +323,8 @@ def main(argv=None) -> int:
         if args.dry_run:
             _record(env, seeds, _synthetic_frames, int(steps), args)
         else:
-            with _webcam_frames(env, args.attempt_secs, args.camera_device, args.camera_size) as (frames, running):
+            with _webcam_frames(env, args.attempt_secs, args.camera_device, args.camera_size,
+                                pinch_close=args.pinch_close) as (frames, running):
                 _record(env, seeds, frames, int(steps), args, running)
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         print(f"FAIL: {' '.join(str(error).splitlines())}", file=sys.stderr)

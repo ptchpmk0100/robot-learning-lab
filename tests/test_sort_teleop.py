@@ -77,6 +77,47 @@ def test_assist_closes_only_on_request_in_the_zone_and_preserves_arm_targets():
     assert assist.fired == 0
 
 
+@pytest.mark.parametrize("pinch_close", [False, True])
+def test_record_pinch_requests_close_only_with_the_flag_and_assist_gates_it(tmp_path, monkeypatch, pinch_close):
+    from rll import sort_teleop
+
+    config = sort_teleop.SORT_TELEOP_CONFIG
+    requests, outputs = [], []
+    update_assist = sort_teleop.SortAssist.update
+
+    def frames(env, steps):
+        near = grasp_point(env.cube_position())
+        far = near + [0.08, 0.0, 0.0]
+        pinch_gap = config.pinch_close_below_m / 2
+        release_gap = config.pinch_open_above_m * 2
+        image = np.full((21, 3), 0.5)
+        for step, (ee, gap) in enumerate(((far, pinch_gap), (near, pinch_gap), (near, release_gap))):
+            monkeypatch.setattr(env, "ee_position", lambda ee=ee: ee)
+            world = np.zeros((21, 3))
+            world[8, 0] = gap
+            yield HandFrame(step * CONTROL_DT, image, world, True)
+
+    def track_request(self, out, **positions):
+        requests.append(out.joint_targets[5])
+        return update_assist(self, out, **positions)
+
+    def collect_attempt(env, seed, attempt_outputs, source, drop_lost):
+        outputs.extend(attempt_outputs)
+
+    monkeypatch.setattr(sort_teleop, "_synthetic_frames", frames)
+    monkeypatch.setattr(sort_teleop.SortAssist, "update", track_request)
+    monkeypatch.setattr(sort_teleop, "_record_attempt", collect_attempt)
+    args = ["record", "--attempt-secs", "1", "--tray", "left", "--dry-run", "--out", str(tmp_path), "--episodes", "1"]
+    if pinch_close:
+        args.append("--pinch-close")
+    assert sort_teleop.main(args) == 0
+
+    pinched = GRIPPER_CLOSED if pinch_close else GRIPPER_OPEN
+    assert requests == [pinched, pinched, GRIPPER_OPEN]
+    assert [out.joint_targets[5] for out in outputs] == [GRIPPER_OPEN, pinched, GRIPPER_OPEN]
+    assert [out.info["assist"] for out in outputs] == ["off", "active" if pinch_close else "ready", "ready"]
+
+
 def test_record_d5_command_dry_run_writes_a_readable_sort_dataset(tmp_path):
     result = subprocess.run(
         [sys.executable, "-m", "rll.sort_teleop", "record", "--attempt-secs", "20", "--tray", "left", "--dry-run"],
@@ -111,7 +152,8 @@ def test_record_d5_command_dry_run_writes_a_readable_sort_dataset(tmp_path):
         assert env.success() and env.is_sorted()
 
 
-def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("pinch_close", [False, True])
+def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, monkeypatch, capsys, pinch_close):
     from teleop_il import live
 
     from rll import sort_teleop
@@ -137,6 +179,8 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
     ))
     args = ["record", "--attempt-secs", "0.15", "--tray", "left", "--out", str(tmp_path), "--episodes", "1",
             "--camera-size", "1280x720", "--camera-device", "2"]
+    if pinch_close:
+        args.append("--pinch-close")
     assert main(args) == 0
     assert asked == {"device": 2, "width": 1280, "height": 720}
     assert main(args) == 0
@@ -144,6 +188,8 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
     assert len(datasets) == 2 and all(not data.episodes for data in datasets)
     assert len({data.manifest["attempted_seeds"][0] for data in datasets}) == 2
     assert shown and shown[0][0] == ""
+    gripper_line = "Pinch thumb and index to close" if pinch_close else "Gripper open"
+    assert all(gripper_line in lines for lines in shown)
     assert any("left tray" in lines[0].lower() for lines in shown)
     assert closed == ["window", "display", "camera", "tracker"] * 2
     assert capsys.readouterr().out.splitlines()[-1] == "kept 0 of 1"
@@ -304,3 +350,15 @@ def test_a_bad_camera_size_fails_in_one_line(tmp_path, capsys, size):
     captured = capsys.readouterr()
     assert code == 1 and captured.out == ""
     assert len(captured.err.splitlines()) == 1 and captured.err.startswith("FAIL:")
+
+
+@pytest.mark.parametrize("options", [["--pinch-close=false"], ["--pinch-close", "--gain-scale", "bad"]])
+def test_malformed_pinch_command_fails_in_one_line(tmp_path, capsys, options):
+    from rll.sort_teleop import main
+
+    args = ["record", "--attempt-secs", "5", "--tray", "left", "--dry-run", "--out", str(tmp_path)]
+    assert main(args + options) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1 and captured.err.startswith("FAIL:")
+    assert not list(tmp_path.iterdir())
