@@ -129,11 +129,24 @@ def test_human_sort_seeds_are_reserved_and_disjoint():
     block = seeds.HUMAN_SORT_SEEDS
     assert block == tuple(range(4_100, 4_200))
     other_blocks = {name: values for name, values in vars(seeds).items()
-                    if name.isupper() and name != "HUMAN_SORT_SEEDS"}
+                    if name.isupper() and name not in {"HUMAN_SORT_SEEDS", "HUMAN_SORT_MORE_SEEDS"}}
+    other_blocks.update(MORE_HUMAN=seeds.HUMAN_SORT_MORE_SEEDS)
     other_blocks.update(FOUNDATION_TRAINING=range(2_000), FOUNDATION_DEV=DEV_SEEDS,
                         FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
     for name, values in other_blocks.items():
         assert set(block).isdisjoint(values), name
+
+
+def test_second_human_block_is_reserved_disjoint_and_used_after_the_first():
+    from rll import seeds
+
+    assert seeds.HUMAN_SORT_MORE_SEEDS == tuple(range(4_200, 4_300))
+    other_blocks = {name: values for name, values in vars(seeds).items()
+                    if name.isupper() and name not in {"HUMAN_SORT_MORE_SEEDS", "HUMAN_SORT_SEEDS"}}
+    other_blocks.update(FOUNDATION_TRAINING=range(2_000), FOUNDATION_DEV=DEV_SEEDS,
+                        FOUNDATION_HELD_OUT=HELD_OUT_SEEDS, FIRST_HUMAN=seeds.HUMAN_SORT_SEEDS)
+    for name, values in other_blocks.items():
+        assert set(seeds.HUMAN_SORT_MORE_SEEDS).isdisjoint(values), name
 
 
 def test_noisy_sort_spare_seeds_are_reserved_and_disjoint():

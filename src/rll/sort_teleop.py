@@ -35,9 +35,12 @@ from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN
 from teleop_il.teleop import HandFrame, Teleop, TeleopConfig, TeleopOutput
 
 from rll.run_folder import new_run_folder
-from rll.seeds import HUMAN_SORT_SEEDS
+from rll.seeds import HUMAN_SORT_MORE_SEEDS
+from rll.seeds import HUMAN_SORT_SEEDS as _FIRST_HUMAN_SEEDS
 from rll.sort_expert import SortArmController, SortExpert, grasp_point
 from rll.sort_scene import TRAYS, SortEnv
+
+HUMAN_SORT_SEEDS = _FIRST_HUMAN_SEEDS + HUMAN_SORT_MORE_SEEDS   # the first block is used first
 
 SORT_TELEOP_CONFIG = TeleopConfig(low=(0.03, -0.17, 0.015), high=(0.32, 0.21, 0.25))
 

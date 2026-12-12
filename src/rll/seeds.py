@@ -6,6 +6,7 @@ CONDITION_COPY_SEEDS: tuple[int, ...] = tuple(range(2_000, 3_000))   # copies un
 RECOVERY_COPY_SEEDS: tuple[int, ...] = tuple(range(3_000, 4_000))    # recovery copies (B2); the old copies used 1000-1999
 ESTIMATOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(4_000, 4_100))   # E1: where the camera estimator's settings are chosen; below 10000
 HUMAN_SORT_SEEDS: tuple[int, ...] = tuple(range(4_100, 4_200))  # human sorting demonstrations
+HUMAN_SORT_MORE_SEEDS: tuple[int, ...] = tuple(range(4_200, 4_300))  # second human block: the first had no right-tray seed left
 PLACE_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_000, 5_100))   # G1: scripted-expert place demos and expert tuning; below 10000
 NOISY_SORT_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_100, 5_400))  # sorting demonstrations with action noise
 NOISY_SORT_DEMO_SPARE_SEEDS: tuple[int, ...] = tuple(range(5_400, 5_600))  # replace failed noisy attempts

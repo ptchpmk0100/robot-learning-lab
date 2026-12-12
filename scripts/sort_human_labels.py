@@ -33,10 +33,13 @@ from teleop_il.dataset import FORMAT_VERSION as DATASET_VERSION
 from teleop_il.dataset import MANIFEST, _check_episode, _load_episode
 
 from rll.run_folder import new_run_folder
-from rll.seeds import HUMAN_SORT_SEEDS
+from rll.seeds import HUMAN_SORT_MORE_SEEDS
+from rll.seeds import HUMAN_SORT_SEEDS as _FIRST_HUMAN_SEEDS
 from rll.sort_scene import TRAYS, SortEnv, sentence_for
 from rll.task_sentences import FORMAT_VERSION, SIDECAR
 from rll.tasks import TASKS, performs
+
+HUMAN_SORT_SEEDS = _FIRST_HUMAN_SEEDS + HUMAN_SORT_MORE_SEEDS   # the first block is used first
 
 
 def _sha256(path: Path) -> str:
