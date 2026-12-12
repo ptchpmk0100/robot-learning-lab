@@ -205,6 +205,12 @@ def _record_attempt(env, seed: int, outputs, source: str) -> Episode | None:
                            flagged=out.flagged, assist_fired=fired, initial_state=initial, time=t, qpos=qpos,
                            qvel=qvel, joint_targets=actions, cube_pose=cube, tracking_lost=tracking,
                            assist_active=assist)
+    if rows:
+        cube = np.array([row[4][:3] for row in rows])
+        centre = np.array(TRAYS[env.target_tray].center_xy)
+        offset_mm = 1_000 * float(np.linalg.norm(cube[-1, :2] - centre))
+        print(f"seed {seed}: not sorted after {len(rows)} steps: cube highest {cube[:, 2].max():.3f} m "
+              f"(on the table 0.024 m), ended {offset_mm:.0f} mm from the {env.target_tray} tray centre", flush=True)
     return None
 
 

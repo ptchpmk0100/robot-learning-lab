@@ -233,3 +233,15 @@ def test_ctrl_c_in_the_second_attempt_keeps_the_first_episode_and_reserves_both_
     dataset = read_dataset(run / "dataset")
     assert len(dataset.manifest["attempted_seeds"]) == 2
     assert len(dataset.episodes) == len(dataset.manifest["episodes"]) <= 1
+
+
+def test_a_failed_attempt_says_how_high_the_cube_got_and_how_far_from_the_tray(tmp_path, capsys):
+    from rll import sort_teleop
+
+    code = sort_teleop.main(["record", "--attempt-secs", "0.5", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                             "--episodes", "1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "not sorted after 10 steps: cube highest" in out
+    assert "mm from the left tray centre" in out
+    assert out.splitlines()[-1] == "kept 0 of 1"
