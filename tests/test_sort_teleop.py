@@ -2,6 +2,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import mujoco
 import numpy as np
 import pytest
 from teleop_il.dataset import read_dataset
@@ -11,7 +12,7 @@ from teleop_il.teleop import HandFrame, TeleopOutput
 
 from rll.seeds import HUMAN_SORT_SEEDS, SORT_TUNE_SEEDS
 from rll.sort_expert import SortArmController, grasp_point
-from rll.sort_scene import SORT_HOME, TRAYS, SortEnv
+from rll.sort_scene import CUBE_HALF, SORT_HOME, TRAYS, SortEnv
 
 
 def test_seeded_layout_and_sentence_reveal_at_the_scheduled_step():
@@ -193,6 +194,52 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
     assert any("left tray" in lines[0].lower() for lines in shown)
     assert closed == ["window", "display", "camera", "tracker"] * 2
     assert capsys.readouterr().out.splitlines()[-1] == "kept 0 of 1"
+
+
+def test_slow_webcam_frames_flag_tracking_loss_and_keep_simulator_cadence(monkeypatch):
+    from teleop_il import live
+
+    from rll import sort_teleop
+
+    clock = SimpleNamespace(now=0.0)
+
+    def wait_key(_):
+        key = ord(" ") if clock.now == 0 else -1
+        clock.now += 0.1
+        return key
+
+    def noop():
+        pass
+
+    landmark = SimpleNamespace(x=0.5, y=0.5, z=0.5)
+    hand = [[landmark] * 21]
+    monkeypatch.setattr(sort_teleop, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=lambda _: None))
+    monkeypatch.setattr(live, "Camera", lambda **_: SimpleNamespace(
+        read=lambda: (clock.now == 0, np.zeros((2, 2, 3), dtype=np.uint8)), close=noop))
+    monkeypatch.setattr(live, "LatestFrameCamera", lambda camera: camera)
+    monkeypatch.setattr(live, "HandTracker", lambda **_: SimpleNamespace(
+        detect=lambda *_: SimpleNamespace(hand_landmarks=hand, hand_world_landmarks=hand), close=noop))
+    monkeypatch.setattr(live, "plain_letter_keys", noop)
+    monkeypatch.setattr(sort_teleop, "SortDisplay", lambda _: SimpleNamespace(compose=lambda *_: None, close=noop))
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(waitKey=wait_key, imshow=lambda *_: None,
+                                                          destroyAllWindows=noop))
+
+    env = sort_teleop.ScheduledSortEnv()
+    seed = HUMAN_SORT_SEEDS[0]
+    env.reset(seed)
+    tray = TRAYS[env.target_tray]
+    env.data.qpos[env._cube_qadr:env._cube_qadr + 3] = [*tray.center_xy, tray.floor_top + CUBE_HALF]
+    mujoco.mj_forward(env.model, env.data)
+    env._hold_needed = 6
+    with sort_teleop._webcam_frames(env, attempt_secs=1) as (frames, _):
+        recorded = list(frames(env, 6))
+    assert len(recorded) == 6 and all(frame.image_landmarks is None for frame in recorded[1:])
+    assert recorded[-1].t - recorded[0].t == pytest.approx(0.5)
+    outputs = sort_teleop._teleop_outputs(env, sort_teleop.SortTeleop(), sort_teleop.SortAssist(), recorded)
+    episode = sort_teleop._record_attempt(env, seed, outputs, "human")
+    assert env.success() and env.is_sorted()
+    assert episode is not None and episode.flagged and episode.tracking_lost[-1]
+    np.testing.assert_allclose(episode.time, np.arange(6) * CONTROL_DT)
 
 
 @pytest.mark.parametrize("contents", ["{", "[]", "{}", '{"attempted_seeds": [null]}',

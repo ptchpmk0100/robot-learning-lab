@@ -175,7 +175,7 @@ def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float, device: int = 0, 
                     running = live.apply_key(key, state, None)
                 if not running or time.monotonic() >= deadline:
                     return
-                t = step * CONTROL_DT
+                t = now - start
                 if result is None:
                     yield HandFrame(t, None, None, state["engaged"], state["key_closed"], state["forward"])
                 else:
