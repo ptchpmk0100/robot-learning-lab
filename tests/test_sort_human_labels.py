@@ -6,6 +6,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from rll.run_folder import new_run_folder
 from rll.seeds import SORT_DEMO_SEEDS
 from rll.sort_scene import TRAYS, SortEnv, sentence_for
 from rll.task_sentences import check
+from scripts import sort_human_labels
 from scripts.sort_human_labels import main
 from tools.colab_train import read_sort_trays
 
@@ -70,7 +72,7 @@ def _human_dataset(runs, episodes):
 
 
 @pytest.fixture
-def sources(tmp_path, monkeypatch, human_episodes):
+def sources(tmp_path, monkeypatch, human_episodes, request):
     class ScriptedFixtureEnv(FakeEnv):
         def reset(self, seed, tray=None):
             obs = super().reset(seed, tray)
@@ -82,10 +84,11 @@ def sources(tmp_path, monkeypatch, human_episodes):
 
     runs = tmp_path / "runs"
     scripted_runs = runs / "scripted"
+    per_tray = getattr(request, "param", 1)
     with monkeypatch.context() as patch:
         patch.setattr(sort_demos, "TRAYS", ("left", "middle"))
-        assert sort_demos.main(["--per-tray", "1", "--runs-dir", str(scripted_runs)],
-                               seeds=SORT_DEMO_SEEDS[:4:2], env_factory=ScriptedFixtureEnv,
+        assert sort_demos.main(["--per-tray", str(per_tray), "--runs-dir", str(scripted_runs)],
+                               seeds=SORT_DEMO_SEEDS[:4 * per_tray:2], env_factory=ScriptedFixtureEnv,
                                expert_factory=FakeExpert, max_steps=1) == 0
 
     dataset = _human_dataset(runs, human_episodes)
@@ -122,6 +125,31 @@ def test_merge_exports_and_is_indexed_for_colab(tmp_path, monkeypatch, sources):
     assert [row["seed"] for row in index] == [row["seed"] for row in expected]
 
 
+@pytest.mark.parametrize("sources", [2], indirect=True)
+def test_merge_filters_scripted_tray_and_exports_in_source_order(tmp_path, monkeypatch, sources):
+    scripted, human, _ = sources
+    scripted_labels = _json(scripted / "tasks.json")["episodes"]
+    assert [row["sentence"] for row in scripted_labels] == [sentence_for("left")] * 2 + [sentence_for("middle")] * 2
+    expected = scripted_labels[2:] + _json(human / "tasks.json")["episodes"]
+
+    runs = tmp_path / "runs"
+    combined = runs / "filtered"
+    _command(SCRIPT, "merge", combined, "--scripted", scripted, "--human", human, "--scripted-tray", "middle")
+    merged = _one_run(combined)
+    assert check(merged / "tasks.json") == 0
+    assert _json(merged / "tasks.json")["episodes"] == [
+        {**row, "file": f"episode_{index:05d}.npz"} for index, row in enumerate(expected)
+    ]
+
+    monkeypatch.setenv("LIBGL_ALWAYS_SOFTWARE", "1")
+    exports = runs / "filtered-exports"
+    _command("-m", "rll.lerobot_export", "export", merged / "dataset", merged / "tasks.json", "--runs-dir", exports)
+    exported = _one_run(exports) / "dataset"
+    assert read_sort_trays(exported) == {"left": [2, 3], "middle": [0, 1], "right": []}
+    index = _json(exported / "meta" / "rll_episodes.json")["episodes"]
+    assert [row["seed"] for row in index] == [row["seed"] for row in expected]
+
+
 def test_repeated_episodes_are_independent_byte_copies(tmp_path, sources):
     scripted, human, dataset = sources
     out = tmp_path / "runs" / "repeat"
@@ -139,6 +167,41 @@ def test_repeated_episodes_are_independent_byte_copies(tmp_path, sources):
     assert len({row["file"] for row in rows}) == len(rows)
 
 
+def test_merge_without_scripted_tray_preserves_output_bytes(tmp_path, monkeypatch, sources):
+    scripted, human, human_dataset = sources
+    scripted_dataset = scripted / "dataset"
+    out = tmp_path / "runs" / "unfiltered"
+    created = "2026-01-01T00:00:00"
+    monkeypatch.setattr(sort_human_labels, "time", SimpleNamespace(strftime=lambda _: created))
+    assert main(["merge", str(out), "--scripted", str(scripted), "--human", str(human)]) == 0
+    merged = _one_run(out)
+    dataset = merged / "dataset"
+
+    manifests = [_json(path / "manifest.json") for path in (scripted_dataset, human_dataset)]
+    tasks = [_json(path / "tasks.json") for path in (scripted, human)]
+    entries, labels = [], []
+    for source, manifest, sidecar in zip((scripted_dataset, human_dataset), manifests, tasks, strict=True):
+        for entry, label in zip(manifest["episodes"], sidecar["episodes"], strict=True):
+            name = f"episode_{len(entries):05d}.npz"
+            assert (dataset / name).read_bytes() == (source / entry["file"]).read_bytes()
+            entries.append({**entry, "file": name})
+            labels.append({**label, "file": name})
+    expected_manifest = {
+        "format_version": 1, "created": created, "mujoco": manifests[0]["mujoco"], "control_hz": 20,
+        "task": "sort", "sources": [sidecar["source"] for sidecar in tasks], "human_repeat": 1, "episodes": entries,
+    }
+    manifest_bytes = (json.dumps(expected_manifest, indent=1) + "\n").encode()
+    expected_tasks = {
+        "format_version": 1, "created": created, "task": "sort",
+        "source": {"folder": str(dataset.resolve()), "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest()},
+        "episodes": labels,
+    }
+    assert (dataset / "manifest.json").read_bytes() == manifest_bytes
+    assert (merged / "tasks.json").read_bytes() == (json.dumps(expected_tasks, indent=1) + "\n").encode()
+    assert {path.name for path in merged.iterdir()} == {"dataset", "tasks.json"}
+    assert {path.name for path in dataset.iterdir()} == {"manifest.json", *(entry["file"] for entry in entries)}
+
+
 def _assert_failed(capsys, out, *mentions):
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -146,6 +209,31 @@ def _assert_failed(capsys, out, *mentions):
     assert line.startswith("FAIL: ")
     assert all(str(mention) in line for mention in mentions)
     assert not out.exists()
+
+
+@pytest.mark.parametrize(("tray", "message"), [("right", "no scripted episodes"), ("outside", "unknown")])
+def test_merge_rejects_empty_or_unknown_scripted_tray(tmp_path, capsys, sources, tray, message):
+    capsys.readouterr()
+    scripted, human, _ = sources
+    out = tmp_path / "runs" / "filtered"
+    assert main(["merge", str(out), "--scripted", str(scripted), "--human", str(human), "--scripted-tray", tray]) == 1
+    _assert_failed(capsys, out, tray, message)
+
+
+def test_merge_rejects_invalid_sentence_before_filtering(tmp_path, capsys, sources):
+    capsys.readouterr()
+    scripted, human, _ = sources
+    malformed = new_run_folder(tmp_path / "runs", "broken-labels")
+    tasks = _json(scripted / "tasks.json")
+    entry = tasks["episodes"][0]
+    entry["sentence"] = "Put the green cube on the table."
+    sidecar = malformed / "tasks.json"
+    sidecar.write_text(json.dumps(tasks))
+
+    out = tmp_path / "runs" / "filtered"
+    assert main(["merge", str(out), "--scripted", str(malformed), "--human", str(human),
+                 "--scripted-tray", "middle"]) == 1
+    _assert_failed(capsys, out, sidecar, entry["file"], "invalid sorting task or sentence")
 
 
 def test_label_reports_all_seed_pose_disagreements(tmp_path, capsys, human_episodes):

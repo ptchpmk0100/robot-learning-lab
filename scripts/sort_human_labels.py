@@ -3,12 +3,13 @@
   label DATASET_DIR [--runs-dir runs]
       Write tasks.json in a new sort-human-labels run. DATASET_DIR is the
       recorder's dataset directory (the directory with manifest.json).
-  merge OUT --scripted DIR --human DIR [--human-repeat N]
+  merge OUT --scripted DIR --human DIR [--human-repeat N] [--scripted-tray {left,middle,right}]
       OUT is the parent for a new sort-combined run. Pass the scripted run and
       the run printed by label, or pass dataset directories with tasks.json
       beside them. A second labelled scripted run also works as the second
       source for the scripted control. Copies are ordered scripted first,
-      followed by N full passes through the second source.
+      followed by N full passes through the second source. With --scripted-tray,
+      only first-source episodes labelled for that tray are copied.
 
 With MERGED set to the path printed by merge, export using:
 
@@ -33,7 +34,7 @@ from teleop_il.dataset import MANIFEST, _check_episode, _load_episode
 
 from rll.run_folder import new_run_folder
 from rll.seeds import HUMAN_SORT_SEEDS
-from rll.sort_scene import SortEnv, sentence_for
+from rll.sort_scene import TRAYS, SortEnv, sentence_for
 from rll.task_sentences import FORMAT_VERSION, SIDECAR
 from rll.tasks import TASKS, performs
 
@@ -181,10 +182,17 @@ def _labelled_source(folder: Path) -> tuple[dict, dict, list[tuple[Path, dict, d
     return manifest, _source(dataset, digest), files
 
 
-def merge(out: Path, scripted: Path, human: Path, repeat: int) -> Path:
+def merge(out: Path, scripted: Path, human: Path, repeat: int, *, scripted_tray: str | None = None) -> Path:
     if repeat < 1:
         raise ValueError("--human-repeat must be positive")
+    if scripted_tray is not None and scripted_tray not in TRAYS:
+        raise ValueError(f"--scripted-tray {scripted_tray!r} is unknown; choose from {', '.join(TRAYS)}")
     manifest, scripted_source, scripted_files = _labelled_source(scripted)
+    if scripted_tray is not None:
+        sentence = sentence_for(scripted_tray)
+        scripted_files = [row for row in scripted_files if row[2]["sentence"] == sentence]
+        if not scripted_files:
+            raise ValueError(f"{scripted}: no scripted episodes for the {scripted_tray} tray")
     _, human_source, human_files = _labelled_source(human)
     folder = new_run_folder(out, "sort-combined")
     dataset = folder / "dataset"
@@ -220,12 +228,14 @@ def main(argv=None) -> int:
     merge_parser.add_argument("--scripted", required=True, type=Path)
     merge_parser.add_argument("--human", required=True, type=Path)
     merge_parser.add_argument("--human-repeat", type=int, default=1)
+    merge_parser.add_argument("--scripted-tray", metavar="{" + ",".join(TRAYS) + "}",
+                              help="keep only scripted episodes labelled for this tray")
     args = parser.parse_args(argv)
     try:
         if args.command == "label":
             folder = label(args.dataset, args.runs_dir)
         else:
-            folder = merge(args.out, args.scripted, args.human, args.human_repeat)
+            folder = merge(args.out, args.scripted, args.human, args.human_repeat, scripted_tray=args.scripted_tray)
     except (OSError, TypeError, ValueError, RuntimeError) as error:
         print(f"FAIL: {' '.join(str(error).splitlines())}", file=sys.stderr)
         return 1
