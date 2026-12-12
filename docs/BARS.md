@@ -186,3 +186,13 @@ Loss ratio 0.117 (met). Closed loop on the 6 demonstration seeds: 0 of 6 at 50 a
 ## Result 2026-12-12 (evening): ACT right tray, reactive scripted + 9 human demos x3
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (34, 35, 31, 40 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 42 of 100, nulls 0 and 0.
 Bars as written: 30 to go on (met), 80 to call it working (not met). No scripted-only run exists: no claim about the human demonstrations. Commands and folders: README.
+
+## Added 2026-12-12 (evening), before the next ACT run: noisy demonstrations
+Values are chosen, not measured. Run B: the same recipe as the run above (ACT, right tray, 40000 steps, batch 8, seed 0, a checkpoint every 10000) with the 100 right-tray
+scripted demonstrations replaced by the right-tray ones of the noisy reactive recording (5 mm noise on the expert's hand target, clean actions as labels;
+`runs/20261212T163458Z-sort-demos`) and the same 9 human demonstrations repeated 3 times. Nothing else changes.
+- Checkpoint chosen on the tune seeds by `scripts/pick_checkpoint.py`; scored once on the development seeds, right tray, with the null checks.
+- The only comparison is with the 42 of 100 of the run above. Two runs of 100 episodes differ by chance by about 10 points (the 95% intervals are about 0.2 wide), so a difference
+  under 15 points is not called better or worse. One seed per run: no claim about run-to-run spread.
+- Still-stretch rule: the noisy scripted demos have none over 5 steps (0 of 300); the human demos are used as recorded.
+- Held-out seeds are not used.
