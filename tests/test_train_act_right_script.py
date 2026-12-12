@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -7,6 +8,9 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "train_act_right.sh"
 SEEDS = (9605, 9653, 9668, 9606)
+RIGHT = "Put the green cube in the right tray."
+LEFT = "Put the green cube in the left tray."
+MIDDLE = "Put the green cube in the middle tray."
 
 
 @pytest.fixture
@@ -54,7 +58,7 @@ exit "${TRAINER_EXIT:-7}"
     return run
 
 
-def write_pair(tmp_path, *, seeds=SEEDS, indices=None, malformed=False):
+def write_pair(tmp_path, *, seeds=SEEDS, indices=None, sentences=None, tasks_sentence=None, change=None):
     export = tmp_path / "explicit export"
     mix = tmp_path / "combined input"
     meta = export / "dataset" / "meta"
@@ -62,15 +66,47 @@ def write_pair(tmp_path, *, seeds=SEEDS, indices=None, malformed=False):
     mix.mkdir(parents=True)
     if indices is None:
         indices = range(len(seeds))
-    episodes = [{"episode_index": i, "seed": seed} for i, seed in zip(indices, seeds, strict=True)]
-    (meta / "rll_episodes.json").write_text("{" if malformed else json.dumps({"episodes": episodes}), encoding="utf-8")
-    (mix / "tasks.json").write_text(json.dumps({"episodes": [{"seed": seed} for seed in SEEDS]}), encoding="utf-8")
+    if sentences is None:
+        sentences = (RIGHT,) * len(SEEDS)
+    tasks = [{"seed": seed, "sentence": sentence, "sha256": hashlib.sha256(str(i).encode()).hexdigest()}
+             for i, (seed, sentence) in enumerate(zip(SEEDS, sentences, strict=True))]
+    raw_tasks = json.dumps({"episodes": tasks}).encode()
+    episodes = [task | {"episode_index": i, "seed": seed}
+                for task, i, seed in zip(tasks, indices, seeds, strict=True)]
+    sidecar = {"source": {"tasks_json_sha256": hashlib.sha256(raw_tasks).hexdigest()}, "episodes": episodes}
+    if tasks_sentence is not None:
+        tasks[0]["sentence"] = tasks_sentence
+        raw_tasks = json.dumps({"episodes": tasks}).encode()
+    if change == "sidecar sentence":
+        episodes[0]["sentence"] = LEFT
+    elif change == "archive digest":
+        episodes[0]["sha256"] = "0" * 64
+    elif change == "source digest":
+        raw_tasks += b"\n"
+    elif change == "null episodes":
+        sidecar["episodes"] = None
+    raw_sidecar = json.dumps(sidecar)
+    if change == "duplicate episodes":
+        raw_sidecar = '{"episodes": null, ' + raw_sidecar[1:]
+    elif change == "truncated JSON":
+        raw_sidecar = "{"
+    (meta / "rll_episodes.json").write_text(raw_sidecar, encoding="utf-8")
+    (mix / "tasks.json").write_bytes(raw_tasks)
     return export, mix
 
 
 def console_log(tmp_path):
     log, = (tmp_path / "runs").glob("*-sort-act-right/console.log")
     return log.read_text(encoding="utf-8")
+
+
+def assert_failure(tmp_path, completed, status, message):
+    assert completed.returncode == status, completed.stdout + completed.stderr
+    line, = completed.stderr.splitlines()
+    assert line.startswith("FAIL: ") and message in line
+    assert completed.stdout == ""
+    assert not (tmp_path / "trainer-invoked").exists()
+    assert not (tmp_path / "runs").exists()
 
 
 def test_returns_trainer_exit_and_prints_default_selection(tmp_path, launch):
@@ -98,6 +134,24 @@ def test_refuses_mismatched_export(tmp_path, launch, difference):
     assert not list((tmp_path / "runs").glob("*-sort-act-right"))
 
 
+def test_refuses_all_tray_export(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path, sentences=(LEFT, MIDDLE, RIGHT, RIGHT)))
+    assert_failure(tmp_path, completed, 2, RIGHT)
+
+
+def test_refuses_changed_tasks_sentence(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path, tasks_sentence=LEFT))
+    assert_failure(tmp_path, completed, 2, RIGHT)
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ("sidecar sentence", "sentence"), ("archive digest", "archive digest"), ("source digest", "tasks_json_sha256"),
+])
+def test_refuses_export_provenance_mismatch(tmp_path, launch, change, message):
+    completed = launch(*write_pair(tmp_path, change=change))
+    assert_failure(tmp_path, completed, 2, message)
+
+
 def test_retry_appends_to_console_log(tmp_path, launch):
     completed = launch(*write_pair(tmp_path), block_once=True)
     log = console_log(tmp_path)
@@ -113,17 +167,15 @@ def test_returns_exit_five_when_trainer_started(tmp_path, launch):
 
 
 def test_uses_explicit_skip_seeds(tmp_path, launch):
-    completed = launch(*write_pair(tmp_path), "9605")
+    completed = launch(*write_pair(tmp_path, sentences=(LEFT, RIGHT, RIGHT, RIGHT)), "9605")
     assert "--dataset.episodes=[1,2,3]\n" in console_log(tmp_path)
     assert "Selected 3 episodes" in completed.stdout
 
 
-def test_reports_malformed_export_in_one_line(tmp_path, launch):
-    completed = launch(*write_pair(tmp_path, malformed=True))
-    assert completed.returncode == 1, completed.stdout + completed.stderr
-    line, = completed.stderr.splitlines()
-    assert line.startswith("FAIL: ") and "rll_episodes.json" in line
-    assert not (tmp_path / "trainer-invoked").exists()
+@pytest.mark.parametrize("change", ["truncated JSON", "duplicate episodes", "null episodes"])
+def test_reports_malformed_export_in_one_line(tmp_path, launch, change):
+    completed = launch(*write_pair(tmp_path, change=change))
+    assert_failure(tmp_path, completed, 1, "rll_episodes.json")
 
 
 def test_requires_export_and_merge_paths(tmp_path, launch):

@@ -11,6 +11,7 @@ SKIP=${3-9653,9668}
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
 
 selection=$(env -u PYTHONPATH uv run --project "$REPO" python - "$EXP" "$MIX" "$SKIP" <<'PY'
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -21,33 +22,65 @@ def fail(message, status):
     raise SystemExit(status)
 
 
-def read_episodes(path, *, indexed=False):
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def read_metadata(path, *, indexed=False):
     try:
-        episodes = json.loads(path.read_text(encoding="utf-8"))["episodes"]
+        raw = path.read_bytes()
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        episodes = data["episodes"]
         if not isinstance(episodes, list):
             raise ValueError("expected a list of episodes")
-        rows = [(episode["episode_index"] if indexed else i, episode["seed"]) for i, episode in enumerate(episodes)]
-        if any(type(index) is not int or type(seed) is not int for index, seed in rows):
-            raise ValueError("episode indices and seeds must be integers")
-        return rows
+        rows = []
+        for i, episode in enumerate(episodes):
+            index = episode["episode_index"] if indexed else i
+            seed, sentence, digest = episode["seed"], episode["sentence"], episode["sha256"]
+            if type(index) is not int or type(seed) is not int:
+                raise ValueError("episode indices and seeds must be integers")
+            if not isinstance(sentence, str) or not isinstance(digest, str):
+                raise ValueError(f"episode {i}: expected a sentence and archive digest as strings")
+            rows.append((index, seed, sentence, digest))
+        tasks_digest = data["source"]["tasks_json_sha256"] if indexed else hashlib.sha256(raw).hexdigest()
+        if not isinstance(tasks_digest, str):
+            raise ValueError("expected source.tasks_json_sha256 as a string")
+        return rows, tasks_digest
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as err:
         fail(f"{path}: {err}", 1)
 
 
 sidecar = Path(sys.argv[1]) / "dataset/meta/rll_episodes.json"
 tasks = Path(sys.argv[2]) / "tasks.json"
-exported = read_episodes(sidecar, indexed=True)
-merged = read_episodes(tasks)
-if exported != merged:
+exported, source_digest = read_metadata(sidecar, indexed=True)
+merged, tasks_digest = read_metadata(tasks)
+if [row[:2] for row in exported] != [row[:2] for row in merged]:
     fail(f"episode order or seeds in {sidecar} do not match {tasks}", 2)
 
 try:
     skip = {int(seed) for seed in sys.argv[3].split(",")} if sys.argv[3] else set()
 except ValueError:
     fail("SKIP_SEEDS must be comma-separated integers", 2)
-selected = [str(index) for index, seed in merged if seed not in skip]
+right = "Put the green cube in the right tray."
+selected = []
+for index, seed, sentence, digest in merged:
+    if seed in skip:
+        continue
+    if sentence != right:
+        fail(f"{tasks}: episode {index} (seed {seed}) must say {right!r}", 2)
+    _, _, exported_sentence, exported_digest = exported[index]
+    if (sentence, digest) != (exported_sentence, exported_digest):
+        fail(f"episode {index}: sentence or archive digest in {sidecar} does not match {tasks}", 2)
+    selected.append(str(index))
 if not selected:
     fail("no episodes selected after applying SKIP_SEEDS", 2)
+if source_digest != tasks_digest:
+    fail(f"source.tasks_json_sha256 in {sidecar} does not match {tasks}", 2)
 print(len(selected), ",".join(selected))
 PY
 ) || exit "$?"
