@@ -54,6 +54,7 @@ def test_stored_trace_finds_the_longest_hidden_window(tmp_path, capsys):
     assert captured.out == (
         "episode 0 seed 9400 tray left: longest still run 3 (first step 1, last step 3), longest hidden run 3 (first step 1, last step 3), "
         "hidden steps 4, stored descent proxy 5\n"
+        "0 of 1 episodes have a still run longer than 5 steps in the first 7: []\n"
     )
     assert captured.err == ""
 
@@ -66,6 +67,7 @@ def test_stored_trace_reports_zero_hidden_steps_for_a_moving_arm(tmp_path, capsy
     assert captured.out == (
         "episode 0 seed 9400 tray left: longest still run none, longest hidden run 0 (first step none, last step none), "
         "hidden steps 0, stored descent proxy never\n"
+        "0 of 1 episodes have a still run longer than 5 steps in the first 4: []\n"
     )
     assert captured.err == ""
 
@@ -112,3 +114,18 @@ def test_fails_cleanly_on_a_checkpoint_without_config(tmp_path, capsys):
 
     result = run(tmp_path, "--steps", "1", "--checkpoint", str(checkpoint), part="b")
     assert "no config.json" in assert_clean_fail(result, capsys)
+
+
+def test_a_still_run_over_the_limit_is_listed_in_the_summary(tmp_path, capsys):
+    write_demo(tmp_path, [0.0] * 8 + [0.01], [0.0] * 8 + [0.01])
+
+    assert run(tmp_path, "--steps", "9") == 0
+    out = capsys.readouterr().out
+    assert "1 of 1 episodes have a still run longer than 5 steps in the first 9: ['episode 0 seed 9400 run 8']" in out
+
+
+def test_episodes_all_takes_every_episode_of_the_folder(tmp_path, capsys):
+    write_demo(tmp_path, [0.01] * 4, [0.01] * 4)
+
+    assert run(tmp_path, "--steps", "4", "--episodes", "all") == 0
+    assert capsys.readouterr().out.count("episode 0 seed 9400") == 1

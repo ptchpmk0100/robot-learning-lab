@@ -1,6 +1,6 @@
 """Check whether sorting commands advance with time while the arm is still. Diagnosis only.
 
-Part a reads stored demonstrations on the CPU.
+Part a reads stored demonstrations on the CPU (`--episodes all` takes every episode of the folder).
 
     env -u PYTHONPATH uv run python scripts/early_trace.py --part a \
         --demos runs/20261211T134605Z-sort-demos --episodes 0,100,200 --steps 100
@@ -60,7 +60,11 @@ def longest_run(mask: np.ndarray) -> tuple[int, int, int] | None:
     return int(lengths[longest]), int(starts[longest]), int(stops[longest] - 1)
 
 
+STILL_LIMIT = 5
+
+
 def report_stored(rows: list[tuple], steps: int) -> None:
+    over = []
     for index, seed, tray, qpos, _, targets in rows:
         joint_move = np.abs(np.diff(qpos[:steps + 1, :6].astype(float), axis=0)).max(axis=1)
         action_move = np.abs(np.diff(targets[:steps + 1].astype(float), axis=0)).max(axis=1)
@@ -73,9 +77,13 @@ def report_stored(rows: list[tuple], steps: int) -> None:
         descent = "never"
         if still_run:
             descent = next((k for k in range(still_run[2] + 1, steps) if changing[k]), "never")
+        if still_run and still_run[0] > STILL_LIMIT:
+            over.append((index, seed, still_run[0]))
         still_text = f"{still_run[0]} (first step {still_run[1]}, last step {still_run[2]})" if still_run else "none"
         print(f"episode {index} seed {seed} tray {tray}: longest still run {still_text}, longest hidden run {length} "
               f"(first step {first}, last step {last}), hidden steps {hidden.sum()}, stored descent proxy {descent}")
+    print(f"{len(over)} of {len(rows)} episodes have a still run longer than {STILL_LIMIT} steps in the first {steps}: "
+          f"{[f'episode {i} seed {sd} run {n}' for i, sd, n in over]}")
 
 
 def trace_policy(rows: list[tuple], steps: int, checkpoint: Path) -> None:
@@ -166,7 +174,10 @@ def main(argv=None) -> int:
                 raise ValueError(f"{args.checkpoint} has no config.json: it is not a pretrained_model folder")
             if not isinstance(json.loads(config.read_text()), dict):
                 raise ValueError(f"{config} must contain a JSON object")
-        wanted = [int(x) for x in args.episodes.split(",")]
+        if args.episodes == "all":
+            wanted = list(range(len(json.loads((args.demos / "tasks.json").read_text())["episodes"])))
+        else:
+            wanted = [int(x) for x in args.episodes.split(",")]
         if min(wanted) < 0:
             raise ValueError("episode indices must be nonnegative")
         rows = read_episodes(args.demos, wanted)
