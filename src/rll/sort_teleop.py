@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 from teleop_il.assist import AssistConfig
 from teleop_il.dataset import MANIFEST, DatasetWriter, Episode
+from teleop_il.display import Display
 from teleop_il.env import CONTROL_DT, CONTROL_HZ
 from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN
 from teleop_il.teleop import HandFrame, Teleop, TeleopConfig, TeleopOutput
@@ -111,12 +112,28 @@ def _synthetic_frames(env: ScheduledSortEnv, steps: int):
         yield HandFrame(step * CONTROL_DT, image, None, True, grip == GRIPPER_CLOSED, dx)
 
 
+class SortDisplay(Display):
+    """The foundation's window with a main camera that clears the sorting cell's wall.
+
+    The foundation's "behind the arm" camera (elevation -58, distance 0.75) looks at the sorting cell through its near
+    wall, so the lower half of the main pane was a flat grey wall. This one sits higher and further back and shows the
+    trays, the arm and all four objects (checked by rendering, see tests/test_sort_teleop.py).
+    """
+
+    MAIN_VIEW = (0.0, -68.0, 0.9, (0.20, 0.02, 0.02))      # azimuth, elevation, distance, look-at
+
+    def __init__(self, env) -> None:
+        super().__init__(env)
+        azimuth, elevation, distance, look = self.MAIN_VIEW
+        camera = self._cams["main"]
+        camera.azimuth, camera.elevation, camera.distance = azimuth, elevation, distance
+        camera.lookat[:] = look
+
+
 @contextmanager
 def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float):
     import cv2
     from teleop_il import live
-    from teleop_il.display import Display
-
     with ExitStack() as cleanup:
         try:
             tracker = live.HandTracker(model_path=live.MODEL_PATH)
@@ -126,7 +143,7 @@ def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float):
         camera = live.LatestFrameCamera(live.Camera())
         cleanup.callback(camera.close)
         live.plain_letter_keys()
-        display = Display(env)
+        display = SortDisplay(env)
         cleanup.callback(display.close)
         cleanup.callback(cv2.destroyAllWindows)
         running, last_ms = True, -1

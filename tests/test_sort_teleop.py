@@ -112,8 +112,9 @@ def test_record_d5_command_dry_run_writes_a_readable_sort_dataset(tmp_path):
 
 
 def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, monkeypatch, capsys):
-    from teleop_il import display, live
+    from teleop_il import live
 
+    from rll import sort_teleop
     from rll.sort_teleop import main
 
     closed, shown = [], []
@@ -125,7 +126,7 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
     monkeypatch.setattr(live, "LatestFrameCamera", lambda camera: camera)
     monkeypatch.setattr(live, "HandTracker", lambda **kwargs: tracker)
     monkeypatch.setattr(live, "plain_letter_keys", lambda: None)
-    monkeypatch.setattr(display, "Display", lambda env: SimpleNamespace(
+    monkeypatch.setattr(sort_teleop, "SortDisplay", lambda env: SimpleNamespace(
         compose=lambda frame, lines: shown.append(lines) or frame,
         close=lambda: closed.append("display"),
     ))
@@ -174,3 +175,23 @@ def test_record_rejects_malformed_hand_tracking_model_before_opening_camera(tmp_
     assert main(args) == 1
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 1 and err[0].startswith("FAIL: ") and str(model) in err[0]
+
+
+def test_main_view_shows_the_cell_and_is_not_half_wall():
+    import cv2
+    import numpy as np
+
+    from rll.sort_teleop import ScheduledSortEnv, SortDisplay
+
+    env = ScheduledSortEnv()
+    env.reset(4100)
+    display = SortDisplay(env)
+    try:
+        image = display._render(display._main, "main", "off")
+    finally:
+        display.close()
+    for name, part in (("top half", image[: image.shape[0] // 2]), ("bottom half", image[image.shape[0] // 2:])):
+        counts = np.unique(part.reshape(-1, 3), axis=0, return_counts=True)[1]
+        assert counts.max() / part.shape[0] / part.shape[1] < 0.6, f"{name} of the main view is mostly one flat colour"
+    green = cv2.inRange(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), (50, 120, 80), (75, 255, 255))
+    assert int((green > 0).sum()) > 100, "the green cube is not visible in the main view"
