@@ -121,3 +121,16 @@ def test_sort_blocks_share_nothing():
     for i, block in enumerate(sort_blocks):
         assert all(block.isdisjoint(other) for other in existing)
         assert all(block.isdisjoint(other) for other in sort_blocks[i + 1:])
+
+
+def test_human_sort_seeds_are_reserved_and_disjoint():
+    from rll import seeds
+
+    block = seeds.HUMAN_SORT_SEEDS
+    assert block == tuple(range(4_100, 4_200))
+    other_blocks = {name: values for name, values in vars(seeds).items()
+                    if name.isupper() and name != "HUMAN_SORT_SEEDS"}
+    other_blocks.update(FOUNDATION_TRAINING=range(2_000), FOUNDATION_DEV=DEV_SEEDS,
+                        FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
+    for name, values in other_blocks.items():
+        assert set(block).isdisjoint(values), name

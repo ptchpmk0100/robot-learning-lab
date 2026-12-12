@@ -1,0 +1,275 @@
+"""Record webcam sorting demonstrations at the scripted demo control rate.
+
+The cue is empty until a configurable control step (by default the first
+completed step) and stays visible through the end of the attempt. The cube
+layout and tray use SortEnv's seed mapping. A named-tray session selects
+seeds that already map to that tray.
+
+The assist treats a close request as permission to close once the measured
+gripper enters the sorting grasp zone. It then holds that close until the
+operator opens the gripper. The zone uses the foundation's horizontal radius
+and height limit around the sorting grasp point, and the arm stays under
+manual control throughout.
+
+``--episodes`` counts attempts and defaults to the pilot size. Completed live
+sessions reserve their attempted seeds within the output directory. Synthetic
+runs use the same seed mapping and carry a separate source label.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from teleop_il.assist import AssistConfig
+from teleop_il.dataset import MANIFEST, DatasetWriter, Episode
+from teleop_il.env import CONTROL_DT, CONTROL_HZ
+from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN
+from teleop_il.teleop import HandFrame, Teleop, TeleopConfig, TeleopOutput
+
+from rll.run_folder import new_run_folder
+from rll.seeds import HUMAN_SORT_SEEDS
+from rll.sort_expert import SortArmController, SortExpert, grasp_point
+from rll.sort_scene import TRAYS, SortEnv
+
+SORT_TELEOP_CONFIG = TeleopConfig(low=(0.03, -0.17, 0.015), high=(0.32, 0.21, 0.25))
+
+
+class ScheduledSortEnv(SortEnv):
+    """Sorting scene with a timed reveal of the seed's instruction."""
+
+    def __init__(self, *, sentence_step: int = 1) -> None:
+        if sentence_step < 0:
+            raise ValueError("sentence_step must be nonnegative")
+        self._sentence_time = sentence_step * CONTROL_DT
+        super().__init__()
+
+    def reset(self, seed: int) -> dict:
+        return super().reset(seed)
+
+    @property
+    def task(self) -> str:
+        return super().task if self.data.time + 1e-9 >= self._sentence_time else ""
+
+    def _obs(self) -> dict:
+        obs = super()._obs()
+        if not obs["task"]:
+            obs["target_tray"] = ""
+        return obs
+
+
+class SortTeleop(Teleop):
+    """Foundation hand tracking and clutch with the sorting workspace and IK."""
+
+    def __init__(self) -> None:
+        self._cfg = SORT_TELEOP_CONFIG
+        self._arm = SortArmController()
+        self.reset()
+
+
+class SortAssist:
+    """Gate the gripper close using the measured gripper and cube positions."""
+
+    def __init__(self) -> None:
+        self._zone = AssistConfig()
+        self.reset()
+
+    def reset(self) -> None:
+        self._holding = False
+        self.fired = 0
+
+    def update(self, out: TeleopOutput, *, ee: np.ndarray, cube: np.ndarray) -> TeleopOutput:
+        near = (np.linalg.norm(ee[:2] - grasp_point(cube)[:2]) < self._zone.radius_m
+                and ee[2] < self._zone.max_start_z)
+        requested = out.joint_targets[5] == GRIPPER_CLOSED
+        active = requested and near and not self._holding
+        self.fired += int(active)
+        self._holding = requested and (self._holding or near)
+        q = out.joint_targets.copy()
+        q[5] = GRIPPER_CLOSED if self._holding else GRIPPER_OPEN
+        return replace(out, joint_targets=q,
+                       info={**out.info, "assist": "active" if active else "ready" if near else "off"})
+
+
+def _synthetic_frames(env: ScheduledSortEnv, steps: int):
+    """Encode the scripted Cartesian path as clutch-relative hand frames."""
+    expert = SortExpert()
+    start = env.ee_position()
+    obs = {"cube_pose": env.cube_pose(), "target_tray": env.target_tray}
+    for step in range(steps):
+        target, grip = (start, GRIPPER_OPEN) if step == 0 else expert._waypoint(obs)
+        dx, dy, dz = target - start
+        image = np.full((21, 3), 0.5)
+        image[:, 0] += dy / SORT_TELEOP_CONFIG.gain_y
+        image[:, 1] -= dz / SORT_TELEOP_CONFIG.gain_z
+        yield HandFrame(step * CONTROL_DT, image, None, True, grip == GRIPPER_CLOSED, dx)
+
+
+@contextmanager
+def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float):
+    import cv2
+    from teleop_il import live
+    from teleop_il.display import Display
+
+    with ExitStack() as cleanup:
+        try:
+            tracker = live.HandTracker(model_path=live.MODEL_PATH)
+        except (OSError, RuntimeError, ValueError) as error:
+            raise ValueError(f"{live.MODEL_PATH}: {error}") from error
+        cleanup.callback(tracker.close)
+        camera = live.LatestFrameCamera(live.Camera())
+        cleanup.callback(camera.close)
+        live.plain_letter_keys()
+        display = Display(env)
+        cleanup.callback(display.close)
+        cleanup.callback(cv2.destroyAllWindows)
+        running, last_ms = True, -1
+
+        def frames(env, steps):
+            nonlocal running, last_ms
+            state = {"engaged": False, "key_closed": False, "forward": 0.0}
+            start = time.monotonic()
+            deadline = start + attempt_secs
+            for step in range(steps):
+                time.sleep(max(0.0, start + step * CONTROL_DT - time.monotonic()))
+                if time.monotonic() >= deadline:
+                    return
+                ok, image = camera.read()
+                now = time.monotonic()
+                last_ms = max(last_ms + 1, int(now * 1000))
+                result = tracker.detect(image, last_ms) if ok else None
+                lines = [env.task, f"{max(0.0, deadline - now):.1f} s left",
+                         "SPACE clutch  G gripper  W/S forward/back  Q quit",
+                         "Clutch engaged" if state["engaged"] else "Clutch released",
+                         "Close requested" if state["key_closed"] else "Gripper open"]
+                cv2.imshow("Sort teleop", display.compose(image if ok else None, lines))
+                key = cv2.waitKey(1) & 0xFF
+                if key not in (ord("r"), ord("R"), ord("n"), ord("N")):
+                    running = live.apply_key(key, state, None)
+                if not running or time.monotonic() >= deadline:
+                    return
+                t = step * CONTROL_DT
+                if result is None:
+                    yield HandFrame(t, None, None, state["engaged"], state["key_closed"], state["forward"])
+                else:
+                    yield live.landmarks_to_frame(t, result, state["engaged"], state["key_closed"], state["forward"])
+
+        yield frames, lambda: running
+
+
+def _teleop_outputs(env, teleop, assist, frames):
+    for frame in frames:
+        out = teleop.update(frame)
+        yield assist.update(out, ee=env.ee_position(), cube=env.cube_position())
+
+
+def _record_attempt(env, seed: int, outputs, source: str) -> Episode | None:
+    initial = {key: value for key, value in env.snapshot().items() if key != "target_tray"}
+    rows = []
+    for out in outputs:
+        rows.append((float(env.data.time), env.data.qpos.copy(), env.data.qvel.copy(),
+                     out.joint_targets.copy(), env.cube_pose(), out.tracking_lost,
+                     out.info.get("assist") == "active"))
+        env.step(out.joint_targets)
+        if env.success() and env.is_sorted():
+            t, qpos, qvel, actions, cube, tracking, assist = (np.array(col) for col in zip(*rows, strict=True))
+            fired = int(assist.sum())
+            return Episode(seed=seed, source=f"{source}+assist" if fired else source, success=True,
+                           flagged=out.flagged, assist_fired=fired, initial_state=initial, time=t, qpos=qpos,
+                           qvel=qvel, joint_targets=actions, cube_pose=cube, tracking_lost=tracking,
+                           assist_active=assist)
+    return None
+
+
+def _previous_seeds(out: Path) -> set[int]:
+    used = set()
+    for path in sorted(out.glob(f"*-sort-teleop/dataset/{MANIFEST}")):
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError, RecursionError) as error:
+            raise ValueError(f"{path}: {error}") from error
+        attempts = manifest.get("attempted_seeds") if isinstance(manifest, dict) else None
+        if (not isinstance(attempts, list)
+                or any(type(seed) is not int or seed not in HUMAN_SORT_SEEDS for seed in attempts)
+                or len(set(attempts)) != len(attempts)):
+            raise ValueError(f"{path}: expected a list of distinct attempted human seeds")
+        used.update(attempts)
+    return used
+
+
+def _seeds_for_tray(env: ScheduledSortEnv, tray: str, episodes: int, used: set[int]) -> list[int]:
+    seeds = []
+    for seed in HUMAN_SORT_SEEDS:
+        if seed in used:
+            continue
+        env.reset(seed)
+        if env.target_tray == tray:
+            seeds.append(seed)
+            if len(seeds) == episodes:
+                return seeds
+    raise ValueError(f"{tray} has only {len(seeds)} available human seeds for {episodes} attempts")
+
+
+def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
+    suffix = "sort-teleop-dry-run" if args.dry_run else "sort-teleop"
+    folder = new_run_folder(args.out, suffix)
+    writer = DatasetWriter(folder / "dataset")
+    teleop, assist = SortTeleop(), SortAssist()
+    source = "synthetic" if args.dry_run else "human"
+    kept = 0
+    attempted = []
+    print(f"recording to {folder}", flush=True)
+    for seed in seeds:
+        if not running():
+            break
+        attempted.append(seed)
+        env.reset(seed)
+        teleop.reset()
+        assist.reset()
+        episode = _record_attempt(env, seed, _teleop_outputs(env, teleop, assist, frames(env, steps)), source)
+        if episode is not None:
+            writer.add(episode)
+            kept += 1
+        label = "assist used" if assist.fired else "no assist"
+        print(f"seed {seed}: {'kept' if episode is not None else 'failed'} ({label})", flush=True)
+    writer.close({"task": "sort", "tray": args.tray, "dry_run": args.dry_run, "attempted_seeds": attempted})
+    print(f"kept {kept} of {len(attempted)}")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="rll.sort_teleop", description=__doc__)
+    record = parser.add_subparsers(dest="command", required=True).add_parser("record")
+    record.add_argument("--attempt-secs", required=True, type=float)
+    record.add_argument("--tray", required=True, choices=TRAYS)
+    record.add_argument("--dry-run", action="store_true", help="use synthetic hand frames")
+    record.add_argument("--out", type=Path, default=Path("runs"), help="parent of the new run folder")
+    record.add_argument("--episodes", type=int, default=5, help="number of attempts (default: %(default)s)")
+    args = parser.parse_args(argv)
+    try:
+        steps = args.attempt_secs * CONTROL_HZ
+        if not math.isfinite(steps) or steps < 1:
+            raise ValueError(f"--attempt-secs must be finite and at least {CONTROL_DT:g}")
+        if args.episodes < 1:
+            raise ValueError("--episodes must be positive")
+        used = set() if args.dry_run else _previous_seeds(args.out)
+        env = ScheduledSortEnv()
+        seeds = _seeds_for_tray(env, args.tray, args.episodes, used)
+        if args.dry_run:
+            _record(env, seeds, _synthetic_frames, int(steps), args)
+        else:
+            with _webcam_frames(env, args.attempt_secs) as (frames, running):
+                _record(env, seeds, frames, int(steps), args, running)
+    except (ImportError, OSError, ValueError, RuntimeError) as error:
+        print(f"FAIL: {' '.join(str(error).splitlines())}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

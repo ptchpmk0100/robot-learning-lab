@@ -1,0 +1,176 @@
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from teleop_il.dataset import read_dataset
+from teleop_il.env import CONTROL_DT
+from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN
+from teleop_il.teleop import HandFrame, TeleopOutput
+
+from rll.seeds import HUMAN_SORT_SEEDS, SORT_TUNE_SEEDS
+from rll.sort_expert import SortArmController, grasp_point
+from rll.sort_scene import SORT_HOME, TRAYS, SortEnv
+
+
+def test_seeded_layout_and_sentence_reveal_at_the_scheduled_step():
+    from rll.sort_teleop import ScheduledSortEnv
+
+    seed = HUMAN_SORT_SEEDS[0]
+    reference = SortEnv().reset(seed)
+    env = ScheduledSortEnv(sentence_step=2)
+    obs = env.reset(seed)
+    np.testing.assert_array_equal(obs["cube_pose"], reference["cube_pose"])
+    assert obs["task"] == obs["target_tray"] == ""
+    obs = env.step(SORT_HOME)
+    assert obs["time"] == pytest.approx(CONTROL_DT)
+    assert obs["task"] == obs["target_tray"] == ""
+    obs = env.step(SORT_HOME)
+    assert (obs["task"], obs["target_tray"]) == (reference["task"], reference["target_tray"])
+    assert env.step(SORT_HOME)["task"] == reference["task"]
+    assert env.reset(seed)["task"] == ""
+
+
+@pytest.mark.parametrize("tray", TRAYS)
+def test_ghost_reaches_each_tray_goal_through_hand_frames(tray):
+    from rll.sort_teleop import SortTeleop
+
+    env = SortEnv()
+    env.reset(SORT_TUNE_SEEDS[0], tray=tray)
+    teleop = SortTeleop()
+    start = SortArmController().home_position
+    goal = np.array([*TRAYS[tray].center_xy, 0.06])
+    dx, dy, dz = goal - start
+    for step in range(300):
+        fraction = min(step / 120, 1)
+        landmarks = np.full((21, 3), 0.5)
+        landmarks[0, :2] += fraction * np.array([dy / 0.6, -dz / 0.5])
+        out = teleop.update(HandFrame(step * CONTROL_DT, landmarks, None, True, forward_m=fraction * dx))
+        assert out.joint_targets.shape == (6,)
+        env.step(out.joint_targets)
+
+    error_mm = 1_000 * np.linalg.norm(env.ee_position() - goal)
+    print(f"{tray} ghost goal error {error_mm:.3f} mm")
+    assert error_mm <= 20, f"{tray} ghost goal error {error_mm:.3f} mm"
+
+
+def test_assist_closes_only_on_request_in_the_zone_and_preserves_arm_targets():
+    from rll.sort_teleop import SortAssist
+
+    assist = SortAssist()
+    cube = np.array([0.24, -0.15, 0.02])
+    near, far = grasp_point(cube), grasp_point(cube) + [0.08, 0.0, 0.0]
+    open_action = TeleopOutput(np.array([*SORT_HOME[:5], GRIPPER_OPEN]), True, False, False)
+    close_action = TeleopOutput(np.array([*SORT_HOME[:5], GRIPPER_CLOSED]), True, False, False)
+
+    assert assist.update(open_action, ee=near, cube=cube).joint_targets[5] == GRIPPER_OPEN
+    assert assist.update(close_action, ee=far, cube=cube).joint_targets[5] == GRIPPER_OPEN
+    assert assist.fired == 0
+    out = assist.update(close_action, ee=near, cube=cube)
+    np.testing.assert_array_equal(out.joint_targets, close_action.joint_targets)
+    assert out.info["assist"] == "active"
+    assert assist.update(close_action, ee=far, cube=cube).joint_targets[5] == GRIPPER_CLOSED
+    assert assist.fired == 1
+    assert assist.update(open_action, ee=far, cube=cube).joint_targets[5] == GRIPPER_OPEN
+    assist.reset()
+    assert assist.fired == 0
+
+
+def test_record_d5_command_dry_run_writes_a_readable_sort_dataset(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-m", "rll.sort_teleop", "record", "--attempt-secs", "20", "--tray", "left", "--dry-run"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    (run,) = (tmp_path / "runs").iterdir()
+    dataset = read_dataset(run / "dataset")
+    assert dataset.episodes
+    assert dataset.manifest["tray"] == "left"
+    assert result.stdout.splitlines()[-1] == f"kept {len(dataset.episodes)} of 5"
+    for entry, episode in zip(dataset.manifest["episodes"], dataset.episodes, strict=True):
+        assert episode.seed in HUMAN_SORT_SEEDS
+        assert episode.success
+        assert episode.source == "synthetic+assist"
+        assert episode.assist_fired > 0
+        assert episode.assist_active.any()
+        assert f"seed {episode.seed}: kept (assist used)" in result.stdout
+        np.testing.assert_allclose(np.diff(episode.time), CONTROL_DT)
+        with np.load(run / "dataset" / entry["file"], allow_pickle=False) as archive:
+            assert set(archive.files) == {
+                "time", "qpos", "qvel", "joint_targets", "cube_pose", "tracking_lost", "assist_active",
+                "seed", "source", "success", "flagged", "assist_fired", "init_time", "init_qpos",
+                "init_qvel", "init_ctrl", "init_qacc_warmstart", "init_hold_steps", "init_succeeded",
+            }
+        env = SortEnv()
+        obs = env.reset(episode.seed)
+        assert obs["target_tray"] == "left"
+        env.restore({**episode.initial_state, "target_tray": "left"})
+        for action in episode.joint_targets:
+            env.step(action)
+        assert env.success() and env.is_sorted()
+
+
+def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, monkeypatch, capsys):
+    from teleop_il import display, live
+
+    from rll.sort_teleop import main
+
+    closed, shown = [], []
+    image = np.zeros((2, 2, 3), dtype=np.uint8)
+    camera = SimpleNamespace(read=lambda: (True, image), close=lambda: closed.append("camera"))
+    tracker = SimpleNamespace(detect=lambda frame, ms: SimpleNamespace(hand_landmarks=[]),
+                              close=lambda: closed.append("tracker"))
+    monkeypatch.setattr(live, "Camera", lambda: camera)
+    monkeypatch.setattr(live, "LatestFrameCamera", lambda camera: camera)
+    monkeypatch.setattr(live, "HandTracker", lambda **kwargs: tracker)
+    monkeypatch.setattr(live, "plain_letter_keys", lambda: None)
+    monkeypatch.setattr(display, "Display", lambda env: SimpleNamespace(
+        compose=lambda frame, lines: shown.append(lines) or frame,
+        close=lambda: closed.append("display"),
+    ))
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(
+        waitKey=lambda ms: -1, imshow=lambda title, frame: None,
+        destroyAllWindows=lambda: closed.append("window"),
+    ))
+    args = ["record", "--attempt-secs", "0.15", "--tray", "left", "--out", str(tmp_path), "--episodes", "1"]
+    assert main(args) == 0
+    assert main(args) == 0
+    datasets = [read_dataset(run / "dataset") for run in tmp_path.iterdir()]
+    assert len(datasets) == 2 and all(not data.episodes for data in datasets)
+    assert len({data.manifest["attempted_seeds"][0] for data in datasets}) == 2
+    assert shown and shown[0][0] == ""
+    assert any("left tray" in lines[0].lower() for lines in shown)
+    assert closed == ["window", "display", "camera", "tracker"] * 2
+    assert capsys.readouterr().out.splitlines()[-1] == "kept 0 of 1"
+
+
+@pytest.mark.parametrize("contents", ["{", "[]", "{}", '{"attempted_seeds": [null]}',
+                                      '{"attempted_seeds": [[4100]]}', '{"attempted_seeds": [9900]}'])
+def test_record_rejects_malformed_prior_seed_manifest(tmp_path, capsys, contents):
+    from rll.sort_teleop import main
+
+    old_dataset = tmp_path / "existing-sort-teleop" / "dataset"
+    old_dataset.mkdir(parents=True)
+    manifest = old_dataset / "manifest.json"
+    manifest.write_text(contents)
+    args = ["record", "--attempt-secs", "20", "--tray", "left", "--out", str(tmp_path)]
+    assert main(args) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1 and err[0].startswith("FAIL: ") and str(manifest) in err[0]
+    assert list(tmp_path.iterdir()) == [old_dataset.parent]
+
+
+def test_record_rejects_malformed_hand_tracking_model_before_opening_camera(tmp_path, monkeypatch, capsys):
+    from teleop_il import live
+
+    from rll.sort_teleop import main
+
+    model = tmp_path / "invalid.task"
+    model.write_bytes(b"malformed task file")
+    monkeypatch.setattr(live, "MODEL_PATH", model)
+    monkeypatch.setattr(live, "Camera", lambda: pytest.fail("camera must stay closed"))
+    args = ["record", "--attempt-secs", "20", "--tray", "left", "--out", str(tmp_path / "runs")]
+    assert main(args) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1 and err[0].startswith("FAIL: ") and str(model) in err[0]

@@ -5,6 +5,7 @@ HELD_OUT_V2: tuple[int, ...] = tuple(range(30_000, 30_100))   # named checkpoint
 CONDITION_COPY_SEEDS: tuple[int, ...] = tuple(range(2_000, 3_000))   # copies under conditions (B2); below 10000, training only
 RECOVERY_COPY_SEEDS: tuple[int, ...] = tuple(range(3_000, 4_000))    # recovery copies (B2); the old copies used 1000-1999
 ESTIMATOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(4_000, 4_100))   # E1: where the camera estimator's settings are chosen; below 10000
+HUMAN_SORT_SEEDS: tuple[int, ...] = tuple(range(4_100, 4_200))  # human sorting demonstrations
 PLACE_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_000, 5_100))   # G1: scripted-expert place demos and expert tuning; below 10000
 REACH_TRAIN_SEEDS: tuple[int, ...] = tuple(range(6_000, 7_000))   # H1: episode seeds (targets) of PPO training; below 10000
 SAFETY_TUNE_SEEDS: tuple[int, ...] = tuple(range(7_000, 7_100))     # J1: where the safety-filter margins are chosen
