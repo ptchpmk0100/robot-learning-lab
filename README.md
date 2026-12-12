@@ -1722,8 +1722,29 @@ verified (`env -u PYTHONPATH -u VIRTUAL_ENV uv run --offline --project tools/ler
 In closed loop on development seeds 60000-60099 it **sorts 13/100 (95% interval 0.08-0.21), below the go-on mark of 30/100**; the cube ended in
 no tray in 87 episodes, and do-nothing and random get 0/100 and 0/100 on the same seeds,
 verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run --offline python -m rll.sort_harness score --policy lerobot-cuda:runs/20261211T160047Z-sort-act-left/sort-left_act_100-train/checkpoints/020000/pretrained_model --tray left --seeds dev --video 60000,60001`, exit 0; folder `runs/20261211T184226Z-sort-harness`).
-In the recorded video of seed 60000 the arm reaches the cube, then returns upright and the cube stays on the table. Stopped at the closed-loop stage;
-the cause is not yet known.
+In the recorded video of seed 60000 the arm reaches the cube, then returns upright and the cube stays on the table. Changing how many actions run
+per prediction did not help on the tuning seeds 9900-9919 (left tray, trials that cannot pass): 4/20 as trained (100 actions), 1/20 with 20, 0/20 with 5,
+and 1/20 with temporal ensembling, claim (`runs/20261211T184733Z-sort-harness`, `...184937Z...`, `...185207Z...`, `...185742Z...`, field `trays[0].successes` of each `result.json`).
+The cause is not yet known.
+
+**Memorize test: SmolVLA on six training demonstrations (two per tray), it fails.** Before spending free GPU hours on a full run, the policy is
+trained on six demonstrations (episodes 0, 1, 100, 101, 200, 201) and must reproduce them. The bar, from `docs/BARS.md`: last loss below 20% of the loss at step 100,
+frame check below 0.2 on each tray, and 5 of the 6 demonstration starts sorted in closed loop. Two runs on the laptop GTX 1650, batch 8 (peak 2.9 GB of the 4 GB), both exit 0:
+
+| run | steps, learning rate | loss at step 100 to last | frame check left / middle / right (limit 0.2) | closed loop on the 6 starts |
+|---|---|---|---|---|
+| `runs/20261211T190500Z-sort-memorize-train` | 1000, decaying | 0.427 to 0.064 | 0.168 / 0.180 / 0.174 | 0/6 |
+| `runs/20261211T203332Z-sort-memorize-train-3000-constlr` | 3000, constant 1e-4 | 0.450 to 0.070 | 0.144 / 0.133 / 0.136 | 0/6 |
+
+The loss clause and the frame-check clause pass; the closed-loop clause fails twice, so the full run is not started. Commands, each read from its own output folder:
+losses from `sort_memorize_2.log` in each run folder, verified (`env -u PYTHONPATH -u VIRTUAL_ENV uv run --offline --project tools/lerobot_check python tools/smolvla_summary.py runs/20261211T190500Z-sort-memorize-train --expect sort_memorize_2 --data runs/20261211T134612Z-lerobot-export/dataset`, exit 0);
+frame checks `runs/20261211T202505Z-frame-check` and `runs/20261212T012523Z-frame-check`, verified (`env -u PYTHONPATH -u VIRTUAL_ENV uv run --offline --project tools/lerobot_check python tools/frame_check.py --dataset runs/20261211T134612Z-lerobot-export/dataset --device cuda --checkpoint s=<run>/sort_memorize_2-train/checkpoints/<step>/pretrained_model --episodes 0,1,100,101,200,201 --bar 0.2`, exit 0);
+closed loop, one tray at a time with the demonstration seeds 9400, 9401 (left), 9507, 9508 (middle), 9611, 9612 (right), a diagnosis that cannot pass, verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.sort_harness score --policy lerobot-cuda:<run>/sort_memorize_2-train/checkpoints/<step>/pretrained_model --tray left --seeds list:9400,9401`, exit 1 by design; folders `runs/20261211T202820Z-sort-harness`, `...202907Z...`, `...202957Z...` for the first run and `runs/20261212T012739Z-sort-harness`, `...012818Z...`, `...012857Z...` for the second; every episode ended in no tray, null checks passed).
+
+What was ruled out, and what was not:
+- **The feed.** For seed 9400 the harness's render of the first frame has the same sentence and joints as the stored frame, its pixels differ by at most 1 of 255, and the policy's first 20 actions differ by 0.0008 between the two, verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/feed_render_first.py --seed 9400 --tray left --out runs/20261211T204500Z-feed-check/first9400.npz`, exit 0, then `env -u PYTHONPATH -u VIRTUAL_ENV uv run --offline --project tools/lerobot_check python scripts/feed_compare.py --checkpoint runs/20261211T203332Z-sort-memorize-train-3000-constlr/sort_memorize_2-train/checkpoints/003000/pretrained_model --dataset runs/20261211T134612Z-lerobot-export/dataset --episode 0 --rendered runs/20261211T204500Z-feed-check/first9400.npz`, exit 0). One seed and the first frame only.
+- **The stored actions.** Replayed in the simulator, the stored actions of episodes 0, 100 and 200 sort the cube, as float64 and as float32, verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/replay_stored_actions.py --demos runs/20261211T134605Z-sort-demos --episodes 0,100,200`, exit 0).
+- **Not ruled out:** the policy fits the stored frames (error 0.10 against the demonstration over the first 20 actions) but is not precise enough to grasp, or it drifts once its own states differ from the demonstrations. A longer run with a constant learning rate did not lower the loss (0.064 to 0.070), so more steps of this recipe is not the answer. Nothing here shows which of the two it is.
 
 **What went wrong on the way:**
 - The first expert scored 96, 94 and 89 on the tuning seeds (left, middle, right): a straight carry ran at the edge of the arm's
