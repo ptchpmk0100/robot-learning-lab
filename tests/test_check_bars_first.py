@@ -205,3 +205,69 @@ def test_missing_runs_folder_is_a_fail(repo):
     r = subprocess.run([sys.executable, str(TOOL), str(path), "--repo", str(repo), "--runs-dir", str(repo / "gone")],
                        check=False, capture_output=True, text=True)
     _clean_fail(r)
+
+
+# --- the sorting scene: its scores carry no "cells", and its bars were added later than the first bars file -----------------
+SORT_MARK = "before any policy is trained on the sorting scene"
+SORT_DATE = "2026-12-11T12:00:00+00:00"
+
+
+def commit_sorting_bars(repo: Path, date: str = SORT_DATE) -> None:
+    path = repo / "BARS.md"
+    path.write_text(path.read_text() + f"\n## Added 2026-12-11, {SORT_MARK}: bars for sorting\n\n- M, memorize.\n")
+    git(repo, "add", "BARS.md")
+    git(repo, "commit", "-q", "-m", "sorting bars", date=date)
+
+
+def sort_folder(repo: Path, stamp: str, policy="lerobot-cuda:runs/x/pretrained_model") -> Path:
+    folder = repo / "runs" / f"{stamp}-sort-harness"
+    folder.mkdir()
+    (folder / "result.json").write_text(json.dumps({"task": "sort", "policy": policy, "trays": [], "passed": True}))
+    return folder
+
+
+def test_a_sorting_score_before_the_sorting_bars_fails_and_names_it(repo):
+    path = commit_bars(repo)
+    commit_sorting_bars(repo)
+    sort_folder(repo, "20261211T100000Z")          # after the first bars file, before the sorting bars
+    r = run(repo, path)
+    assert r.returncode == 1 and "20261211T100000Z-sort-harness" in r.stdout and "sorting" in r.stdout
+
+
+def test_a_sorting_score_after_the_sorting_bars_passes_and_is_counted(repo):
+    path = commit_bars(repo)
+    commit_sorting_bars(repo)
+    sort_folder(repo, "20261211T140000Z")
+    r = run(repo, path)
+    assert r.returncode == 0 and "1 trained-policy scoring folder" in r.stdout
+
+
+def test_a_sorting_score_of_a_built_in_policy_before_the_sorting_bars_is_fine(repo):
+    path = commit_bars(repo)
+    commit_sorting_bars(repo)
+    sort_folder(repo, "20261211T100000Z", policy="do-nothing")
+    assert run(repo, path).returncode == 0
+
+
+def test_a_sorting_score_when_no_sorting_bars_were_committed_fails(repo):
+    path = commit_bars(repo)
+    sort_folder(repo, "20261211T140000Z")
+    r = run(repo, path)
+    assert r.returncode == 1 and "sorting" in r.stdout and "Traceback" not in r.stderr
+
+
+def test_a_sorting_result_whose_policy_is_not_text_fails(repo):
+    path = commit_bars(repo)
+    commit_sorting_bars(repo)
+    sort_folder(repo, "20261211T140000Z", policy=["lerobot"])
+    r = run(repo, path)
+    assert r.returncode == 1 and r.stdout.startswith("FAIL") and "Traceback" not in r.stderr
+
+
+def test_sorting_bars_edited_later_keep_their_first_date(repo):
+    path = commit_bars(repo)
+    commit_sorting_bars(repo)
+    path.write_text(path.read_text() + "\nlater edit\n")
+    git(repo, "commit", "-qam", "edit", date="2026-12-12T12:00:00+00:00")
+    sort_folder(repo, "20261211T140000Z")
+    assert run(repo, path).returncode == 0

@@ -1692,7 +1692,7 @@ it prints FAIL and exits 1.
 
 A second workcell for a task that needs the sentence: **"Put the green cube in the left / middle / right tray."** The green cube
 starts in a source tray with four other objects (red cube, yellow cylinder, orange cup, blue block) that are there to be ignored.
-**No trained policy has a result on this scene yet.** Everything below is the scene, the scripted expert and the demos.
+**One trained policy has a result on this scene, and it missed the go-on mark** (ACT, left tray only, see below). The rest is the scene, the scripted expert and the demos.
 
 - **Cameras:** a front and a wrist camera, 240 by 320 each ([sort_scene.py](src/rll/sort_scene.py)).
 - **Success**, from simulator state: the cube inside the named tray, at rest and not touching the robot, for 1 s; 400 steps
@@ -1714,6 +1714,16 @@ verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/sort_null_check
 verified (`env -u PYTHONPATH uv run python -m rll.task_sentences check runs/20261211T134605Z-sort-demos/tasks.json`, exit 0) and
 verified (`cat runs/20261211T134612Z-lerobot-export/dataset/meta/info.json`, exit 0). Only successful episodes are kept, and
 `runs/` is not committed.
+
+**First trained policy: ACT on the left tray only (a pipeline check, no language claim).** Trained on the 100 left-tray demos, 20000 steps,
+batch 8, on the laptop GTX 1650 in 2.5 h, claim (`runs/20261211T160047Z-sort-act-left/sort-left_act_100.json`, exit 0). Offline it passes the
+learning mark: error over the hold-still baseline is 0.082 on the left tray (limit 0.5),
+verified (`env -u PYTHONPATH -u VIRTUAL_ENV uv run --offline --project tools/lerobot_check python tools/frame_check.py --dataset runs/20261211T134612Z-lerobot-export/dataset --checkpoint act=runs/20261211T160047Z-sort-act-left/sort-left_act_100-train/checkpoints/020000/pretrained_model --device cuda --trays left`, exit 0).
+In closed loop on development seeds 60000-60099 it **sorts 13/100 (95% interval 0.08-0.21), below the go-on mark of 30/100**; the cube ended in
+no tray in 87 episodes, and do-nothing and random get 0/100 and 0/100 on the same seeds,
+verified (`env -u PYTHONPATH MUJOCO_GL=egl uv run --offline python -m rll.sort_harness score --policy lerobot-cuda:runs/20261211T160047Z-sort-act-left/sort-left_act_100-train/checkpoints/020000/pretrained_model --tray left --seeds dev --video 60000,60001`, exit 0; folder `runs/20261211T184226Z-sort-harness`).
+In the recorded video of seed 60000 the arm reaches the cube, then returns upright and the cube stays on the table. Stopped at the closed-loop stage;
+the cause is not yet known.
 
 **What went wrong on the way:**
 - The first expert scored 96, 94 and 89 on the tuning seeds (left, middle, right): a straight carry ran at the edge of the arm's
