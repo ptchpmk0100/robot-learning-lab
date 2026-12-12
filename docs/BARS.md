@@ -196,3 +196,8 @@ scripted demonstrations replaced by the right-tray ones of the noisy reactive re
   under 15 points is not called better or worse. One seed per run: no claim about run-to-run spread.
 - Still-stretch rule: the noisy scripted demos have none over 5 steps (0 of 300); the human demos are used as recorded.
 - Held-out seeds are not used.
+
+## Note 2026-12-12 (evening): scoring is not reproducible run to run
+The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
+found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
+change any bar already written; it makes a score near a bar (30, 80) uncertain by that much.
