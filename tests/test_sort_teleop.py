@@ -122,7 +122,8 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
     camera = SimpleNamespace(read=lambda: (True, image), close=lambda: closed.append("camera"))
     tracker = SimpleNamespace(detect=lambda frame, ms: SimpleNamespace(hand_landmarks=[]),
                               close=lambda: closed.append("tracker"))
-    monkeypatch.setattr(live, "Camera", lambda: camera)
+    asked = {}
+    monkeypatch.setattr(live, "Camera", lambda **kwargs: asked.update(kwargs) or camera)
     monkeypatch.setattr(live, "LatestFrameCamera", lambda camera: camera)
     monkeypatch.setattr(live, "HandTracker", lambda **kwargs: tracker)
     monkeypatch.setattr(live, "plain_letter_keys", lambda: None)
@@ -134,8 +135,10 @@ def test_live_attempts_use_hand_tracking_and_resume_on_fresh_seeds(tmp_path, mon
         waitKey=lambda ms: -1, imshow=lambda title, frame: None,
         destroyAllWindows=lambda: closed.append("window"),
     ))
-    args = ["record", "--attempt-secs", "0.15", "--tray", "left", "--out", str(tmp_path), "--episodes", "1"]
+    args = ["record", "--attempt-secs", "0.15", "--tray", "left", "--out", str(tmp_path), "--episodes", "1",
+            "--camera-size", "1280x720", "--camera-device", "2"]
     assert main(args) == 0
+    assert asked == {"device": 2, "width": 1280, "height": 720}
     assert main(args) == 0
     datasets = [read_dataset(run / "dataset") for run in tmp_path.iterdir()]
     assert len(datasets) == 2 and all(not data.episodes for data in datasets)
@@ -290,3 +293,14 @@ def test_a_failed_attempt_says_how_high_the_cube_got_and_how_far_from_the_tray(t
     assert "not sorted after 10 steps: cube highest" in out
     assert "mm from the left tray centre" in out
     assert out.splitlines()[-1] == "kept 0 of 1"
+
+
+@pytest.mark.parametrize("size", ["1280", "axb", "10x10", "1280x720x3", "99999x720"])
+def test_a_bad_camera_size_fails_in_one_line(tmp_path, capsys, size):
+    from rll import sort_teleop
+
+    code = sort_teleop.main(["record", "--attempt-secs", "5", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                             "--camera-size", size])
+    captured = capsys.readouterr()
+    assert code == 1 and captured.out == ""
+    assert len(captured.err.splitlines()) == 1 and captured.err.startswith("FAIL:")

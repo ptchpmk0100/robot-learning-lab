@@ -131,7 +131,7 @@ class SortDisplay(Display):
 
 
 @contextmanager
-def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float):
+def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float, device: int = 0, size: tuple[int, int] = (640, 480)):
     import cv2
     from teleop_il import live
     with ExitStack() as cleanup:
@@ -140,7 +140,7 @@ def _webcam_frames(env: ScheduledSortEnv, attempt_secs: float):
         except (OSError, RuntimeError, ValueError) as error:
             raise ValueError(f"{live.MODEL_PATH}: {error}") from error
         cleanup.callback(tracker.close)
-        camera = live.LatestFrameCamera(live.Camera())
+        camera = live.LatestFrameCamera(live.Camera(device=device, width=size[0], height=size[1]))
         cleanup.callback(camera.close)
         live.plain_letter_keys()
         display = SortDisplay(env)
@@ -274,6 +274,13 @@ def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
     print(f"kept {kept} of {len(attempted)}")
 
 
+def _parse_size(text: str) -> tuple[int, int]:
+    parts = text.lower().split("x")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts) or not all(160 <= int(part) <= 4096 for part in parts):
+        raise ValueError(f"--camera-size must look like 1280x720 (each side 160 to 4096), got {text!r}")
+    return int(parts[0]), int(parts[1])
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="rll.sort_teleop", description=__doc__)
     record = parser.add_subparsers(dest="command", required=True).add_parser("record")
@@ -285,12 +292,17 @@ def main(argv=None) -> int:
                         help="multiply the hand-to-arm gains (sideways and up): a smaller hand movement covers the workspace")
     record.add_argument("--drop-lost-tracking", action="store_true",
                         help="drop attempts where the hand was out of view for more than 0.3 s while the clutch was engaged")
+    record.add_argument("--camera-device", type=int, default=0, help="webcam number, /dev/videoN (default: %(default)s)")
+    record.add_argument("--camera-size", default="640x480", help="webcam picture size WxH; a larger size can show more of the room")
     record.add_argument("--episodes", type=int, default=5, help="number of attempts (default: %(default)s)")
     args = parser.parse_args(argv)
     try:
         steps = args.attempt_secs * CONTROL_HZ
         if not math.isfinite(steps) or steps < 1:
             raise ValueError(f"--attempt-secs must be finite and at least {CONTROL_DT:g}")
+        args.camera_size = _parse_size(args.camera_size)
+        if args.camera_device < 0:
+            raise ValueError("--camera-device must not be negative")
         if not math.isfinite(args.gain_scale) or not 0.5 <= args.gain_scale <= 4.0:
             raise ValueError("--gain-scale must be between 0.5 and 4")
         if args.episodes < 1:
@@ -301,7 +313,7 @@ def main(argv=None) -> int:
         if args.dry_run:
             _record(env, seeds, _synthetic_frames, int(steps), args)
         else:
-            with _webcam_frames(env, args.attempt_secs) as (frames, running):
+            with _webcam_frames(env, args.attempt_secs, args.camera_device, args.camera_size) as (frames, running):
                 _record(env, seeds, frames, int(steps), args, running)
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         print(f"FAIL: {' '.join(str(error).splitlines())}", file=sys.stderr)
