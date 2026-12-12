@@ -1,0 +1,120 @@
+"""Choose a training checkpoint from single-tray sorting tune scores."""
+
+import argparse
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from rll.gate import null_verdict
+from rll.run_folder import new_run_folder
+from rll.seeds import SORT_TUNE_SEEDS
+from rll.sort_scene import TRAYS
+
+RULE = "Choose the checkpoint with the most successes on the tune seeds. Break ties by choosing the earlier step."
+
+
+@dataclass(frozen=True)
+class Score:
+    folder: str
+    sha256: str
+    step: int
+    successes: int
+    n: int
+    ci: tuple[float, float]
+
+
+def checkpoint(policy: str) -> tuple[str, int]:
+    if not isinstance(policy, str):
+        raise TypeError("the policy must name a checkpoint path")
+    path = policy.removeprefix("lerobot:").removeprefix("lerobot-cuda:").rstrip("/")
+    run, _, tail = path.rpartition("/checkpoints/")
+    step = tail.removesuffix("/pretrained_model")
+    if step == "last":
+        raise ValueError("checkpoint 'last' is ambiguous; use the numbered checkpoint folder")
+    if not run or not step.isascii() or not step.isdecimal():
+        raise ValueError("the policy must name a numbered checkpoint folder under a training run")
+    return run, int(step)
+
+
+def read_score(folder: Path, tray: str) -> tuple[str, Score]:
+    path = folder / "result.json"
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        if data["task"] != "sort":
+            raise ValueError("expected a sorting result")
+        if data["trial"] is not None:
+            raise ValueError("trial runs cannot be used to choose a checkpoint")
+        seeds = data["seeds"]
+        if (data["seed_block"] != "tune" or seeds != list(SORT_TUNE_SEEDS)
+                or any(type(seed) is not int for seed in seeds)):
+            raise ValueError("expected the full sorting tune seed block")
+
+        rows = data["trays"]
+        if not isinstance(rows, list) or len(rows) != 1 or rows[0]["tray"] != tray:
+            raise ValueError(f"expected a result for the {tray} tray alone")
+        row = rows[0]
+        n, successes = row["n"], row["successes"]
+        if type(n) is not int or n != len(SORT_TUNE_SEEDS) or type(successes) is not int or not 0 <= successes <= n:
+            raise ValueError("invalid score counts for the tune seeds")
+        lo, hi = row["ci"]
+        if not (type(lo) in (int, float) and type(hi) in (int, float) and 0 <= lo <= hi <= 1):
+            raise ValueError("invalid confidence interval")
+
+        null = row["null"]
+        null_n, hold, random = null["n"], null["do_nothing"], null["random"]
+        if (type(null_n) is not int or null_n != n
+                or any(type(count) is not int or not 0 <= count <= n for count in (hold, random))):
+            raise ValueError("invalid null check counts for the tune seeds")
+        if null_verdict(n, hold, random) or data["null_problems"] != [] or data["passed"] is not True:
+            raise ValueError("the null checks must pass")
+
+        run, step = checkpoint(data["policy"])
+        return run, Score(str(folder), hashlib.sha256(raw).hexdigest(), step, successes, n, (lo, hi))
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as err:
+        raise ValueError(f"{path}: {err}") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--results", required=True, metavar="FOLDER[,FOLDER...]", help="sorting tune result folders")
+    parser.add_argument("--tray", choices=tuple(TRAYS), default="right")
+    args = parser.parse_args(argv)
+
+    try:
+        folders = [name.strip() for name in args.results.split(",")]
+        if not all(folders):
+            raise ValueError("--results needs a folder in each comma-separated entry")
+        scores = []
+        training_run = None
+        for name in folders:
+            run, score = read_score(Path(name), args.tray)
+            if training_run is not None and run != training_run:
+                raise ValueError(f"{name}: expected the same training run as {scores[0].folder}")
+            training_run = run
+            scores.append(score)
+        chosen = min(scores, key=lambda score: (-score.successes, score.step))
+        result = {"tray": args.tray, "training_run": training_run, "inputs": [asdict(score) for score in scores],
+                  "chosen_step": chosen.step, "rule": RULE}
+        output = new_run_folder(Path("runs"), "pick-checkpoint")
+        with (output / "result.json").open("x", encoding="utf-8") as stream:
+            json.dump(result, stream, indent=2)
+            stream.write("\n")
+    except (OSError, RuntimeError, ValueError) as err:
+        print("FAIL: " + " ".join(str(err).splitlines()))
+        return 1
+
+    print(f"Tune scores for the {args.tray} tray")
+    print(f"{'Step':>8}  {'Successes':>9}  95% CI")
+    for score in sorted(scores, key=lambda score: score.step):
+        successes = f"{score.successes}/{score.n}"
+        print(f"{score.step:>8}  {successes:>9}  {score.ci[0]:.2f}-{score.ci[1]:.2f}")
+    print(f"Chosen step: {chosen.step}")
+    print(f"Rule: {RULE}")
+    print(f"PASS: {output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
