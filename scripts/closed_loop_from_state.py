@@ -3,12 +3,16 @@
 Start zero uses the ordinary scene reset. Later starts restore the recorded
 positions and velocities once. The sorted step uses the demonstration's time
 index, and joint distance compares only time indices present in both runs.
+
+    env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py --checkpoint runs/20261212T113513Z-sort-memorize-reactive-train/sort_memorize_reactive-train/checkpoints/last/pretrained_model --demos runs/20261212T112022Z-sort-demos --episodes 0,2,4 --starts 0,20,40,60,80,100 --device cpu
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile
 from zlib import error as ZlibError
@@ -77,7 +81,13 @@ def _read_demos(folder: Path, episodes: list[int], starts: list[int], env) -> li
             raise ValueError(f"episode {episode} has no valid dataset filename")
         path = folder / "dataset" / filename
         try:
-            with np.load(path, allow_pickle=False) as arrays:
+            archive = path.read_bytes()
+            if hashlib.sha256(archive).hexdigest() != entry.get("sha256"):
+                raise ValueError("archive sha256 does not match tasks.json")
+            with np.load(BytesIO(archive), allow_pickle=False) as arrays:
+                stored_seed = arrays["seed"]
+                if stored_seed.ndim != 0 or stored_seed.dtype.kind not in "iu" or int(stored_seed) != seed:
+                    raise ValueError(f"archive seed does not match tasks.json seed {seed}")
                 qpos, qvel = arrays["qpos"], arrays["qvel"]
             for name, states in (("qpos", qpos), ("qvel", qvel)):
                 expected = getattr(env.data, name).shape
@@ -170,7 +180,7 @@ def _write_result(runs_dir, args, demos, rows, checks):
 
 
 def main(argv=None, *, runs_dir=Path("runs"), env_factory=SortEnv) -> int:
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter)
     policy_group = parser.add_mutually_exclusive_group(required=True)
     policy_group.add_argument("--checkpoint")
     policy_group.add_argument("--policy", choices=["do-nothing"])

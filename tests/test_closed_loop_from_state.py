@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -93,8 +94,10 @@ def demos(tmp_path, monkeypatch):
         qvel = np.zeros((len(qpos), 12))
         qvel[:, :6] = qpos[:, :6]
         qvel[1:, -1] = 0.25
-        np.savez(dataset / filename, qpos=qpos, qvel=qvel, joint_targets=DEMO_ACTIONS)
-        entries.append({"seed": seed, "file": filename, "sentence": sentence_for(tray)})
+        path = dataset / filename
+        np.savez(path, seed=seed, qpos=qpos, qvel=qvel, joint_targets=DEMO_ACTIONS)
+        entries.append({"seed": seed, "file": filename, "sentence": sentence_for(tray),
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
     (folder / "tasks.json").write_text(json.dumps({"episodes": entries}))
     return folder, forwarded
 
@@ -222,12 +225,14 @@ def test_malformed_input_gives_one_fail_line_and_no_result(tmp_path, capsys, bad
     dataset.mkdir(parents=True)
     path = dataset / "episode.npz"
     seed = bad_input if isinstance(bad_input, int) else SORT_DEMO_SEEDS[0]
-    manifest = json.dumps({"episodes": [{"seed": seed, "file": path.name, "sentence": sentence_for("left")}]})
-    (folder / "tasks.json").write_text('{"episodes": [}' if bad_input == "manifest" else manifest)
     if bad_input == "archive":
         path.write_bytes(b"PK\x03\x04truncated")
     else:
-        np.savez(path, qpos=np.zeros((3, 6 if bad_input == "shape" else 13)), qvel=np.zeros((3, 12)))
+        np.savez(path, seed=seed, qpos=np.zeros((3, 6 if bad_input == "shape" else 13)), qvel=np.zeros((3, 12)))
+    entry = {"seed": seed, "file": path.name, "sentence": sentence_for("left"),
+             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    manifest = json.dumps({"episodes": [entry]})
+    (folder / "tasks.json").write_text('{"episodes": [}' if bad_input == "manifest" else manifest)
 
     argv = ["--policy", "do-nothing", "--demos", str(folder), "--episodes", "0", "--starts", "0"]
     if bad_input == "start":
@@ -249,3 +254,37 @@ def test_malformed_input_gives_one_fail_line_and_no_result(tmp_path, capsys, bad
     line, = out.out.splitlines()
     assert line.startswith("FAIL: ") and "DIAGNOSIS" not in line
     assert not runs.exists() and not env.resets
+
+
+@pytest.mark.parametrize("mismatch", ["seed", "sha256"])
+def test_archive_mismatch_is_rejected_before_any_episode_runs(demos, tmp_path, capsys, mismatch):
+    folder, _ = demos
+    tasks = folder / "tasks.json"
+    manifest = json.loads(tasks.read_text())
+    first, second = manifest["episodes"]
+    if mismatch == "seed":
+        second["file"], second["sha256"] = first["file"], first["sha256"]
+    else:
+        second["sha256"] = first["sha256"]
+    tasks.write_text(json.dumps(manifest))
+
+    argv = ["--policy", "do-nothing", "--demos", str(folder), "--episodes", "0,1", "--starts", "0"]
+    runs = tmp_path / "runs"
+    env = FakeEnv()
+    assert diagnostic.main(argv, runs_dir=runs, env_factory=lambda: env) == 1
+    captured = capsys.readouterr()
+    line, = captured.out.splitlines()
+    assert line.startswith("FAIL: ") and mismatch in line
+    assert captured.err == ""
+    assert not env.resets and not runs.exists()
+
+
+def test_help_includes_the_readme_invocation(capsys):
+    readme = Path(diagnostic.__file__).resolve().parents[1] / "README.md"
+    command, = (part for part in readme.read_text().split("`")
+                if part.startswith("env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py "))
+    with pytest.raises(SystemExit) as exit_info:
+        diagnostic.main(["--help"])
+
+    assert exit_info.value.code == 0
+    assert command in " ".join(capsys.readouterr().out.split())
