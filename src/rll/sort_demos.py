@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -12,8 +13,8 @@ import numpy as np
 from teleop_il.dataset import MANIFEST, DatasetWriter, Episode
 
 from rll.run_folder import new_run_folder
-from rll.seeds import SORT_DEMO_SEEDS
-from rll.sort_expert import SortExpert
+from rll.seeds import NOISY_SORT_DEMO_SEEDS, SORT_DEMO_SEEDS
+from rll.sort_expert import SortExpert, action_noise
 from rll.sort_scene import EPISODE_STEPS, TRAYS, SortEnv, sentence_for
 from rll.task_sentences import FORMAT_VERSION, check
 
@@ -22,18 +23,22 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _record(env, expert, seed: int, tray: str, max_steps: int) -> Episode:
+def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float = 0) -> Episode:
     obs = env.reset(seed, tray=tray)
     expert.reset()
     initial = {key: value for key, value in env.snapshot().items() if key != "target_tray"}
     rows = {key: [] for key in ("time", "qpos", "qvel", "joint_targets", "cube_pose")}
+    noise = action_noise(seed, noise_mm)
     for _ in range(max_steps):
         rows["time"].append(float(env.data.time))
         rows["qpos"].append(env.data.qpos.copy())
         rows["qvel"].append(env.data.qvel.copy())
         rows["cube_pose"].append(np.asarray(obs["cube_pose"], dtype=float))
-        action = np.asarray(expert(obs), dtype=float)
-        rows["joint_targets"].append(action)
+        if noise_mm:
+            label, action = expert.actions(obs, next(noise))
+        else:
+            label = action = np.asarray(expert(obs), dtype=float)
+        rows["joint_targets"].append(label)
         obs = env.step(action)
         if env.success():
             break
@@ -43,20 +48,42 @@ def _record(env, expert, seed: int, tray: str, max_steps: int) -> Episode:
                    **{key: np.asarray(value) for key, value in rows.items()})
 
 
-def main(argv=None, *, seeds=SORT_DEMO_SEEDS, env_factory=SortEnv, expert_factory=SortExpert,
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
          max_steps=EPISODE_STEPS) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    parser = argparse.ArgumentParser(prog="rll.sort_demos", description=__doc__)
+    parser = _ArgumentParser(prog="rll.sort_demos", description=__doc__)
     parser.add_argument("--per-tray", type=int, required=True)
     parser.add_argument("--runs-dir", type=Path, default=Path("runs"))
-    args = parser.parse_args(argv)
-    if args.per_tray <= 0:
-        parser.error("--per-tray must be positive")
-    if not set(seeds) <= set(SORT_DEMO_SEEDS):
-        parser.error("demonstrations are recorded only on SORT_DEMO_SEEDS")
+    parser.add_argument("--seeds", choices=("default", "noisy"), default="default")
+    parser.add_argument("--noise-mm", type=float, default=0, help="Cartesian Gaussian standard deviation, in mm")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--open-loop", action="store_true", help="use the legacy IK warm start")
+    mode.add_argument("--closed-loop", action="store_true",
+                      help="start IK from the measured joints (automatic with positive noise)")
+    try:
+        args = parser.parse_args(argv)
+        if args.per_tray <= 0:
+            parser.error("--per-tray must be positive")
+        if not math.isfinite(args.noise_mm) or args.noise_mm < 0:
+            parser.error("--noise-mm must be finite and nonnegative")
+        block, block_name = ((NOISY_SORT_DEMO_SEEDS, "NOISY_SORT_DEMO_SEEDS") if args.seeds == "noisy"
+                             else (SORT_DEMO_SEEDS, "SORT_DEMO_SEEDS"))
+        seeds = block if seeds is None else tuple(seeds)
+        if not set(seeds) <= set(block):
+            parser.error(f"demonstrations are recorded only on {block_name}")
+    except ValueError as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
 
     started = time.time()
-    env, expert = env_factory(), expert_factory()
+    closed_loop = args.closed_loop or (args.noise_mm > 0 and not args.open_loop)
+    env = env_factory()
+    expert = SortExpert(closed_loop=closed_loop) if expert_factory is None else expert_factory()
     accepted: list[tuple[str, Episode, float]] = []
     seed_iter = iter(seeds)
     for tray in TRAYS:
@@ -64,10 +91,10 @@ def main(argv=None, *, seeds=SORT_DEMO_SEEDS, env_factory=SortEnv, expert_factor
             try:
                 seed = next(seed_iter)
             except StopIteration:
-                print(f"FAIL: SORT_DEMO_SEEDS ran out before {args.per_tray} successful episodes per tray")
+                print(f"FAIL: {block_name} ran out before {args.per_tray} successful episodes per tray")
                 return 1
             episode_started = time.time()
-            episode = _record(env, expert, seed, tray, max_steps)
+            episode = _record(env, expert, seed, tray, max_steps, args.noise_mm)
             elapsed = time.time() - episode_started
             if episode.success:
                 accepted.append((tray, episode, elapsed))
@@ -96,11 +123,13 @@ def main(argv=None, *, seeds=SORT_DEMO_SEEDS, env_factory=SortEnv, expert_factor
     (folder / "run.json").write_text(json.dumps(
         {"command": ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", "-m",
                      "rll.sort_demos", *argv], "per_tray": args.per_tray, "n": len(written),
+         "seed_block": block_name, "noise_mm": args.noise_mm, "closed_loop": closed_loop,
          "seeds": [episode.seed for _, episode, _, _ in written], "episode_seconds": seconds,
          "seconds": time.time() - started, "passed": code == 0}, indent=2) + "\n")
-    timing = ", ".join(f"{value:.2f}s" for value in seconds)
-    print(f"{'PASS' if code == 0 else 'FAIL'}: {len(written)} successful demonstrations; "
-          f"recording seconds per episode: {timing}; written to {folder}")
+    if code == 0:
+        timing = ", ".join(f"{value:.2f}s" for value in seconds)
+        print(f"PASS: {len(written)} successful demonstrations; "
+              f"recording seconds per episode: {timing}; written to {folder}")
     return code
 
 

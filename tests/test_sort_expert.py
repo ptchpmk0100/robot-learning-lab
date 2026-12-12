@@ -7,7 +7,7 @@ import numpy as np
 from teleop_il.ik import _align_axis_down
 
 from rll.seeds import SORT_TUNE_SEEDS
-from rll.sort_expert import SortArmController, SortExpert
+from rll.sort_expert import SortArmController, SortExpert, _trial
 from rll.sort_scene import (
     EPISODE_STEPS,
     SORT_HOME,
@@ -99,3 +99,34 @@ def test_expert_sent_to_other_tray_scores_zero():
 
     assert steps is None
     assert np.linalg.norm(env.object_pose("green cube")[:2] - TRAYS["right"].center_xy) < 0.04
+
+
+def test_closed_loop_zero_noise_matches_or_beats_open_loop():
+    env = SortEnv()
+    opened = SortExpert()
+    closed = SortExpert(closed_loop=True)
+    opened_successes = closed_successes = 0
+    for seed in SORT_TUNE_SEEDS[:5]:
+        open_success, open_pick = _trial(env, seed, opened)
+        closed_success, closed_pick = _trial(env, seed, closed)
+        opened_successes += open_success
+        closed_successes += closed_success
+        assert np.linalg.norm(closed_pick - open_pick) <= 0.001
+    assert closed_successes >= opened_successes
+
+
+def test_closed_loop_ik_starts_from_latest_joint_measurement():
+    obs = SortEnv().reset(SORT_TUNE_SEEDS[0])
+    closed = SortExpert(closed_loop=True)
+    closed(obs)
+    moved = {**obs, "joint_pos": obs["joint_pos"] + [0.2, 0, 0, 0, 0, 0]}
+    observed_starts = []
+    track = closed._arm.track
+
+    def observe_start(target, iterations):
+        observed_starts.append(closed._arm._cfg.q.copy())
+        return track(target, iterations)
+
+    closed._arm.track = observe_start
+    closed.actions(moved, np.array([0.005, 0, 0]))
+    np.testing.assert_array_equal(observed_starts, [moved["joint_pos"]] * 2)

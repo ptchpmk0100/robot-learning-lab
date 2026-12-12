@@ -1,11 +1,16 @@
 """Sorting demonstration recorder contract."""
+import hashlib
 import json
 
 import numpy as np
 from teleop_il.dataset import read_dataset
 
-from rll.sort_demos import main
-from rll.sort_scene import TRAYS, sentence_for
+import rll.seeds as seed_blocks
+from rll.seeds import NOISY_SORT_DEMO_SEEDS, SORT_DEMO_SEEDS
+from rll.sort_demos import _record, main
+from rll.sort_expert import SortExpert
+from rll.sort_scene import TRAYS, SortEnv, sentence_for
+from rll.task_sentences import check
 
 
 class _Data:
@@ -72,3 +77,84 @@ def test_fails_loudly_when_successes_exhaust_the_seed_block(tmp_path, capsys):
     assert main(["--per-tray", "1", "--runs-dir", str(tmp_path)], seeds=(9401, 9403),
                 env_factory=FakeEnv, expert_factory=FakeExpert, max_steps=1) == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def test_explicit_open_loop_zero_noise_matches_legacy_arrays(tmp_path):
+    args = ["--per-tray", "1"]
+    default_runs, explicit_runs = tmp_path / "default", tmp_path / "explicit"
+    assert main(args + ["--runs-dir", str(default_runs)], seeds=SORT_DEMO_SEEDS[:3]) == 0
+    assert main(args + ["--runs-dir", str(explicit_runs), "--open-loop", "--noise-mm", "0"],
+                seeds=SORT_DEMO_SEEDS[:3]) == 0
+    (default_folder,) = default_runs.iterdir()
+    (explicit_folder,) = explicit_runs.iterdir()
+    # Pin the default recorder to the pre-change arrays, including the initial simulator state.
+    legacy = {
+        9400: "7f28c9c5b56a2fd465fcd9fd1c12f4851e509d8c03a7437c564a93ff6d573aa1",
+        9401: "6f9954d4d1169bd85ee35e8d581eb4047c2e9ee4acf4d92ce190f12a93590907",
+    }
+    checked = set()
+    for path in (default_folder / "dataset").glob("*.npz"):
+        with (np.load(path, allow_pickle=False) as original,
+              np.load(explicit_folder / "dataset" / path.name, allow_pickle=False) as explicit):
+            seed = int(original["seed"])
+            if seed not in legacy:
+                continue
+            assert sorted(original.files) == sorted(explicit.files)
+            data = b"".join(original[key].tobytes() for key in sorted(original.files))
+            assert hashlib.sha256(data).hexdigest() == legacy[seed]
+            for key in original.files:
+                assert original[key].dtype == explicit[key].dtype
+                assert original[key].shape == explicit[key].shape
+                assert original[key].tobytes() == explicit[key].tobytes(), key
+            checked.add(seed)
+    assert checked == set(legacy)
+
+
+def test_noisy_block_is_disjoint_and_requires_explicit_selection(tmp_path, capsys):
+    assert NOISY_SORT_DEMO_SEEDS == tuple(range(5100, 5400))
+    for name, block in vars(seed_blocks).items():
+        if name != "NOISY_SORT_DEMO_SEEDS" and isinstance(block, tuple):
+            assert set(NOISY_SORT_DEMO_SEEDS).isdisjoint(block), name
+    assert set(NOISY_SORT_DEMO_SEEDS).isdisjoint(range(1000, 2000))
+    assert set(NOISY_SORT_DEMO_SEEDS).isdisjoint(range(10000, 10100))
+    assert set(NOISY_SORT_DEMO_SEEDS).isdisjoint(range(20000, 20100))
+    args = ["--per-tray", "1", "--runs-dir", str(tmp_path)]
+    seeds = NOISY_SORT_DEMO_SEEDS[:6]
+    assert main(args, seeds=seeds, env_factory=FakeEnv, expert_factory=FakeExpert) == 1
+    assert capsys.readouterr().err.splitlines() == ["FAIL: demonstrations are recorded only on SORT_DEMO_SEEDS"]
+    assert main(args + ["--seeds", "noisy"], env_factory=FakeEnv, expert_factory=FakeExpert) == 0
+    (folder,) = tmp_path.iterdir()
+    assert [ep.seed for ep in read_dataset(folder / "dataset").episodes] == list(seeds[::2])
+
+
+def test_noisy_recording_is_reproducible_and_labels_are_clean():
+    env = SortEnv()
+    seed = NOISY_SORT_DEMO_SEEDS[0]
+    expert = SortExpert(closed_loop=True)
+    noisy = _record(env, expert, seed, "middle", 8, 5)
+    repeated = _record(env, expert, seed, "middle", 8, 5)
+    noiseless = _record(env, expert, seed, "middle", 8)
+    np.testing.assert_array_equal(noisy.qpos, repeated.qpos)
+    np.testing.assert_array_equal(noisy.joint_targets, repeated.joint_targets)
+    assert not np.array_equal(noisy.qpos[1:], noiseless.qpos[1:])
+    expert.reset()
+    expected = [expert({"joint_pos": qpos[:6], "cube_pose": cube, "target_tray": "middle"})
+                for qpos, cube in zip(noisy.qpos, noisy.cube_pose)]
+    np.testing.assert_array_equal(noisy.joint_targets, expected)
+
+
+def test_malformed_argument_returns_one_fail_line(capsys):
+    assert main(["--per-tray", "1", "--noise-mm", "nan"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.splitlines() == ["FAIL: --noise-mm must be finite and nonnegative"]
+
+
+def test_malformed_task_file_returns_one_fail_line(tmp_path, capsys):
+    path = tmp_path / "tasks.json"
+    path.write_text("{")
+    assert check(path) == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    (line,) = output.out.splitlines()
+    assert line.startswith(f"FAIL: cannot read {path}:")
