@@ -195,3 +195,41 @@ def test_main_view_shows_the_cell_and_is_not_half_wall():
         assert counts.max() / part.shape[0] / part.shape[1] < 0.6, f"{name} of the main view is mostly one flat colour"
     green = cv2.inRange(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), (50, 120, 80), (75, 255, 255))
     assert int((green > 0).sum()) > 100, "the green cube is not visible in the main view"
+
+
+def test_an_attempt_where_the_hand_was_lost_is_dropped(tmp_path, monkeypatch, capsys):
+    from dataclasses import replace
+
+    from rll import sort_teleop
+
+    original = sort_teleop.SortTeleop.update
+    monkeypatch.setattr(sort_teleop.SortTeleop, "update", lambda self, frame: replace(original(self, frame), flagged=True))
+    code = sort_teleop.main(["record", "--attempt-secs", "20", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                             "--episodes", "2"])
+    out = capsys.readouterr().out
+    assert code == 0
+    (run,) = tmp_path.iterdir()
+    assert read_dataset(run / "dataset").episodes == []
+    assert "attempt dropped" in out
+    assert out.splitlines()[-1] == "kept 0 of 2"
+
+
+def test_ctrl_c_in_the_second_attempt_keeps_the_first_episode_and_reserves_both_seeds(tmp_path, monkeypatch):
+    from rll import sort_teleop
+
+    real, calls = sort_teleop._record_attempt, []
+
+    def interrupted(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sort_teleop, "_record_attempt", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sort_teleop.main(["record", "--attempt-secs", "20", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                          "--episodes", "3"])
+    (run,) = tmp_path.iterdir()
+    dataset = read_dataset(run / "dataset")
+    assert len(dataset.manifest["attempted_seeds"]) == 2
+    assert len(dataset.episodes) == len(dataset.manifest["episodes"]) <= 1

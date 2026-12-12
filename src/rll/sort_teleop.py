@@ -195,6 +195,10 @@ def _record_attempt(env, seed: int, outputs, source: str) -> Episode | None:
                      out.info.get("assist") == "active"))
         env.step(out.joint_targets)
         if env.success() and env.is_sorted():
+            if out.flagged:                  # the foundation's recorder also drops episodes where the hand was lost
+                print(f"seed {seed}: the hand was out of view for more than "
+                      f"{TeleopConfig().lost_after_s:g} s, attempt dropped", flush=True)
+                return None
             t, qpos, qvel, actions, cube, tracking, assist = (np.array(col) for col in zip(*rows, strict=True))
             fired = int(assist.sum())
             return Episode(seed=seed, source=f"{source}+assist" if fired else source, success=True,
@@ -242,20 +246,22 @@ def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
     kept = 0
     attempted = []
     print(f"recording to {folder}", flush=True)
-    for seed in seeds:
-        if not running():
-            break
-        attempted.append(seed)
-        env.reset(seed)
-        teleop.reset()
-        assist.reset()
-        episode = _record_attempt(env, seed, _teleop_outputs(env, teleop, assist, frames(env, steps)), source)
-        if episode is not None:
-            writer.add(episode)
-            kept += 1
-        label = "assist used" if assist.fired else "no assist"
-        print(f"seed {seed}: {'kept' if episode is not None else 'failed'} ({label})", flush=True)
-    writer.close({"task": "sort", "tray": args.tray, "dry_run": args.dry_run, "attempted_seeds": attempted})
+    try:
+        for seed in seeds:
+            if not running():
+                break
+            attempted.append(seed)
+            env.reset(seed)
+            teleop.reset()
+            assist.reset()
+            episode = _record_attempt(env, seed, _teleop_outputs(env, teleop, assist, frames(env, steps)), source)
+            if episode is not None:
+                writer.add(episode)
+                kept += 1
+            label = "assist used" if assist.fired else "no assist"
+            print(f"seed {seed}: {'kept' if episode is not None else 'failed'} ({label})", flush=True)
+    finally:                         # Ctrl-C or a crash must not lose the kept episodes or reuse the seeds shown
+        writer.close({"task": "sort", "tray": args.tray, "dry_run": args.dry_run, "attempted_seeds": attempted})
     print(f"kept {kept} of {len(attempted)}")
 
 
