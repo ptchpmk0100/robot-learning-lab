@@ -41,3 +41,31 @@ def test_render_never_overwrites_its_output(tmp_path):
 def test_compare_fails_cleanly_on_a_missing_render(tmp_path):
     assert_clean_fail(run("feed_compare.py", "--checkpoint", str(tmp_path), "--dataset", str(tmp_path), "--episode", "0",
                           "--rendered", str(tmp_path / "missing.npz")))
+
+
+def chunk(tmp_path, demos, *extra, with_config=True):
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir(exist_ok=True)
+    if with_config:
+        (checkpoint / "config.json").write_text("{}")
+    return run("chunk_from_demo_state.py", "--checkpoint", str(checkpoint), "--demos", str(demos), *extra)
+
+
+def test_chunk_fails_cleanly_on_a_folder_that_is_not_a_checkpoint(tmp_path):
+    assert_clean_fail(chunk(tmp_path, tmp_path, with_config=False))
+
+
+def test_chunk_fails_cleanly_on_a_missing_demo_folder(tmp_path):
+    assert_clean_fail(chunk(tmp_path, tmp_path / "nothing"))
+
+
+def test_chunk_refuses_a_seed_that_is_not_a_demonstration_seed(tmp_path):
+    entry = {"file": "episode_00000.npz", "seed": 20001, "sentence": "Put the green cube in the left tray."}
+    (tmp_path / "tasks.json").write_text(json.dumps({"episodes": [entry]}))
+    result = chunk(tmp_path, tmp_path, "--episodes", "0")
+    assert_clean_fail(result)
+    assert "below 10000" in result.stdout
+
+
+def test_chunk_fails_cleanly_on_a_block_of_zero(tmp_path):
+    assert_clean_fail(chunk(tmp_path, tmp_path, "--block", "0"))
