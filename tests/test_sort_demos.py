@@ -7,6 +7,7 @@ import pytest
 from teleop_il.dataset import read_dataset
 
 import rll.seeds as seed_blocks
+from rll import sort_demos, sort_replay_check
 from rll.seeds import NOISY_SORT_DEMO_SEEDS, SORT_DEMO_SEEDS
 from rll.sort_demos import _record, main
 from rll.sort_expert import SortExpert
@@ -142,6 +143,50 @@ def test_noisy_recording_is_reproducible_and_labels_are_clean():
     expected = [expert({"joint_pos": qpos[:6], "cube_pose": cube, "target_tray": "middle"})
                 for qpos, cube in zip(noisy.qpos, noisy.cube_pose)]
     np.testing.assert_array_equal(noisy.joint_targets, expected)
+
+
+def test_two_noisy_demonstrations_replay_the_executed_targets(tmp_path, monkeypatch, capsys):
+    class ObservedEnv(SortEnv):
+        def reset(self, seed, *, tray=None):
+            executed[seed] = []
+            self.seed = seed
+            return super().reset(seed, tray=tray)
+
+        def step(self, action):
+            executed[self.seed].append(np.asarray(action).copy())
+            return super().step(action)
+
+    executed = {}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sort_demos, "TRAYS", ("left", "middle"))
+    seeds = NOISY_SORT_DEMO_SEEDS[:2]
+    assert main(["--per-tray", "1", "--seeds", "noisy", "--noise-mm", "5"],
+                seeds=seeds, env_factory=ObservedEnv) == 0
+    (run,) = (tmp_path / "runs").glob("*-sort-demos")
+    dataset = run / "dataset"
+    capsys.readouterr()
+    assert sort_replay_check.main([str(dataset), "--min-fraction", "1"]) == 0
+    assert "replayed 2 of 2" in capsys.readouterr().out
+    data = read_dataset(dataset)
+    for row, episode in zip(data.manifest["episodes"], data.episodes, strict=True):
+        with np.load(dataset / row["file"], allow_pickle=False) as archive:
+            np.testing.assert_array_equal(archive["executed_targets"], executed[episode.seed])
+            assert not np.array_equal(archive["executed_targets"], episode.joint_targets)
+
+
+def test_noisy_recording_uses_spare_seeds_after_a_failed_attempt(tmp_path, monkeypatch):
+    class OneFailedAttempt(FakeEnv):
+        def reset(self, seed, tray=None):
+            obs = super().reset(seed, tray)
+            self.good = seed != 5111
+            return obs
+
+    monkeypatch.setattr(sort_demos, "NOISY_SORT_DEMO_SEEDS", (5100, 5111, 5399))
+    assert main(["--per-tray", "1", "--seeds", "noisy", "--runs-dir", str(tmp_path)],
+                env_factory=OneFailedAttempt, expert_factory=FakeExpert, max_steps=1) == 0
+    (folder,) = tmp_path.iterdir()
+    report = json.loads((folder / "run.json").read_text())
+    assert report["seeds"] == [5100, 5399, 5400]
 
 
 def test_reactive_flag_combines_with_closed_loop(tmp_path, monkeypatch):

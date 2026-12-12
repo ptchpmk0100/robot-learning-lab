@@ -92,7 +92,7 @@ def test_scripted_tray_label_overrides_seed_and_preserves_the_snapshot(tmp_path,
 
 @pytest.mark.parametrize("problem", ["missing manifest", "bad json", "missing array", "list seed", "null seed",
                                      "array seed", "object seed", "missing episode", "missing initial state",
-                                     "empty manifest"])
+                                     "empty manifest", "wrong executed shape", "nonfinite executed targets"])
 def test_malformed_dataset_prints_one_fail_line(tmp_path, dry_run_dataset, problem, monkeypatch, capsys):
     dataset = tmp_path / "malformed"
     dataset.mkdir()
@@ -112,6 +112,10 @@ def test_malformed_dataset_prints_one_fail_line(tmp_path, dry_run_dataset, probl
                 arrays["seed"] = np.array([entry["seed"]])
             if problem == "object seed":
                 arrays["seed"] = np.array(None)
+            if problem == "wrong executed shape":
+                arrays["executed_targets"] = arrays["joint_targets"][:-1]
+            if problem == "nonfinite executed targets":
+                arrays["executed_targets"] = np.full_like(arrays["joint_targets"], np.nan)
             np.savez_compressed(file, **arrays)
         entry["sha256"] = hashlib.sha256(file.read_bytes()).hexdigest()
     if problem != "missing manifest":

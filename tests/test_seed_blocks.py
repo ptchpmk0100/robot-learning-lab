@@ -134,3 +134,17 @@ def test_human_sort_seeds_are_reserved_and_disjoint():
                         FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
     for name, values in other_blocks.items():
         assert set(block).isdisjoint(values), name
+
+
+def test_noisy_sort_spare_seeds_are_reserved_and_disjoint():
+    from rll import seeds
+
+    assert seeds.NOISY_SORT_DEMO_SEEDS == tuple(range(5_100, 5_400))
+    name = "NOISY_SORT_DEMO_SPARE_SEEDS"
+    block = set(getattr(seeds, name))
+    assert block == set(range(5_400, 5_600))
+    others = {key: values for key, values in vars(seeds).items() if key.isupper() and key != name}
+    others.update(FOUNDATION_TRAINING=range(2_000), FOUNDATION_DEV=DEV_SEEDS,
+                  FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
+    for key, values in others.items():
+        assert block.isdisjoint(values), key

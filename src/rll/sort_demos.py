@@ -7,13 +7,18 @@ import json
 import math
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from teleop_il.dataset import MANIFEST, DatasetWriter, Episode
+from teleop_il.dataset import _ARRAYS, MANIFEST, DatasetWriter, Episode, _check_episode
 
 from rll.run_folder import new_run_folder
-from rll.seeds import NOISY_SORT_DEMO_SEEDS, SORT_DEMO_SEEDS
+from rll.seeds import (
+    NOISY_SORT_DEMO_SEEDS,
+    NOISY_SORT_DEMO_SPARE_SEEDS,
+    SORT_DEMO_SEEDS,
+)
 from rll.sort_expert import SortExpert, action_noise
 from rll.sort_scene import EPISODE_STEPS, TRAYS, SortEnv, sentence_for
 from rll.task_sentences import FORMAT_VERSION, check
@@ -23,11 +28,34 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float = 0) -> Episode:
+@dataclass(frozen=True)
+class _SortEpisode(Episode):
+    executed_targets: np.ndarray | None
+
+
+class _SortDatasetWriter(DatasetWriter):
+    """Keep the foundation manifest format and add replay controls to noisy episodes."""
+
+    def add(self, episode: _SortEpisode) -> Path:
+        if episode.executed_targets is None:
+            return super().add(episode)
+        _check_episode(episode)
+        path = self._folder / f"episode_{len(self._entries):05d}.npz"
+        arrays = {name: getattr(episode, name) for name in _ARRAYS}
+        meta = {name: getattr(episode, name) for name in ("seed", "source", "success", "flagged", "assist_fired")}
+        state = {f"init_{name}": value for name, value in episode.initial_state.items()}
+        with path.open("xb") as stream:
+            np.savez_compressed(stream, **arrays, **meta, **state, executed_targets=episode.executed_targets)
+        self._entries.append({"file": path.name, **meta, "steps": episode.steps, "sha256": _sha256(path)})
+        return path
+
+
+def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float = 0) -> _SortEpisode:
     obs = env.reset(seed, tray=tray)
     expert.reset()
     initial = {key: value for key, value in env.snapshot().items() if key != "target_tray"}
     rows = {key: [] for key in ("time", "qpos", "qvel", "joint_targets", "cube_pose")}
+    executed = []
     noise = action_noise(seed, noise_mm)
     for _ in range(max_steps):
         rows["time"].append(float(env.data.time))
@@ -36,6 +64,7 @@ def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float =
         rows["cube_pose"].append(np.asarray(obs["cube_pose"], dtype=float))
         if noise_mm:
             label, action = expert.actions(obs, next(noise))
+            executed.append(np.asarray(action).copy())
         else:
             label = action = np.asarray(expert(obs), dtype=float)
         rows["joint_targets"].append(label)
@@ -43,9 +72,10 @@ def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float =
         if env.success():
             break
     n = len(rows["time"])
-    return Episode(seed=int(seed), source="expert", success=bool(env.success()), flagged=False, assist_fired=0,
-                   initial_state=initial, tracking_lost=np.zeros(n, bool), assist_active=np.zeros(n, bool),
-                   **{key: np.asarray(value) for key, value in rows.items()})
+    return _SortEpisode(seed=int(seed), source="expert", success=bool(env.success()), flagged=False, assist_fired=0,
+                        initial_state=initial, tracking_lost=np.zeros(n, bool), assist_active=np.zeros(n, bool),
+                        executed_targets=np.asarray(executed) if noise_mm else None,
+                        **{key: np.asarray(value) for key, value in rows.items()})
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -72,7 +102,8 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
             parser.error("--per-tray must be positive")
         if not math.isfinite(args.noise_mm) or args.noise_mm < 0:
             parser.error("--noise-mm must be finite and nonnegative")
-        block, block_name = ((NOISY_SORT_DEMO_SEEDS, "NOISY_SORT_DEMO_SEEDS") if args.seeds == "noisy"
+        block, block_name = ((NOISY_SORT_DEMO_SEEDS + NOISY_SORT_DEMO_SPARE_SEEDS, "NOISY_SORT_DEMO_SEEDS")
+                             if args.seeds == "noisy"
                              else (SORT_DEMO_SEEDS, "SORT_DEMO_SEEDS"))
         seeds = block if seeds is None else tuple(seeds)
         if not set(seeds) <= set(block):
@@ -86,7 +117,7 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
     env = env_factory()
     expert = (SortExpert(closed_loop=closed_loop, reactive=args.reactive)
               if expert_factory is None else expert_factory())
-    accepted: list[tuple[str, Episode, float]] = []
+    accepted: list[tuple[str, _SortEpisode, float]] = []
     seed_iter = iter(seeds)
     for tray in TRAYS:
         while sum(recorded_tray == tray for recorded_tray, _, _ in accepted) < args.per_tray:
@@ -103,7 +134,7 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
 
     folder = new_run_folder(args.runs_dir, "sort-demos")
     dataset_path = folder / "dataset"
-    writer = DatasetWriter(dataset_path)
+    writer = _SortDatasetWriter(dataset_path)
     written = []
     for tray, episode, elapsed in accepted:
         path = writer.add(episode)

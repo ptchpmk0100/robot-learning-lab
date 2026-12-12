@@ -42,7 +42,7 @@ def _named_trays(folder: Path, entries: list[dict]) -> dict[str, str]:
     return trays
 
 
-def _replay(env: SortEnv, episode: Episode, tray: str | None) -> bool:
+def _replay(env: SortEnv, episode: Episode, tray: str | None, executed: np.ndarray | None = None) -> bool:
     env.reset(episode.seed, tray=tray)
     initial = {**episode.initial_state, "target_tray": env.target_tray}
     for key in ("qpos", "qvel", "ctrl", "qacc_warmstart"):
@@ -54,6 +54,10 @@ def _replay(env: SortEnv, episode: Episode, tray: str | None) -> bool:
     targets = episode.joint_targets
     if targets.dtype.kind not in "iuf" or not np.isfinite(targets).all():
         raise DatasetError("joint_targets must be finite real numbers")
+    if executed is not None:
+        if executed.shape != targets.shape or executed.dtype.kind not in "iuf" or not np.isfinite(executed).all():
+            raise DatasetError(f"executed_targets must have shape {targets.shape} and contain finite real numbers")
+        targets = executed
     env.restore(initial)
     for action in targets:
         env.step(action)
@@ -78,10 +82,11 @@ def _check(folder: Path) -> list[dict]:
                 stored_seed = archive["seed"]
                 if stored_seed.ndim != 0 or stored_seed.dtype.kind not in "iu":
                     raise DatasetError("stored seed must be an integer scalar")
+                executed = archive.get("executed_targets")
             tray = trays.get(name, episode.initial_state.get("target_tray", dataset.manifest.get("tray")))
             if tray is not None and (np.ndim(tray) != 0 or str(tray) not in TRAYS):
                 raise DatasetError(f"invalid target tray {tray!r}")
-            ok = _replay(env, episode, str(tray) if tray is not None else None)
+            ok = _replay(env, episode, str(tray) if tray is not None else None, executed)
         except (KeyError, ValueError) as error:
             raise DatasetError(f"{name}: {error}") from error
         results.append({"index": index, "file": name, "seed": seed, "tray": env.target_tray, "replayed_ok": ok})

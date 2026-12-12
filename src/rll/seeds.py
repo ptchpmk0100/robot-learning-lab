@@ -8,6 +8,7 @@ ESTIMATOR_TUNE_SEEDS: tuple[int, ...] = tuple(range(4_000, 4_100))   # E1: where
 HUMAN_SORT_SEEDS: tuple[int, ...] = tuple(range(4_100, 4_200))  # human sorting demonstrations
 PLACE_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_000, 5_100))   # G1: scripted-expert place demos and expert tuning; below 10000
 NOISY_SORT_DEMO_SEEDS: tuple[int, ...] = tuple(range(5_100, 5_400))  # sorting demonstrations with action noise
+NOISY_SORT_DEMO_SPARE_SEEDS: tuple[int, ...] = tuple(range(5_400, 5_600))  # replace failed noisy attempts
 REACH_TRAIN_SEEDS: tuple[int, ...] = tuple(range(6_000, 7_000))   # H1: episode seeds (targets) of PPO training; below 10000
 SAFETY_TUNE_SEEDS: tuple[int, ...] = tuple(range(7_000, 7_100))     # J1: where the safety-filter margins are chosen
 P5_TUNE_SEEDS: tuple[int, ...] = tuple(range(8_000, 8_100))         # P5: execution horizon, ensemble weight and RTC limit
