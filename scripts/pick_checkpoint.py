@@ -37,14 +37,26 @@ def checkpoint(policy: str) -> tuple[str, int]:
     return run, int(step)
 
 
+def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def read_score(folder: Path, tray: str) -> tuple[str, Score]:
     path = folder / "result.json"
     try:
         raw = path.read_bytes()
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_object)
         if data["task"] != "sort":
             raise ValueError("expected a sorting result")
-        if data["trial"] is not None:
+        command = data.get("command", [])
+        if not isinstance(command, list) or not all(isinstance(arg, str) for arg in command):
+            raise ValueError("expected the recorded command as a list of strings")
+        if data["trial"] is not None or any(arg == "--trial" or arg.startswith("--trial=") for arg in command):
             raise ValueError("trial runs cannot be used to choose a checkpoint")
         seeds = data["seeds"]
         if (data["seed_block"] != "tune" or seeds != list(SORT_TUNE_SEEDS)
@@ -55,9 +67,24 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
         if not isinstance(rows, list) or len(rows) != 1 or rows[0]["tray"] != tray:
             raise ValueError(f"expected a result for the {tray} tray alone")
         row = rows[0]
+        episodes = row["episodes"]
+        if not isinstance(episodes, list):
+            raise TypeError("expected a list of episodes")
+        episode_seeds = [episode["seed"] for episode in episodes]
+        if episode_seeds != seeds or any(type(seed) is not int for seed in episode_seeds):
+            raise ValueError("episode seeds must match the tune seeds in order")
+        for episode in episodes:
+            if not isinstance(episode["success"], bool):
+                raise TypeError("expected a boolean simulator success flag")
+            if episode["ended"] not in (*TRAYS, "none"):
+                raise ValueError("invalid episode end location")
+            if episode["success"] and episode["ended"] != tray:
+                raise ValueError(f"episode reports success outside the {tray} tray")
+
         n, successes = row["n"], row["successes"]
-        if type(n) is not int or n != len(SORT_TUNE_SEEDS) or type(successes) is not int or not 0 <= successes <= n:
-            raise ValueError("invalid score counts for the tune seeds")
+        if (type(n) is not int or n != len(episodes) or type(successes) is not int
+                or successes != sum(episode["success"] for episode in episodes)):
+            raise ValueError("n or successes disagree with the episodes")
         lo, hi = row["ci"]
         if not (type(lo) in (int, float) and type(hi) in (int, float) and 0 <= lo <= hi <= 1):
             raise ValueError("invalid confidence interval")

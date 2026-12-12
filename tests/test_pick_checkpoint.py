@@ -15,12 +15,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "pick_checkpoint.py"
 def result(step="010000", successes=61, *, run="runs/right-act", tray="right"):
     n = len(SORT_TUNE_SEEDS)
     return {
+        "command": ["python", "-m", "rll.sort_harness", "score", "--seeds", "tune"],
         "task": "sort",
         "policy": f"lerobot-cuda:{run}/checkpoints/{step}/pretrained_model",
         "seed_block": "tune",
         "seeds": list(SORT_TUNE_SEEDS),
         "trial": None,
         "trays": [{"tray": tray, "n": n, "successes": successes, "ci": wilson_interval(successes, n),
+                   "episodes": [{"seed": seed, "success": i < successes, "ended": tray if i < successes else "none"}
+                                for i, seed in enumerate(SORT_TUNE_SEEDS)],
                    "null": {"n": n, "do_nothing": 0, "random": 2}}],
         "null_problems": [],
         "passed": True,
@@ -28,10 +31,14 @@ def result(step="010000", successes=61, *, run="runs/right-act", tray="right"):
 
 
 def write_result(tmp_path, name, data):
+    return write_raw_result(tmp_path, name, json.dumps(data))
+
+
+def write_raw_result(tmp_path, name, content):
     folder = tmp_path / name
     folder.mkdir()
     path = folder / "result.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
+    path.write_text(content, encoding="utf-8")
     return path
 
 
@@ -83,6 +90,17 @@ def test_tie_goes_to_earlier_step_for_requested_tray(tmp_path):
     assert "Chosen step: 90000" in completed.stdout
 
 
+def test_digest_uses_original_json_bytes(tmp_path):
+    formatted = json.dumps(result(), indent=4, sort_keys=True) + "\n"
+    assert formatted != json.dumps(json.loads(formatted))
+    write_raw_result(tmp_path, "score", formatted)
+
+    completed = pick(tmp_path, "score")
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    output, = (tmp_path / "runs").glob("*/result.json")
+    assert json.loads(output.read_text())["inputs"][0]["sha256"] == hashlib.sha256(formatted.encode()).hexdigest()
+
+
 @pytest.mark.parametrize(("block", "seeds"), [
     ("dev", SORT_DEV_SEEDS), ("held-out", SORT_HELD_OUT_SEEDS),
     ("tune", SORT_DEV_SEEDS), ("tune", SORT_TUNE_SEEDS[:-1]),
@@ -95,6 +113,55 @@ def test_requires_the_full_tune_block(tmp_path, block, seeds):
 def test_refuses_trial_even_with_the_full_seed_block(tmp_path):
     write_result(tmp_path, "trial", result() | {"trial": len(SORT_TUNE_SEEDS), "passed": False})
     assert_failure(tmp_path, pick(tmp_path, "trial"), "trial")
+
+
+@pytest.mark.parametrize("trial_args", [("--trial", "100"), ("--trial=100",)])
+def test_refuses_trial_recorded_in_command(tmp_path, trial_args):
+    data = result()
+    data["command"].extend(trial_args)
+    write_result(tmp_path, "trial", data)
+    assert_failure(tmp_path, pick(tmp_path, "trial"), "trial runs")
+
+
+def test_refuses_trial_with_duplicate_keys(tmp_path):
+    data = result()
+    data["command"].extend(("--trial", "100"))
+    write_raw_result(tmp_path, "trial", '{"trial":100,"passed":false,' + json.dumps(data)[1:])
+    assert_failure(tmp_path, pick(tmp_path, "trial"), "duplicate key 'trial'")
+
+
+@pytest.mark.parametrize("seed", [9605, 9900.0])
+def test_refuses_wrong_episode_seed(tmp_path, seed):
+    data = result(successes=34)
+    data["trays"][0]["episodes"][0]["seed"] = seed
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), "episode seeds")
+
+
+@pytest.mark.parametrize(("changes", "message"), [
+    ({"success": 1}, "success flag"),
+    ({"ended": "none"}, "success outside the right tray"),
+])
+def test_refuses_bad_episode_outcome(tmp_path, changes, message):
+    data = result(successes=34)
+    data["trays"][0]["episodes"][0].update(changes)
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), message)
+
+
+@pytest.mark.parametrize(("field", "value"), [("successes", 100), ("n", 99)])
+def test_refuses_counts_that_disagree_with_episodes(tmp_path, field, value):
+    data = result(successes=34)
+    data["trays"][0][field] = value
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), "n or successes disagree with the episodes")
+
+
+def test_refuses_aggregate_without_episodes(tmp_path):
+    data = result(successes=34)
+    del data["trays"][0]["episodes"]
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), "episodes")
 
 
 @pytest.mark.parametrize(("hold", "random", "problems", "passed"), [
@@ -125,8 +192,7 @@ def test_refuses_last_and_asks_for_numbered_folder(tmp_path):
 
 
 def test_reports_malformed_json_in_one_line(tmp_path):
-    path = write_result(tmp_path, "broken", result())
-    path.write_text('{"broken":\n', encoding="utf-8")
+    write_raw_result(tmp_path, "broken", '{"broken":\n')
     assert_failure(tmp_path, pick(tmp_path, "broken"), "broken/result.json")
 
 
