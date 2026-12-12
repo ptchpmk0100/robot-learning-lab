@@ -179,3 +179,6 @@ human demos have a still run of 9 to 26 steps in the first 100 (`env -u PYTHONPA
 - The rule (no run over 5 steps) applies to the **scripted** demos only. The human demos are used as recorded, repeated 3 times, with their natural pauses.
 - So the ACT right-tray run has human pauses in its data by design. If it stalls, the stall is not blamed on the scripted demos alone, and the result says so.
 - A run on scripted-only demos (no human episodes) is the only run that can test the still-stretch idea cleanly; none is planned for the right tray yet.
+
+## Result 2026-12-12 (afternoon): memorize on reactive demos, bar M not met
+Loss ratio 0.117 (met). Closed loop on the 6 demonstration seeds: 0 of 6 at 50 actions per prediction and 0 of 6 at 10 (bar: 5 of 6, not met). No Kaggle full SmolVLA run is justified by bar M. Recorded numbers and commands are in the README memorize bullet.
