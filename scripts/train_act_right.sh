@@ -1,28 +1,82 @@
 #!/bin/bash
-# ACT, right tray: 100 reactive scripted demos (seeds 9653 and 9668 left out) + the 9 human demos x3 = 125 episodes, 40000 steps, batch 8,
-# a checkpoint every 10000. Rules: docs/BARS.md (2026-12-12 afternoon + correction). Run: memgate-gated, GPU free; ran as runs/20261212T130452Z-sort-act-right.
-cd /home/pmkhoi/robot-learning-lab
-MIX=runs/20261212T112720Z-sort-combined
-EXP=$(ls -d runs/*lerobot-export | while read d; do [ "$(python3 -c "import json;print(json.load(open('$d/dataset/meta/info.json'))['total_episodes'])" 2>/dev/null)" = "127" ] && echo $d; done | tail -1)
-[ -z "$EXP" ] && { echo "no 127-episode export yet"; exit 3; }
-EPS=$(python3 - <<PY
+# Right-tray ACT with 98 reactive scripted demos after excluding seeds 9653 and 9668,
+# plus 27 human entries for 125 episodes. See docs/BARS.md for the training recipe.
+if (( $# < 2 || $# > 3 )); then
+  printf 'Usage: %s EXP MIX [SKIP_SEEDS]\n' "$0" >&2
+  exit 2
+fi
+EXP=$1
+MIX=$2
+SKIP=${3-9653,9668}
+REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
+
+selection=$(env -u PYTHONPATH uv run --project "$REPO" python - "$EXP" "$MIX" "$SKIP" <<'PY'
 import json
-t=json.load(open("$MIX/tasks.json"))["episodes"]
-skip={9653,9668}
-print(",".join(str(i) for i,e in enumerate(t) if e["seed"] not in skip))
+import sys
+from pathlib import Path
+
+
+def fail(message, status):
+    print("FAIL: " + " ".join(str(message).splitlines()), file=sys.stderr)
+    raise SystemExit(status)
+
+
+def read_episodes(path, *, indexed=False):
+    try:
+        episodes = json.loads(path.read_text(encoding="utf-8"))["episodes"]
+        if not isinstance(episodes, list):
+            raise ValueError("expected a list of episodes")
+        rows = [(episode["episode_index"] if indexed else i, episode["seed"]) for i, episode in enumerate(episodes)]
+        if any(type(index) is not int or type(seed) is not int for index, seed in rows):
+            raise ValueError("episode indices and seeds must be integers")
+        return rows
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as err:
+        fail(f"{path}: {err}", 1)
+
+
+sidecar = Path(sys.argv[1]) / "dataset/meta/rll_episodes.json"
+tasks = Path(sys.argv[2]) / "tasks.json"
+exported = read_episodes(sidecar, indexed=True)
+merged = read_episodes(tasks)
+if exported != merged:
+    fail(f"episode order or seeds in {sidecar} do not match {tasks}", 2)
+
+try:
+    skip = {int(seed) for seed in sys.argv[3].split(",")} if sys.argv[3] else set()
+except ValueError:
+    fail("SKIP_SEEDS must be comma-separated integers", 2)
+selected = [str(index) for index, seed in merged if seed not in skip]
+if not selected:
+    fail("no episodes selected after applying SKIP_SEEDS", 2)
+print(len(selected), ",".join(selected))
 PY
-)
+) || exit "$?"
+read -r COUNT EPS <<< "$selection"
+printf 'Selected %s episodes from %s\n' "$COUNT" "$EXP"
+
 while nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | awk '{exit !($1>1500)}'; do sleep 60; done
-F=$(env -u PYTHONPATH uv run python -c "from pathlib import Path; from rll.run_folder import new_run_folder as n; print(n(Path('runs'),'sort-act-right'))" 2>/dev/null | tail -1)
-echo "folder $F export $EXP episodes $EPS" > $F/started.txt
+F=$(env -u PYTHONPATH uv run --project "$REPO" python -c 'from pathlib import Path; from rll.run_folder import new_run_folder; print(new_run_folder(Path("runs"), "sort-act-right"))') || exit "$?"
+printf 'folder %s export %s episodes %s\n' "$F" "$EXP" "$EPS" > "$F/started.txt" || exit "$?"
+
 while true; do
-  memgate run 4000 -- env -u PYTHONPATH -u VIRTUAL_ENV tools/lerobot_check/.venv/bin/python -m lerobot.scripts.lerobot_train \
-    --dataset.repo_id=local/s1_sort_images --dataset.root=$EXP/dataset --dataset.episodes=[$EPS] \
+  memgate run 4000 -- bash -c '
+    printf "trainer started\n" >> "$1" || exit 1
+    shift
+    exec "$@"
+  ' bash "$F/started.txt" env -u PYTHONPATH -u VIRTUAL_ENV "$REPO/tools/lerobot_check/.venv/bin/python" \
+    -m lerobot.scripts.lerobot_train \
+    --dataset.repo_id=local/s1_sort_images --dataset.root="$EXP/dataset" --dataset.episodes="[$EPS]" \
     --policy.type=act --policy.push_to_hub=false \
     '--policy.input_features={"observation.state": {"type": "STATE", "shape": [6]}, "observation.images.front": {"type": "VISUAL", "shape": [3, 240, 320]}, "observation.images.wrist": {"type": "VISUAL", "shape": [3, 240, 320]}}' \
     '--policy.output_features={"action": {"type": "ACTION", "shape": [6]}}' \
     --steps=40000 --batch_size=8 --seed=0 --num_workers=2 --log_freq=200 --save_checkpoint=true --save_freq=10000 \
-    --output_dir=$F/sort-right_act-train --policy.device=cuda > $F/console.log 2>&1
-  c=$?; [ $c -ne 5 ] && break; sleep 60
+    --output_dir="$F/sort-right_act-train" --policy.device=cuda >> "$F/console.log" 2>&1
+  status=$?
+  if (( status != 5 )) || grep -qx 'trainer started' "$F/started.txt"; then
+    break
+  fi
+  sleep 60
 done
-echo "exit $c" >> $F/console.log; date -u >> $F/console.log
+printf 'exit %s\n' "$status" >> "$F/console.log"
+date -u >> "$F/console.log"
+exit "$status"
