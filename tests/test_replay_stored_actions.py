@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rll import sort_scene
 from rll.seeds import SORT_DEMO_SEEDS
@@ -15,8 +16,9 @@ from scripts import replay_stored_actions
 SEED = SORT_DEMO_SEEDS[0]
 
 
-def write_demo(folder, actions):
+def write_demo(folder, actions, **metadata):
     entry = {"seed": SEED, "sentence": "Put the green cube in the left tray.", "file": "episode.npz"}
+    entry.update(metadata)
     (folder / "tasks.json").write_text(json.dumps({"episodes": [entry]}))
     dataset = folder / "dataset"
     dataset.mkdir()
@@ -65,4 +67,17 @@ def test_missing_demo_archive_reports_one_failure(tmp_path, capsys):
 
 def test_malformed_joint_targets_report_one_failure(tmp_path, capsys):
     write_demo(tmp_path, np.zeros((1, 5)))
+    assert_clean_fail(tmp_path, capsys)
+
+
+@pytest.mark.parametrize("metadata", [
+    {"sentence": "Put the green cube in the unknown tray."},
+    {"sentence": "Put a different cube in the left tray."},
+    {"seed": -1},
+    {"seed": 1.5},
+    {"seed": "1"},
+    {"seed": True},
+])
+def test_invalid_episode_metadata_reports_one_failure(tmp_path, capsys, metadata):
+    write_demo(tmp_path, np.tile(sort_scene.SORT_HOME, (1, 1)), **metadata)
     assert_clean_fail(tmp_path, capsys)

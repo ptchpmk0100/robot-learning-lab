@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -45,3 +46,22 @@ def test_missing_session_exits_with_one_failure(tmp_path):
     assert result.stdout.startswith("FAIL:")
     assert len(result.stdout.splitlines()) == 1
     assert "Traceback" not in result.stdout
+
+
+@pytest.mark.parametrize("field", ["key", "ee", "filtered", "target"])
+def test_truncated_frame_array_reports_one_failure(tmp_path, capsys, field):
+    session = tmp_path / "session.npz"
+    arrays = {
+        "key": np.array(["1", "", "", "", "", "2"]),
+        "ee": np.zeros((6, 3)),
+        "filtered": np.full((6, 2), 0.5),
+        "target": np.tile([0.20, 0.0, 0.10], (6, 1)),
+    }
+    arrays[field] = arrays[field][:1]
+    np.savez(session, **arrays)
+
+    assert ruler_strokes.main(str(session)) == 1
+    captured = capsys.readouterr()
+    line, = captured.out.splitlines()
+    assert line.startswith("FAIL:")
+    assert captured.err == ""

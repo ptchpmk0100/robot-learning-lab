@@ -43,7 +43,10 @@ def _stroke_lines(log):
 
 def main(path: str) -> int | None:
     try:
-        lines = _stroke_lines(load_log(path))
+        log = load_log(path)
+        if any(len(log[name]) != len(log["key"]) for name in ("ee", "filtered", "target")):
+            raise ValueError("key, ee, filtered, and target must share the same frame count")
+        lines = _stroke_lines(log)
     except (OSError, EOFError, BadZipFile, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         print(f"FAIL: cannot read the ruler session: {error!r}")
         return 1

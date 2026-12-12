@@ -16,6 +16,8 @@ try:
     with open(sys.argv[1]) as f:
         result = json.load(f)
     lo, hi = result["seeds"]
+    if any(type(bound) is not int or bound < 0 for bound in (lo, hi)):
+        raise ValueError("the result's seed bounds must be non-negative integers")
     seeds = range(lo, hi + 1)
     if not seeds:
         raise ValueError("the result has no seeds")

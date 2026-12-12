@@ -24,13 +24,21 @@ def main(argv=None) -> int:
     parser.add_argument("--episodes", required=True, help="episode indices, e.g. 0,100,200")
     args = parser.parse_args(argv)
     folder = Path(args.demos)
+    from rll.sort_scene import TRAYS, SortEnv, sentence_for
+
+    trays_by_sentence = {sentence_for(tray): tray for tray in TRAYS}
     try:
         listed = json.loads((folder / "tasks.json").read_text())["episodes"]
         wanted = [int(x) for x in args.episodes.split(",")]
         rows = []
         for index in wanted:
             entry = listed[index]
-            tray = entry["sentence"].split(" in the ")[1].removesuffix(" tray.")
+            sentence, seed = entry["sentence"], entry["seed"]
+            if not isinstance(sentence, str) or sentence not in trays_by_sentence:
+                raise ValueError(f"episode {index} has no valid sorting sentence")
+            if type(seed) is not int or seed < 0:
+                raise ValueError(f"episode {index} needs a non-negative integer seed")
+            tray = trays_by_sentence[sentence]
             with np.load(folder / "dataset" / entry["file"], allow_pickle=True) as data:
                 targets = np.asarray(data["joint_targets"])
             if targets.ndim != 2 or targets.shape[1] != 6:
@@ -40,14 +48,12 @@ def main(argv=None) -> int:
             with np.errstate(over="ignore"):
                 if not np.isfinite(targets.astype(np.float32)).all():
                     raise ValueError(f"episode {index} has joint targets outside the float32 range")
-            rows.append((index, int(entry["seed"]), tray, targets))
+            rows.append((index, seed, tray, targets))
     except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError, EOFError,
             BadZipFile, UnpicklingError) as error:
         detail = " ".join(str(error).splitlines())
         print(f"FAIL: cannot read the demonstrations: {type(error).__name__}: {detail}")
         return 1
-    from rll.sort_scene import SortEnv
-
     env = SortEnv()
     failed = False
     for index, seed, tray, targets in rows:

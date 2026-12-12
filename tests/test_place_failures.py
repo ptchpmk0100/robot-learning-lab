@@ -38,9 +38,16 @@ def test_cli_reports_failed_seed_and_population_geometry(tmp_path, monkeypatch, 
     assert captured.err == ""
 
 
-def test_malformed_result_exits_with_one_failure(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("contents", [
+    "{",
+    '{"seeds": [-1, 0], "policies": []}',
+    '{"seeds": [false, 0], "policies": []}',
+    '{"seeds": [0, true], "policies": []}',
+    '{"seeds": [0, 1.5], "policies": []}',
+])
+def test_malformed_result_exits_with_one_failure(tmp_path, monkeypatch, capsys, contents):
     result = tmp_path / "result.json"
-    result.write_text("{")
+    result.write_text(contents)
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(result)])
 
     with pytest.raises(SystemExit) as exit_info:
