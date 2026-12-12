@@ -197,21 +197,66 @@ def test_main_view_shows_the_cell_and_is_not_half_wall():
     assert int((green > 0).sum()) > 100, "the green cube is not visible in the main view"
 
 
-def test_an_attempt_where_the_hand_was_lost_is_dropped(tmp_path, monkeypatch, capsys):
+def _flag_every_output(monkeypatch):
     from dataclasses import replace
 
     from rll import sort_teleop
 
     original = sort_teleop.SortTeleop.update
     monkeypatch.setattr(sort_teleop.SortTeleop, "update", lambda self, frame: replace(original(self, frame), flagged=True))
+    return sort_teleop
+
+
+def test_an_attempt_where_the_hand_was_lost_is_dropped_only_when_asked(tmp_path, monkeypatch, capsys):
+    sort_teleop = _flag_every_output(monkeypatch)
     code = sort_teleop.main(["record", "--attempt-secs", "20", "--tray", "left", "--dry-run", "--out", str(tmp_path),
-                             "--episodes", "2"])
+                             "--episodes", "2", "--drop-lost-tracking"])
     out = capsys.readouterr().out
     assert code == 0
     (run,) = tmp_path.iterdir()
     assert read_dataset(run / "dataset").episodes == []
     assert "attempt dropped" in out
     assert out.splitlines()[-1] == "kept 0 of 2"
+
+
+def test_by_default_a_lost_hand_attempt_is_kept_and_flagged(tmp_path, monkeypatch, capsys):
+    sort_teleop = _flag_every_output(monkeypatch)
+    code = sort_teleop.main(["record", "--attempt-secs", "20", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                             "--episodes", "2"])
+    capsys.readouterr()
+    assert code == 0
+    (run,) = tmp_path.iterdir()
+    episodes = read_dataset(run / "dataset").episodes
+    assert episodes and all(episode.flagged for episode in episodes)
+
+
+@pytest.mark.parametrize("scale", ["0", "nan", "9"])
+def test_a_gain_scale_outside_the_safe_range_fails_in_one_line(tmp_path, capsys, scale):
+    from rll import sort_teleop
+
+    code = sort_teleop.main(["record", "--attempt-secs", "5", "--tray", "left", "--dry-run", "--out", str(tmp_path),
+                             "--gain-scale", scale])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == "" and len(captured.err.splitlines()) == 1 and captured.err.startswith("FAIL:")
+
+
+def test_gain_scale_changes_how_far_the_arm_goes_for_the_same_hand_movement():
+    from dataclasses import replace
+
+    from rll.sort_teleop import SORT_TELEOP_CONFIG, SortTeleop
+
+    def reach(scale):
+        config = replace(SORT_TELEOP_CONFIG, gain_y=SORT_TELEOP_CONFIG.gain_y * scale)
+        teleop = SortTeleop(config)
+        out = None
+        for step in range(60):
+            landmarks = np.full((21, 3), 0.5)
+            landmarks[:, 0] += 0.01 * min(step, 20)
+            out = teleop.update(HandFrame(step * CONTROL_DT, landmarks, None, True))
+        return out.info["target"][1]
+
+    assert reach(1.5) != reach(1.0)
 
 
 def test_ctrl_c_in_the_second_attempt_keeps_the_first_episode_and_reserves_both_seeds(tmp_path, monkeypatch):

@@ -68,8 +68,8 @@ class ScheduledSortEnv(SortEnv):
 class SortTeleop(Teleop):
     """Foundation hand tracking and clutch with the sorting workspace and IK."""
 
-    def __init__(self) -> None:
-        self._cfg = SORT_TELEOP_CONFIG
+    def __init__(self, config: TeleopConfig = SORT_TELEOP_CONFIG) -> None:
+        self._cfg = config
         self._arm = SortArmController()
         self.reset()
 
@@ -186,7 +186,7 @@ def _teleop_outputs(env, teleop, assist, frames):
         yield assist.update(out, ee=env.ee_position(), cube=env.cube_position())
 
 
-def _record_attempt(env, seed: int, outputs, source: str) -> Episode | None:
+def _record_attempt(env, seed: int, outputs, source: str, drop_lost: bool = False) -> Episode | None:
     initial = {key: value for key, value in env.snapshot().items() if key != "target_tray"}
     rows = []
     for out in outputs:
@@ -195,7 +195,7 @@ def _record_attempt(env, seed: int, outputs, source: str) -> Episode | None:
                      out.info.get("assist") == "active"))
         env.step(out.joint_targets)
         if env.success() and env.is_sorted():
-            if out.flagged:                  # the foundation's recorder also drops episodes where the hand was lost
+            if out.flagged and drop_lost:    # the foundation's recorder drops these; kept by default for a narrow webcam
                 print(f"seed {seed}: the hand was out of view for more than "
                       f"{TeleopConfig().lost_after_s:g} s, attempt dropped", flush=True)
                 return None
@@ -247,7 +247,9 @@ def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
     suffix = "sort-teleop-dry-run" if args.dry_run else "sort-teleop"
     folder = new_run_folder(args.out, suffix)
     writer = DatasetWriter(folder / "dataset")
-    teleop, assist = SortTeleop(), SortAssist()
+    config = replace(SORT_TELEOP_CONFIG, gain_y=SORT_TELEOP_CONFIG.gain_y * args.gain_scale,
+                     gain_z=SORT_TELEOP_CONFIG.gain_z * args.gain_scale)
+    teleop, assist = SortTeleop(config), SortAssist()
     source = "synthetic" if args.dry_run else "human"
     kept = 0
     attempted = []
@@ -260,7 +262,8 @@ def _record(env, seeds, frames, steps, args, running=lambda: True) -> None:
             env.reset(seed)
             teleop.reset()
             assist.reset()
-            episode = _record_attempt(env, seed, _teleop_outputs(env, teleop, assist, frames(env, steps)), source)
+            episode = _record_attempt(env, seed, _teleop_outputs(env, teleop, assist, frames(env, steps)), source,
+                                 args.drop_lost_tracking)
             if episode is not None:
                 writer.add(episode)
                 kept += 1
@@ -278,12 +281,18 @@ def main(argv=None) -> int:
     record.add_argument("--tray", required=True, choices=TRAYS)
     record.add_argument("--dry-run", action="store_true", help="use synthetic hand frames")
     record.add_argument("--out", type=Path, default=Path("runs"), help="parent of the new run folder")
+    record.add_argument("--gain-scale", type=float, default=1.0,
+                        help="multiply the hand-to-arm gains (sideways and up): a smaller hand movement covers the workspace")
+    record.add_argument("--drop-lost-tracking", action="store_true",
+                        help="drop attempts where the hand was out of view for more than 0.3 s while the clutch was engaged")
     record.add_argument("--episodes", type=int, default=5, help="number of attempts (default: %(default)s)")
     args = parser.parse_args(argv)
     try:
         steps = args.attempt_secs * CONTROL_HZ
         if not math.isfinite(steps) or steps < 1:
             raise ValueError(f"--attempt-secs must be finite and at least {CONTROL_DT:g}")
+        if not math.isfinite(args.gain_scale) or not 0.5 <= args.gain_scale <= 4.0:
+            raise ValueError("--gain-scale must be between 0.5 and 4")
         if args.episodes < 1:
             raise ValueError("--episodes must be positive")
         used = set() if args.dry_run else _previous_seeds(args.out)
