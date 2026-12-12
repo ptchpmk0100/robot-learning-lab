@@ -114,3 +114,18 @@ most 2 of 100 for each tray.
   30 of 100 to go on, 80 to call it working.
 - **Held-out.** Scored once, per tray, for the final configuration only.
 - A missed bar is reported as missed, with the stage where it stopped. The GPU-hour cap above still applies.
+
+## Added 2026-12-12, before the first counted human pilot: webcam recording of left-tray demonstrations
+
+Recorder: `python -m rll.sort_teleop record` (`src/rll/sort_teleop.py`), human seeds 4100-4199, left tray. Success is the sorting
+rule of `SortEnv` (cube inside the tray walls, at rest, not touching the robot, held), read from the simulator.
+The first practice sessions on 2026-12-12 with a 20 s limit kept 0 of 20 attempts; the owner reported that cubes far from
+the arm cannot be brought to the tray in 20 s by hand. These values are chosen, not measured.
+
+- **Pilot (5 attempts, counted).** Limit 40 s per attempt (800 steps). At least 3 of 5 kept, and the median of the kept episodes
+  at most 600 steps. Practice attempts are not counted and are not reported as the pilot.
+- **Then** 15 more kept episodes with the same limit; the pilot's kept episodes stay in the set.
+- **Known risk, stated before the run:** the scoring cap is 400 steps, and the scripted demos take 286-306. A policy trained on
+  slower human demos may finish too slowly for the cap. Idle time is trimmed or the demos are sped up before training, and
+  the scored policy is judged only by the unchanged bars above.
+- Every kept episode must replay (`python -m rll.sort_replay_check`, at least 95 percent), or the set is rejected.
