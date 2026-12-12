@@ -1446,7 +1446,7 @@ env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md
 env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q
 ```
 
-**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): `PASS: bars committed 2026-12-09 13:41Z, 12 trained-policy scoring folder(s), none older`
+**Result**, verified (`env -u PYTHONPATH uv run python tools/check_bars_first.py docs/BARS.md`, exit 0): `PASS: bars committed 2026-12-09 13:41Z, 12 trained-policy scoring folder(s), none older` when first written on 2026-12-09; the same command now prints 43 folders with the same PASS (more scored runs exist), re-run 2026-12-12 (exit 0)
 (as of 2026-12-10; when this slice was written no trained policy had been scored).
 The tests cover a scored folder older than the bars, UTC comparison across time zones, a back-dated later edit, each of the six sections missing or empty, an uncommitted file, and malformed result files:
 verified (`env -u PYTHONPATH uv run pytest tests/test_check_bars_first.py -q`, exit 0, 31 passed).
