@@ -141,3 +141,18 @@ steered to the trays by hand in a reasonable time. The practice sessions kept 0 
   sorting scene (`python -m rll.sort_teleop record`; replay and rendering from the stored episodes). Each shown episode must pass
   `python -m rll.sort_replay_check`.
 - The recorder, its replay check and the labeller stay in the repo as built and tested tools.
+
+## Added 2026-12-12 (later), before any training on human demonstrations: one ACT run on the right tray with scripted and human demos
+
+The owner can steer the arm to the right tray (the top one in the top view, tray centre x 0.29, y 0.18) more easily than to the
+left one, so the human demonstrations are recorded for the **right** tray. This replaces the left-tray choice above. Values are chosen, not measured.
+- **Human demos.** `python -m rll.sort_teleop record --tray right`, human seeds 4100-4199, 40 s per attempt, webcam at the widest size found by
+  `scripts/webcam_fov_probe.py`. Target: at least 5 kept; whatever is kept is used, and the README states the true number M. Episodes where the
+  hand was lost are kept and counted separately (`flagged`). Every episode used must replay in the simulator (`python -m rll.sort_replay_check`).
+- **Training mix.** The 100 scripted right-tray demonstrations plus the M human ones, merged with `scripts/sort_human_labels.py merge`. Idle time
+  and the slower pace of the human demos are handled by a rule written down before the run; the run's config says which rule was used.
+- **Scored** on the right tray, development seeds, with the unchanged one-tray ACT bars (30 of 100 to go on, 80 to call it working), with the
+  null checks. The README says "N scripted and M human demonstrations". There is **no** scripted-only run on the right tray, so the repo makes **no
+  claim** that the human demonstrations helped or did not help.
+- The scripted demos may be re-recorded first if the still-phase fix of the scripted expert is approved; the run then says which set it used.
+- The two human-pilot bars above stay withdrawn.
