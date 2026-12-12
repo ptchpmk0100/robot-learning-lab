@@ -65,6 +65,7 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
     mode.add_argument("--open-loop", action="store_true", help="use the legacy IK warm start")
     mode.add_argument("--closed-loop", action="store_true",
                       help="start IK from the measured joints (automatic with positive noise)")
+    parser.add_argument("--reactive", action="store_true", help="advance expert phases from the measured state")
     try:
         args = parser.parse_args(argv)
         if args.per_tray <= 0:
@@ -83,7 +84,8 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
     started = time.time()
     closed_loop = args.closed_loop or (args.noise_mm > 0 and not args.open_loop)
     env = env_factory()
-    expert = SortExpert(closed_loop=closed_loop) if expert_factory is None else expert_factory()
+    expert = (SortExpert(closed_loop=closed_loop, reactive=args.reactive)
+              if expert_factory is None else expert_factory())
     accepted: list[tuple[str, Episode, float]] = []
     seed_iter = iter(seeds)
     for tray in TRAYS:

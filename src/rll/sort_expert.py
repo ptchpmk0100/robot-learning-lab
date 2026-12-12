@@ -15,7 +15,7 @@ from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN, ArmController, _align_axi
 
 from rll.run_folder import new_run_folder
 from rll.seeds import SORT_DEV_SEEDS, SORT_TUNE_SEEDS
-from rll.sort_scene import EPISODE_STEPS, SORT_HOME, TRAYS, SortEnv
+from rll.sort_scene import CUBE_HALF, EPISODE_STEPS, SORT_HOME, TRAYS, SortEnv
 
 HOVER_Z = 0.12
 GRASP_Z = 0.025
@@ -31,6 +31,13 @@ RELEASE_STEPS = 20
 RETREAT_STEPS = 35
 CARRY_BEND_X = 0.20                  # a straight carry ran at the edge of reach and the cube slipped out (tune seeds)
 
+REACTIVE_APPROACH_STEP_M = 0.012
+REACTIVE_VERTICAL_STEP_M = 0.005
+REACTIVE_LIFT_STEP_M = 0.003
+REACTIVE_HOVER_XY_TOLERANCE_M = 0.006
+REACTIVE_PICK_TOLERANCE_M = 0.0075
+REACTIVE_GRASP_RETRIES = 2
+
 
 class SortArmController(ArmController):
     """Differential IK whose home and orientation reference match the sorting arm."""
@@ -41,14 +48,20 @@ class SortArmController(ArmController):
         data = mujoco.MjData(self._model)
         data.qpos[:] = self._home_q
         mujoco.mj_forward(self._model, data)
-        site = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
-        self._home_position = data.site_xpos[site].copy()
-        self._home_rotation = _align_axis_down(data.site_xmat[site].reshape(3, 3).copy())
+        self._gripper_site = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+        self._home_position = data.site_xpos[self._gripper_site].copy()
+        self._home_rotation = _align_axis_down(data.site_xmat[self._gripper_site].reshape(3, 3).copy())
         self._home_yaw = math.atan2(self._home_position[1], self._home_position[0])
         self.reset()
 
     def set_joints(self, joints) -> None:
         self._cfg.update(q=np.asarray(joints, dtype=float))
+
+    def measured_position(self, data: mujoco.MjData, joints) -> np.ndarray:
+        """Find the measured gripper frame while preserving the IK warm start."""
+        data.qpos[:] = joints
+        mujoco.mj_kinematics(self._model, data)
+        return data.site_xpos[self._gripper_site]
 
 
 def grasp_point(cube_xyz, z: float = GRASP_Z) -> np.ndarray:
@@ -68,12 +81,26 @@ def action_noise(seed: int, noise_mm: float):
         yield rng.normal(0, noise_mm / 1000, size=3)
 
 
+def _step_towards(position: np.ndarray, goal: np.ndarray, limit: float) -> np.ndarray:
+    delta = goal - position
+    distance = np.linalg.norm(delta)
+    return goal if distance <= limit else position + (limit / distance) * delta
+
+
+def _carry_point(start: np.ndarray, above: np.ndarray, fraction: float) -> np.ndarray:
+    if CARRY_BEND_X is None:
+        return start + fraction * (above - start)
+    control = np.array([min(CARRY_BEND_X, start[0], above[0]), (start[1] + above[1]) / 2, HOVER_Z])
+    return (1 - fraction) ** 2 * start + 2 * fraction * (1 - fraction) * control + fraction ** 2 * above
+
+
 class SortExpert:
     """Observation-only scripted sorting policy."""
 
-    def __init__(self, *, closed_loop: bool = False) -> None:
+    def __init__(self, *, closed_loop: bool = False, reactive: bool = False) -> None:
         self._arm = SortArmController()
         self._closed_loop = closed_loop
+        self._measured = mujoco.MjData(self._arm._model) if reactive else None
         self.reset()
 
     def reset(self) -> None:
@@ -81,6 +108,10 @@ class SortExpert:
         self._step = 0
         self._cube = None
         self._target = None
+        self._phase = "approach"
+        self._phase_steps = 0
+        self._last_gripper = GRIPPER_OPEN
+        self._grasp_retries = 0
 
     def _waypoint(self, obs):
         approach, descend, close, lift, carry, lower, release, retreat = (
@@ -121,10 +152,7 @@ class SortExpert:
             fraction = (t - lift_end + 1) / carry
             start = np.array([pick[0], pick[1], HOVER_Z])
             above = np.array([place[0], place[1], HOVER_Z])
-            target, grip = start + fraction * (above - start), GRIPPER_CLOSED
-            if CARRY_BEND_X is not None:           # quadratic curve, its control point pulled towards the base
-                control = np.array([min(CARRY_BEND_X, start[0], above[0]), (start[1] + above[1]) / 2, HOVER_Z])
-                target = (1 - fraction) ** 2 * start + 2 * fraction * (1 - fraction) * control + fraction ** 2 * above
+            target, grip = _carry_point(start, above, fraction), GRIPPER_CLOSED
         elif t < lower_end:
             fraction = (t - carry_end + 1) / lower
             target = np.array([place[0], place[1], HOVER_Z + fraction * (GRASP_Z - HOVER_Z)])
@@ -137,13 +165,86 @@ class SortExpert:
             grip = GRIPPER_OPEN
         return target, grip
 
+    def _reactive_waypoint(self, obs, measured: mujoco.MjData):
+        cube = np.asarray(obs["cube_pose"][:3])
+        tray = TRAYS[obs["target_tray"]]
+        joints = obs["joint_pos"]
+        hand = self._arm.measured_position(measured, joints)
+        gripper = joints[5]
+        phase = self._phase
+        steps = self._phase_steps
+
+        at_hover_height = hand[2] >= HOVER_Z - 0.004
+        lift_finished = phase == "lift" and (at_hover_height or steps >= LIFT_STEPS)
+        lost_cube = cube[2] < 0.045 and (lift_finished or phase == "carry")
+        if lost_cube and self._grasp_retries < REACTIVE_GRASP_RETRIES:
+            phase, steps = "approach", 0
+            self._grasp_retries += 1
+            self._cube = None
+        if self._cube is None:
+            self._cube = cube.copy()
+        # A higher retry can clear the lip when picking a cube near the source tray wall.
+        pick = grasp_point(self._cube, GRASP_Z + self._grasp_retries * 0.005)
+        hover = grasp_point(self._cube, HOVER_Z)
+        place = grasp_point(tray.center_xy)
+        above = grasp_point(tray.center_xy, HOVER_Z)
+        cube_to_tray = np.linalg.norm(cube[:2] - tray.center_xy)
+
+        # A grasped cube can stop the jaws short of the joint limit.
+        grasp_closed = gripper < 0.7 and abs(gripper - self._last_gripper) < 0.01
+        self._last_gripper = gripper
+        if phase == "approach" and (
+            (np.linalg.norm(hand[:2] - hover[:2]) <= REACTIVE_HOVER_XY_TOLERANCE_M and gripper >= 1.0)
+            or steps >= APPROACH_STEPS
+        ):
+            phase = "descend"
+        elif phase == "descend" and (
+            np.linalg.norm(hand - pick) <= REACTIVE_PICK_TOLERANCE_M or steps >= DESCEND_STEPS
+        ):
+            phase = "close"
+        elif phase == "close" and (grasp_closed or steps >= CLOSE_STEPS):
+            phase = "lift"
+        elif phase == "lift" and ((cube[2] > 0.06 and at_hover_height) or steps >= LIFT_STEPS):
+            phase = "carry"
+        elif phase == "carry" and (
+            (cube_to_tray <= 0.012 and np.linalg.norm(hand - above) <= 0.012) or steps >= CARRY_STEPS
+        ):
+            phase = "lower"
+        elif phase == "lower" and (
+            (cube_to_tray <= 0.02 and cube[2] <= tray.floor_top + CUBE_HALF + 0.008) or steps >= LOWER_STEPS
+        ):
+            phase = "release"
+        elif phase == "release" and (gripper >= 1.0 or steps >= RELEASE_STEPS):
+            phase = "retreat"
+        if phase != self._phase:
+            self._phase = phase
+            steps = 0
+        self._phase_steps = steps + 1
+
+        if phase == "approach":
+            return _step_towards(hand, hover, REACTIVE_APPROACH_STEP_M), GRIPPER_OPEN
+        if phase == "descend":
+            return _step_towards(hand, pick, REACTIVE_VERTICAL_STEP_M), GRIPPER_OPEN
+        if phase == "close":
+            return pick, GRIPPER_CLOSED
+        if phase == "lift":
+            return _step_towards(hand, hover, REACTIVE_LIFT_STEP_M), GRIPPER_CLOSED
+        if phase == "carry":
+            return _carry_point(hover, above, (steps + 1) / CARRY_STEPS), GRIPPER_CLOSED
+        if phase == "lower":
+            return _step_towards(hand, place, REACTIVE_VERTICAL_STEP_M), GRIPPER_CLOSED
+        if phase == "release":
+            return place, GRIPPER_OPEN
+        return _step_towards(hand, above, REACTIVE_VERTICAL_STEP_M), GRIPPER_OPEN
+
     def __call__(self, obs):
         clean, _ = self.actions(obs)
         return clean
 
     def actions(self, obs, offset: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Return the clean label and the action to execute for the same observation."""
-        target, grip = self._waypoint(obs)
+        target, grip = (self._waypoint(obs) if self._measured is None
+                        else self._reactive_waypoint(obs, self._measured))
         if self._closed_loop:
             self._arm.set_joints(obs["joint_pos"])
         start = self._arm._cfg.q.copy() if offset is not None else None

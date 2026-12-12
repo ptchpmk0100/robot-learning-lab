@@ -3,6 +3,7 @@ import hashlib
 import json
 
 import numpy as np
+import pytest
 from teleop_il.dataset import read_dataset
 
 import rll.seeds as seed_blocks
@@ -143,11 +144,25 @@ def test_noisy_recording_is_reproducible_and_labels_are_clean():
     np.testing.assert_array_equal(noisy.joint_targets, expected)
 
 
-def test_malformed_argument_returns_one_fail_line(capsys):
-    assert main(["--per-tray", "1", "--noise-mm", "nan"]) == 1
+def test_reactive_flag_combines_with_closed_loop(tmp_path, monkeypatch):
+    def make_expert(*, closed_loop, reactive):
+        assert closed_loop and reactive
+        return FakeExpert()
+
+    monkeypatch.setattr("rll.sort_demos.SortExpert", make_expert)
+    args = ["--per-tray", "1", "--runs-dir", str(tmp_path), "--reactive", "--closed-loop"]
+    assert main(args, seeds=SORT_DEMO_SEEDS[:6], env_factory=FakeEnv) == 0
+
+
+@pytest.mark.parametrize(("args", "message"), [
+    (["--noise-mm", "nan"], "--noise-mm must be finite and nonnegative"),
+    (["--reactive=true"], "argument --reactive: ignored explicit argument 'true'"),
+])
+def test_malformed_argument_returns_one_fail_line(capsys, args, message):
+    assert main(["--per-tray", "1", *args]) == 1
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err.splitlines() == ["FAIL: --noise-mm must be finite and nonnegative"]
+    assert output.err.splitlines() == [f"FAIL: {message}"]
 
 
 def test_malformed_task_file_returns_one_fail_line(tmp_path, capsys):

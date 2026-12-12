@@ -4,6 +4,7 @@ import math
 
 import mujoco
 import numpy as np
+import pytest
 from teleop_il.ik import _align_axis_down
 
 from rll.seeds import SORT_TUNE_SEEDS
@@ -115,9 +116,10 @@ def test_closed_loop_zero_noise_matches_or_beats_open_loop():
     assert closed_successes >= opened_successes
 
 
-def test_closed_loop_ik_starts_from_latest_joint_measurement():
+@pytest.mark.parametrize("reactive", [False, True])
+def test_closed_loop_ik_starts_from_latest_joint_measurement(reactive):
     obs = SortEnv().reset(SORT_TUNE_SEEDS[0])
-    closed = SortExpert(closed_loop=True)
+    closed = SortExpert(closed_loop=True, reactive=reactive)
     closed(obs)
     moved = {**obs, "joint_pos": obs["joint_pos"] + [0.2, 0, 0, 0, 0, 0]}
     observed_starts = []
@@ -130,3 +132,23 @@ def test_closed_loop_ik_starts_from_latest_joint_measurement():
     closed._arm.track = observe_start
     closed.actions(moved, np.array([0.005, 0, 0]))
     np.testing.assert_array_equal(observed_starts, [moved["joint_pos"]] * 2)
+
+
+@pytest.mark.parametrize("closed_loop", [False, True])
+@pytest.mark.parametrize("seed", SORT_TUNE_SEEDS[:5])
+def test_reactive_expert_sorts_without_an_early_still_run(seed, closed_loop):
+    env = SortEnv()
+    expert = SortExpert(reactive=True, closed_loop=closed_loop)
+    obs = env.reset(seed)
+    still_run = longest_still = 0
+    for step in range(EPISODE_STEPS):
+        previous_joints = obs["joint_pos"]
+        obs = env.step(expert(obs))
+        if step < 100:
+            joint_move = np.abs(obs["joint_pos"] - previous_joints).max()
+            still_run = still_run + 1 if joint_move < 0.002 else 0
+            longest_still = max(longest_still, still_run)
+        if env.success():
+            break
+    assert longest_still <= 5
+    assert env.success()
