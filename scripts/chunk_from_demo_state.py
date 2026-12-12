@@ -47,10 +47,14 @@ def main(argv=None) -> int:
     parser.add_argument("--demos", required=True)
     parser.add_argument("--episodes", default="0,100,200")
     parser.add_argument("--block", type=int, default=50)
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda", help="cpu leaves the GPU to a training run (about 25 s per chunk)")
+    parser.add_argument("--max-start", type=int, default=None, help="only blocks that start before this step")
     args = parser.parse_args(argv)
     try:
         if args.block < 1:
             raise ValueError("--block must be at least 1")
+        if args.max_start is not None and args.max_start < 1:
+            raise ValueError("--max-start must be at least 1")
         if not (Path(args.checkpoint) / "config.json").is_file():
             raise ValueError(f"{args.checkpoint} has no config.json: it is not a pretrained_model folder")
         rows = read_episodes(Path(args.demos), [int(x) for x in args.episodes.split(",")])
@@ -59,13 +63,13 @@ def main(argv=None) -> int:
         return 1
     block = args.block
     env = SortEnv()
-    kind, rest = h.parse_policy("lerobot-cuda:" + args.checkpoint)
+    kind, rest = h.parse_policy(("lerobot-cuda:" if args.device == "cuda" else "lerobot:") + args.checkpoint)
     policy = PipePolicy(server_command(kind, rest, {}))
     try:
         for index, seed, tray, qpos, qvel, targets in rows:
             print(f"\nepisode {index} seed {seed} tray {tray}: {len(targets)} stored steps")
             print(" block start | action diff (mean abs) | joint diff at block end (max) | target z policy | target z demo")
-            for start in range(0, len(targets) - 1, block):
+            for start in range(0, min(len(targets) - 1, args.max_start if args.max_start is not None else len(targets)), block):
                 env.reset(seed, tray=tray)
                 env.data.qpos[:], env.data.qvel[:] = qpos[start], qvel[start]
                 mujoco.mj_forward(env.model, env.data)
