@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from pickle import UnpicklingError
+from zipfile import BadZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -46,7 +48,8 @@ def main(argv=None) -> int:
             grips = [round(float(targets[k][5]), 3) for k in (44, 84, 99)]
             print(f"episode {index} seed {seed} tray {tray}: hand z below 0.10 at step {first}, "
                   f"z at step 44 {heights[44]:.3f}, stored gripper at 44/84/99 {grips}")
-    except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError) as error:
+    except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, EOFError, BadZipFile,
+            UnpicklingError) as error:
         print(f"FAIL: {type(error).__name__}: {' '.join(str(error).splitlines())}")
         return 1
     return 0
