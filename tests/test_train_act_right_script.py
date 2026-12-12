@@ -58,7 +58,7 @@ exit "${TRAINER_EXIT:-7}"
     return run
 
 
-def write_pair(tmp_path, *, seeds=SEEDS, indices=None, sentences=None, tasks_sentence=None, change=None):
+def write_pair(tmp_path, *, seeds=SEEDS, task_seeds=None, indices=None, sentences=None, tasks_sentence=None, change=None):
     export = tmp_path / "explicit export"
     mix = tmp_path / "combined input"
     meta = export / "dataset" / "meta"
@@ -69,7 +69,7 @@ def write_pair(tmp_path, *, seeds=SEEDS, indices=None, sentences=None, tasks_sen
     if sentences is None:
         sentences = (RIGHT,) * len(SEEDS)
     tasks = [{"seed": seed, "sentence": sentence, "sha256": hashlib.sha256(str(i).encode()).hexdigest()}
-             for i, (seed, sentence) in enumerate(zip(SEEDS, sentences, strict=True))]
+             for i, (seed, sentence) in enumerate(zip(task_seeds or SEEDS, sentences, strict=True))]
     raw_tasks = json.dumps({"episodes": tasks}).encode()
     episodes = [task | {"episode_index": i, "seed": seed}
                 for task, i, seed in zip(tasks, indices, seeds, strict=True)]
@@ -183,4 +183,12 @@ def test_requires_export_and_merge_paths(tmp_path, launch):
     completed = launch()
     assert completed.returncode == 2, completed.stdout + completed.stderr
     assert "EXP MIX" in completed.stderr
+    assert not (tmp_path / "trainer-invoked").exists()
+
+
+@pytest.mark.parametrize("seed", [10000, 60000, 70000])
+def test_refuses_seeds_that_are_not_training_seeds(tmp_path, launch, seed):
+    completed = launch(*write_pair(tmp_path, seeds=(*SEEDS[:-1], seed), task_seeds=(*SEEDS[:-1], seed)))
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    assert "training seeds must be below 10000" in completed.stderr
     assert not (tmp_path / "trainer-invoked").exists()

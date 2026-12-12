@@ -13,9 +13,11 @@ def test_compare_reports_identical_and_different_bytes(tmp_path, capsys):
     np.save(b, np.ones((1, 4, 6), np.float32))
     np.save(c, np.ones((1, 4, 6), np.float32) + np.float32(1e-7))
     assert probe.main(["--compare", str(a), str(b)]) == 0
-    assert "identical bytes" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "identical bytes" in out and "0.000e+00" in out
     assert probe.main(["--compare", str(a), str(c)]) == 0
-    assert "different bytes" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "different bytes" in out and "0.000e+00" not in out and "e-07" in out
 
 
 def test_bad_inputs_print_one_fail_line(tmp_path, capsys):
@@ -24,3 +26,22 @@ def test_bad_inputs_print_one_fail_line(tmp_path, capsys):
     assert probe.main([]) == 1
     out = capsys.readouterr().out
     assert out.count("FAIL:") == 3
+
+
+def test_malformed_files_print_one_fail_line(tmp_path, capsys):
+    good = tmp_path / "good.npy"
+    np.save(good, np.ones((2, 2), np.float32))
+    empty_file = tmp_path / "empty.npy"
+    empty_file.write_bytes(b"")
+    zero_size = tmp_path / "zero.npy"
+    np.save(zero_size, np.zeros((0,), np.float32))
+    text = tmp_path / "text.npy"
+    np.save(text, np.array(["a", "b"]))
+    archive = tmp_path / "archive.npz"
+    np.savez(archive, x=np.ones(2))
+    other_shape = tmp_path / "shape.npy"
+    np.save(other_shape, np.ones((3,), np.float32))
+    for bad in (empty_file, zero_size, text, archive, other_shape):
+        assert probe.main(["--compare", str(good), str(bad)]) == 1, bad
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 5 and all(line.startswith("FAIL:") for line in out)

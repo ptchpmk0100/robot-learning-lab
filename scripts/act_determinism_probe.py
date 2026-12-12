@@ -23,12 +23,16 @@ def _fail(message: str) -> int:
 def compare(paths: list[str]) -> int:
     try:
         arrays = [np.load(p, allow_pickle=False) for p in paths]
-    except (OSError, ValueError) as error:
-        return _fail(f"cannot read the files: {type(error).__name__}: {error}")
-    if len(arrays) != 2 or arrays[0].shape != arrays[1].shape:
-        return _fail("need exactly two files with the same shape")
-    diff = float(np.abs(arrays[0].astype(np.float64) - arrays[1].astype(np.float64)).max())
-    print(f"largest absolute difference between the two files: {diff:.3e} ({'identical bytes' if arrays[0].tobytes() == arrays[1].tobytes() else 'different bytes'})")
+        if len(arrays) != 2 or any(not isinstance(a, np.ndarray) or a.dtype.kind not in "fiu" or a.size == 0
+                                   for a in arrays):
+            return _fail("need exactly two non-empty numeric .npy arrays")
+        if arrays[0].shape != arrays[1].shape:
+            return _fail("need exactly two files with the same shape")
+        diff = float(np.abs(arrays[0].astype(np.float64) - arrays[1].astype(np.float64)).max())
+        same = arrays[0].tobytes() == arrays[1].tobytes()
+    except (OSError, ValueError, EOFError, TypeError, RecursionError) as error:
+        return _fail(f"cannot read or compare the files: {type(error).__name__}: {error}")
+    print(f"largest absolute difference between the two files: {diff:.3e} ({'identical bytes' if same else 'different bytes'})")
     return 0
 
 
