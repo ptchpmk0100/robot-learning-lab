@@ -67,7 +67,7 @@ def load_mean_image(path: Path) -> np.ndarray:
 
 
 def _parser():
-    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = ArgumentParser(description=__doc__, prog="blank_camera.py [score]", allow_abbrev=False)
     parser.add_argument("--policy", required=True, help="do-nothing, random, expert, lerobot:DIR or pipe:COMMAND")
     parser.add_argument("--condition", choices=("none", "black", "gray"), default="none")
     parser.add_argument("--camera", choices=(*CAMERAS, "both"), default="both")
@@ -124,6 +124,9 @@ def _run(args, seed_blocks, env_factory, max_steps):
 
 
 def main(argv=None, *, seed_blocks=SEED_BLOCKS, env_factory=SortEnv, max_steps=EPISODE_STEPS):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["score"]:
+        argv = argv[1:]
     try:
         return _run(_parser().parse_args(argv), seed_blocks, env_factory, max_steps)
     except (HarnessError, PolicyServerError, OSError) as err:

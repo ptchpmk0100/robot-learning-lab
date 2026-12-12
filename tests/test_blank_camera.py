@@ -99,6 +99,16 @@ def read_result(folder):
     return json.loads((folder / "result.json").read_text())
 
 
+def test_score_subcommand_accepts_null_policy_on_right_tray():
+    args = ["score", "--policy", "do-nothing", "--tray", "right", "--seeds", "dev"]
+    assert blank_camera.main(args, seed_blocks=SEEDS, env_factory=FakeEnv, max_steps=1) == 0
+    (folder,) = Path("runs").iterdir()
+    result = read_result(folder)
+    assert result["policy"] == "do-nothing"
+    (row,) = result["trays"]
+    assert (row["tray"], row["successes"], row["n"]) == ("right", 0, len(SEEDS["dev"]))
+
+
 @pytest.mark.parametrize(("condition", "camera", "replacement"), [
     ("none", "both", None),
     ("black", "front", 0),
