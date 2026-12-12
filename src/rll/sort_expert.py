@@ -13,6 +13,7 @@ import numpy as np
 from teleop_il.evaluation import HoldPolicy, RandomPolicy
 from teleop_il.ik import GRIPPER_CLOSED, GRIPPER_OPEN, ArmController, _align_axis_down
 
+from rll.gate import null_verdict
 from rll.run_folder import new_run_folder
 from rll.seeds import SORT_DEV_SEEDS, SORT_TUNE_SEEDS
 from rll.sort_scene import CUBE_HALF, EPISODE_STEPS, SORT_HOME, TRAYS, SortEnv
@@ -340,9 +341,10 @@ def check_closed_loop(runs_dir: Path, count: int) -> int:
     print(f"closed loop at 5 mm noise: {noisy}/{n}")
     print(f"maximum commanded pick-point difference at 0 mm noise: {pick_distance:.6f} mm")
 
-    failures = []
-    if hold_count != 0 or random_count > 2:
-        failures.append("null controls exceeded their success limits")
+    is_trial = n < len(SORT_TUNE_SEEDS)
+    failures = null_verdict(n_null, hold_count, random_count)
+    if is_trial:
+        failures.append(f"trial used {n} of {len(SORT_TUNE_SEEDS)} expert seeds")
     if noisy * 100 < 90 * n:
         failures.append("closed loop at 5 mm noise scored below 90%")
     if closed < opened:
@@ -353,7 +355,7 @@ def check_closed_loop(runs_dir: Path, count: int) -> int:
         "seed_block": "SORT_TUNE_SEEDS", "noise_mm": 5, "null_seed_count": n_null,
         "do_nothing": hold_count, "random": random_count, "open_loop": opened,
         "closed_loop": closed, "closed_loop_5mm": noisy, "max_pick_distance_mm": pick_distance,
-        "episodes": cases, "seconds": time.monotonic() - started, "passed": not failures,
+        "episodes": cases, "seconds": time.monotonic() - started, "trial": is_trial, "passed": not failures,
     }, indent=2) + "\n")
     print(f"written to {folder}")
     if failures:
@@ -371,7 +373,8 @@ def main(argv=None) -> int:
     checker.add_argument("--min", type=int, default=90, dest="minimum")
     closed = subparsers.add_parser("check-closed-loop")
     closed.add_argument("--runs-dir", type=Path, default=Path("runs"))
-    closed.add_argument("--count", type=int, choices=(20, len(SORT_TUNE_SEEDS)), default=len(SORT_TUNE_SEEDS))
+    closed.add_argument("--count", type=int, choices=(20, len(SORT_TUNE_SEEDS)), default=len(SORT_TUNE_SEEDS),
+                        help="number of expert seeds (a reduced count is a trial and cannot pass)")
     args = parser.parse_args(argv)
     if args.command == "check-closed-loop":
         return check_closed_loop(args.runs_dir, args.count)
