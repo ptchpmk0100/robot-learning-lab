@@ -172,3 +172,10 @@ Values are chosen, not measured. The reactive scripted expert (no long still pha
   right tray (never on development seeds), then scored once on development seeds with the one-tray ACT bars above (30 to go on, 80 working)
   and the null checks. No scripted-only right-tray run exists, so no claim is made about the effect of the human demos.
 - Held-out seeds are not used.
+
+## Correction 2026-12-12 (afternoon): the still-stretch rule covers scripted demos only
+The text above said the rule holds "for every demo source" and also that the human demos are not trimmed. Both cannot be true: all 9 kept
+human demos have a still run of 9 to 26 steps in the first 100 (`env -u PYTHONPATH uv run python scripts/early_trace.py --part a --demos runs/20261212T112720Z-sort-combined --episodes 100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126 --steps 100`, exit 0; the 27 rows are the 9 human demos three times). Fixed now:
+- The rule (no run over 5 steps) applies to the **scripted** demos only. The human demos are used as recorded, repeated 3 times, with their natural pauses.
+- So the ACT right-tray run has human pauses in its data by design. If it stalls, the stall is not blamed on the scripted demos alone, and the result says so.
+- A run on scripted-only demos (no human episodes) is the only run that can test the still-stretch idea cleanly; none is planned for the right tray yet.
