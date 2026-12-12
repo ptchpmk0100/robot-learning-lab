@@ -13,7 +13,8 @@ Part b traces the policy from reset and needs a GPU.
 
 Part a counts transitions k to k+1 with joint movement below 0.002 rad and action movement at least
 0.002 rad. Runs use inclusive step indices and ties go to the earlier run. The stored descent proxy
-is the first action change of at least 0.002 rad after the longest joint-still run, or "never".
+is the destination action row of the first change of at least 0.002 rad leaving or following
+the longest joint-still run, or "never".
 
 Part b logs joint gap and hand height before applying the action for each step, aligned with the
 stored state at that step. Descent start is the first hand height below 0.10 m. A time-keyed signature
@@ -76,7 +77,7 @@ def report_stored(rows: list[tuple], steps: int) -> None:
         still_run = longest_run(still)
         descent = "never"
         if still_run:
-            descent = next((k for k in range(still_run[2] + 1, steps) if changing[k]), "never")
+            descent = next((k + 1 for k in range(still_run[2], steps) if changing[k]), "never")
         if still_run and still_run[0] > STILL_LIMIT:
             over.append((index, seed, still_run[0]))
         still_text = f"{still_run[0]} (first step {still_run[1]}, last step {still_run[2]})" if still_run else "none"

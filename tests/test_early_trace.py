@@ -53,10 +53,17 @@ def test_stored_trace_finds_the_longest_hidden_window(tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.out == (
         "episode 0 seed 9400 tray left: longest still run 3 (first step 1, last step 3), longest hidden run 3 (first step 1, last step 3), "
-        "hidden steps 4, stored descent proxy 5\n"
+        "hidden steps 4, stored descent proxy 4\n"
         "0 of 1 episodes have a still run longer than 5 steps in the first 7: []\n"
     )
     assert captured.err == ""
+
+
+def test_descent_proxy_includes_transition_out_of_the_last_still_row(tmp_path, capsys):
+    write_demo(tmp_path, [0.01, 0, 0, 0.01], [0, 0, 0.01, 0])
+
+    assert run(tmp_path, "--steps", "4") == 0
+    assert "stored descent proxy 3\n" in capsys.readouterr().out
 
 
 def test_stored_trace_reports_zero_hidden_steps_for_a_moving_arm(tmp_path, capsys):
