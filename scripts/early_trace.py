@@ -73,7 +73,8 @@ def report_stored(rows: list[tuple], steps: int) -> None:
         descent = "never"
         if still_run:
             descent = next((k for k in range(still_run[2] + 1, steps) if changing[k]), "never")
-        print(f"episode {index} seed {seed} tray {tray}: longest hidden run {length} "
+        still_text = f"{still_run[0]} (first step {still_run[1]}, last step {still_run[2]})" if still_run else "none"
+        print(f"episode {index} seed {seed} tray {tray}: longest still run {still_text}, longest hidden run {length} "
               f"(first step {first}, last step {last}), hidden steps {hidden.sum()}, stored descent proxy {descent}")
 
 

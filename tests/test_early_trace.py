@@ -52,7 +52,7 @@ def test_stored_trace_finds_the_longest_hidden_window(tmp_path, capsys):
     assert run(tmp_path, "--steps", "7") == 0
     captured = capsys.readouterr()
     assert captured.out == (
-        "episode 0 seed 9400 tray left: longest hidden run 3 (first step 1, last step 3), "
+        "episode 0 seed 9400 tray left: longest still run 3 (first step 1, last step 3), longest hidden run 3 (first step 1, last step 3), "
         "hidden steps 4, stored descent proxy 5\n"
     )
     assert captured.err == ""
@@ -64,7 +64,7 @@ def test_stored_trace_reports_zero_hidden_steps_for_a_moving_arm(tmp_path, capsy
     assert run(tmp_path, "--steps", "4") == 0
     captured = capsys.readouterr()
     assert captured.out == (
-        "episode 0 seed 9400 tray left: longest hidden run 0 (first step none, last step none), "
+        "episode 0 seed 9400 tray left: longest still run none, longest hidden run 0 (first step none, last step none), "
         "hidden steps 0, stored descent proxy never\n"
     )
     assert captured.err == ""
