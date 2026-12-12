@@ -434,7 +434,7 @@ def test_kaggle_notebook_is_clean_and_every_code_cell_compiles():
     text = notebook_path.read_text()
     assert "lerobot[training,smolvla,peft-dep]==0.7.0" in text
     assert 'MODE = \\"speed\\"' in text
-    assert 'RUN_NAME = \\"frozen_100\\"' in text
+    assert 'RUN_NAME = \\"sort_frozen_100\\"' in text
     assert "CUDA_VISIBLE_DEVICES" in text
     assert "huggingface.co" in text
     assert "token=" not in text.lower()
@@ -457,7 +457,7 @@ def test_kaggle_notebook_is_clean_and_every_code_cell_compiles():
     assert '"--device", "cuda"' in code
     assert '"--checkpoint"' in code
     assert "result.json" in code
-    assert "lift error/hold" in code and "place error/hold" in code
+    assert "error/hold" in code and '("lift", "place")' in code and '("left", "middle", "right")' in code
     assert "ZIP_DEFLATED" in code
     assert "model.safetensors" in code
     assert "adapter_model.safetensors" in code
@@ -1055,3 +1055,134 @@ def test_resume_refuses_missing_or_malformed_saved_training_options(tmp_path, mo
     assert len(lines) == 1 and lines[0].startswith("FAIL:") and "train_config.json" in lines[0], lines
     assert "Traceback" not in result.out + result.err
     assert list(out.iterdir()) == []
+
+
+def sort_cell(tmp_path: Path, heading: str, namespace: dict) -> None:
+    """Run the code cell under `heading` with Kaggle's folders moved into tmp_path."""
+    notebook = json.loads((ROOT / "notebooks" / "s1_a6_kaggle_smolvla.ipynb").read_text())
+    cells = notebook["cells"]
+    index = next(i for i, cell in enumerate(cells) if heading in "".join(cell["source"]))
+    (tmp_path / "working").mkdir(exist_ok=True)
+    source = "".join(cells[index + 1]["source"])
+    for folder in ("input", "working", "temp"):
+        source = source.replace(f'"/kaggle/{folder}', f'"{tmp_path}/{folder}')
+    exec(compile(source, heading, "exec"), namespace)  # noqa: S102 - the test runs the notebook's own cell
+
+
+def make_attached_bundle(tmp_path: Path, record: str) -> None:
+    root = tmp_path / "input/datasets/owner/name"
+    for item in ("dataset/meta/info.json", record, "tools/kaggle_smolvla.py", "tools/colab_train.py",
+                 "tools/smolvla_summary.py", "tools/frame_check.py", "tools/learning_bar.py",
+                 "tools/lerobot_policy_server.py", "src/rll/run_folder.py", "src/rll/policy_wire.py"):
+        (root / item).parent.mkdir(parents=True, exist_ok=True)
+        (root / item).write_text("{}")
+    (root / "tools/learning_bar.py").write_text((ROOT / "tools/learning_bar.py").read_text())
+
+
+def test_cell_3_accepts_a_sorting_bundle_and_copies_the_data_outside_the_saved_output(tmp_path):
+    make_attached_bundle(tmp_path, "export.json")
+    namespace: dict = {}
+
+    sort_cell(tmp_path, "## Cell 3", namespace)
+
+    assert namespace["DATASET"] == tmp_path / "temp/data/dataset"
+    assert (namespace["DATASET"] / "meta/info.json").is_file()
+
+
+@pytest.mark.parametrize("name", ["sort_frozen_100", "sort_memorize_2", "frozen_100"])
+def test_cell_4_runs_the_chosen_run_and_keeps_the_speed_test_short(tmp_path, name):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "kaggle_smolvla.py").write_text(
+        f"import json, sys\nopen({str(tmp_path / 'argv.json')!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
+    notebook = (ROOT / "notebooks" / "s1_a6_kaggle_smolvla.ipynb").read_text()
+    assert 'RUN_NAME = \\"sort_frozen_100\\"' in notebook
+    cells = json.loads(notebook)["cells"]
+    index = next(i for i, cell in enumerate(cells) if "## Cell 4" in "".join(cell["source"]))
+    source = "".join(cells[index + 1]["source"]).replace('RUN_NAME = "sort_frozen_100"', f'RUN_NAME = "{name}"')
+    source = source.replace('"/kaggle/working', f'"{tmp_path}/working')
+
+    exec(compile(source, "cell4", "exec"), {"TOOLS": tools, "DATASET": tmp_path})  # noqa: S102
+
+    argv = json.loads((tmp_path / "argv.json").read_text())
+    assert argv[:3] == ["speed", "--name", name]
+    assert argv[argv.index("--batches") + 1] == "32"
+    assert argv[argv.index("--steps") + 1] == "20"
+    assert argv[argv.index("--hours") + 1] == "10"
+
+
+@pytest.mark.parametrize("name, ratio, verdict", [
+    ("sort_frozen_100", 0.4, "LEARNING BAR MET"),
+    ("sort_memorize_2", 0.4, "LEARNING BAR NOT MET"),
+    ("sort_memorize_2", 0.1, "LEARNING BAR MET"),
+])
+def test_cell_5_judges_a_sorting_run_per_tray(tmp_path, capfd, name, ratio, verdict):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "smolvla_summary.py").write_text("import sys\nsys.exit(0 if '--data' in sys.argv else 1)\n")
+    # fails unless a memorize run is checked on exactly the episodes it trained on
+    (tools / "frame_check.py").write_text(f'''
+import json, pathlib, sys
+argv = sys.argv[1:]
+listed = argv[argv.index("--episodes") + 1] if "--episodes" in argv else None
+if listed != ({"'0,1,100,101,200,201'" if name == "sort_memorize_2" else None}):
+    sys.exit(1)
+folder = pathlib.Path(argv[argv.index("--runs-dir") + 1]) / "x"
+folder.mkdir(parents=True)
+row = {{"real": {{"hold_ratio": {ratio}}}}}
+(folder / "result.json").write_text(json.dumps({{"results": {{"s40": {{"tasks": {{t: row for t in ("left", "middle", "right")}}}}}}}}))
+''')
+    (tools / "learning_bar.py").write_text((ROOT / "tools/learning_bar.py").read_text())
+    run_folder = tmp_path / "run"
+    checkpoint = f"{name}-train/checkpoints/000005/pretrained_model"
+    (run_folder / checkpoint).mkdir(parents=True)
+    (run_folder / f"{name}.json").write_text(json.dumps({
+        "episodes": [0, 1, 100, 101, 200, 201], "checkpoints": [{"step": 5, "samples": 40, "checkpoint": checkpoint}]}))
+    sys.modules.pop("learning_bar", None)
+
+    sort_cell(tmp_path, "## Cell 5", {"MODE": "train", "RUN_NAME": name, "RUN_FOLDER": run_folder, "TOOLS": tools,
+                                       "DATASET": tmp_path, "train": subprocess.CompletedProcess([], 0)})
+
+    out = capfd.readouterr().out
+    assert verdict in out
+    assert "left" in out and "middle" in out and "right" in out
+
+
+def test_cell_3_refuses_a_bundle_with_the_old_learning_bar_before_any_training(tmp_path):
+    make_attached_bundle(tmp_path, "export.json")
+    old = tmp_path / "input/datasets/owner/name/tools/learning_bar.py"
+    old.write_text("def judge(frame_exit, record, samples):\n    return [], ''\n")
+
+    with pytest.raises(AssertionError, match="old tools/learning_bar.py"):
+        sort_cell(tmp_path, "## Cell 3", {})
+
+
+@pytest.mark.parametrize("content", [json.dumps({"batches": []}), None])
+def test_cell_5_fails_in_words_when_the_speed_test_recommends_nothing(tmp_path, content):
+    if content is not None:
+        (tmp_path / "speed.json").write_text(content)
+
+    with pytest.raises(AssertionError, match="no recommendation"):
+        sort_cell(tmp_path, "## Cell 5", {"MODE": "speed", "RUN_FOLDER": tmp_path})
+
+
+@pytest.mark.parametrize("name, content", [
+    ("sort_frozen_100", None),                                    # no run record at all
+    ("sort_frozen_100", "{not json"),                             # malformed
+    ("sort_frozen_100", "[]"),                                    # a list, not an object
+    ("sort_frozen_100", '{"checkpoints": 5}'),                    # checkpoints not a list
+    ("sort_frozen_100", '{"checkpoints": [null]}'),               # an entry that is not an object
+    ("sort_frozen_100", '{"checkpoints": [{"samples": 40}]}'),    # an entry without its checkpoint folder
+    ("sort_memorize_2", '{"checkpoints": []}'),                   # memorize run without its episode list
+    ("sort_memorize_2", '{"checkpoints": [], "episodes": "0,1"}'),  # episode list is not a list
+])
+def test_cell_5_prints_fail_not_a_traceback_on_a_bad_run_record(tmp_path, content, name):
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    if content is not None:
+        (run_folder / f"{name}.json").write_text(content)
+
+    with pytest.raises(AssertionError, match="^FAIL: .*sort_"):
+        sort_cell(tmp_path, "## Cell 5", {"MODE": "train", "RUN_NAME": name, "RUN_FOLDER": run_folder,
+                                           "TOOLS": tmp_path / "tools", "DATASET": tmp_path,
+                                           "train": subprocess.CompletedProcess([], 0)})
