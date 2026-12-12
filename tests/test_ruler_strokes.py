@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -33,7 +32,6 @@ def test_reports_settled_pose_displacement_and_clipped_target(tmp_path, capsys):
     assert captured.err == ""
 
 
-@pytest.mark.xfail(strict=True, reason="scripts/ruler_strokes.py:26 lets a missing log raise FileNotFoundError")
 def test_missing_session_exits_with_one_failure(tmp_path):
     result = subprocess.run(
         [sys.executable, str(Path(ruler_strokes.__file__)), str(tmp_path / "missing.npz")],

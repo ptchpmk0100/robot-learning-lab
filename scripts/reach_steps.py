@@ -6,6 +6,7 @@ For the IK expert and each `train_reach` folder given, prints how many seeds rea
 maximum control step at which success was read from simulator state (the 10-step hold completes inside the first 100), and the
 largest distance from the gripper frame to the target at that step. Exit 0 only if every policy reached on every seed."""
 import sys
+from pickle import UnpicklingError
 
 import numpy as np
 
@@ -29,8 +30,14 @@ def run(policy, env):
     return steps, dists
 
 
+try:
+    policies = [(path, load_reach_policy(path)) for path in sys.argv[1:]]
+except (OSError, EOFError, UnpicklingError, RuntimeError, TypeError, ValueError) as error:
+    print(f"FAIL: cannot load reach policy: {error!r}")
+    sys.exit(1)
+
 env, ok = ReachEnv(), True
-for name, policy in [("expert", ReachExpert()), *[(p, load_reach_policy(p)) for p in sys.argv[1:]]]:
+for name, policy in [("expert", ReachExpert()), *policies]:
     steps, dists = run(policy, env)
     ok &= len(steps) == len(DEV_V2)
     print(f"{name}: {len(steps)} of {len(DEV_V2)} reached; step min {min(steps)}, median {np.median(steps):g}, max {max(steps)}; "

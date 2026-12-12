@@ -19,6 +19,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 import numpy as np
 import pyarrow.parquet as pq
 from lerobot.datasets import LeRobotDataset
+from pyarrow import ArrowInvalid
 
 LENGTHS = (7, 100, 300)
 QUANTILES = {"q01": 0.01, "q50": 0.50, "q99": 0.99}
@@ -45,10 +46,14 @@ def one(length: int) -> dict[str, float]:
 
 
 def main() -> int:
+    try:
+        differences = [(length, one(length)) for length in LENGTHS]
+    except (ArrowInvalid, OSError, ValueError, KeyError, IndexError, TypeError, StopIteration) as error:
+        print(f"FAIL: cannot read episode statistics: {error!r}")
+        return 1
     print("largest absolute difference, LeRobot's stored stat minus numpy's, over the six state columns")
     print(f"{'frames':>7} " + " ".join(f"{k:>9}" for k in ("min", "max", "mean", "std", *QUANTILES)))
-    for length in LENGTHS:
-        d = one(length)
+    for length, d in differences:
         print(f"{length:>7} " + " ".join(f"{d[k]:9.2e}" for k in ("min", "max", "mean", "std", *QUANTILES)))
     return 0
 

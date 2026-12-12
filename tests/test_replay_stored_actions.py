@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from rll import sort_scene
 from rll.seeds import SORT_DEMO_SEEDS
@@ -64,7 +63,6 @@ def test_missing_demo_archive_reports_one_failure(tmp_path, capsys):
     assert_clean_fail(tmp_path, capsys)
 
 
-@pytest.mark.xfail(strict=True, reason="scripts/replay_stored_actions.py:45 sends malformed joint targets to the simulator")
 def test_malformed_joint_targets_report_one_failure(tmp_path, capsys):
     write_demo(tmp_path, np.zeros((1, 5)))
     assert_clean_fail(tmp_path, capsys)

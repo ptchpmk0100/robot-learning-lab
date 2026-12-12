@@ -6,6 +6,7 @@ gate): it shows whether the strokes were the same length and whether the arm cou
 """
 import itertools
 import sys
+from zipfile import BadZipFile
 
 import numpy as np
 from teleop_il.teleop import TeleopConfig
@@ -22,22 +23,33 @@ def _pose(log, frame):
     return log["ee"][window].mean(axis=0), image.mean(axis=0) if len(image) else np.full(2, np.nan)
 
 
-def main(path: str) -> None:
-    log = load_log(path)
+def _stroke_lines(log):
+    lines = []
     cfg = TeleopConfig()
     low, high = np.array(cfg.low), np.array(cfg.high)
     for axis, (k1, k2) in AXIS_KEYS.items():
         column, unit = (1, "width") if axis == "left_right" else (2, "height")
         marks = sorted([(int(i), k1) for i in marker_frames(log, k1)] + [(int(i), k2) for i in marker_frames(log, k2)])
-        print(f"{axis} presses: {''.join(k for _, k in marks)}")
+        lines.append(f"{axis} presses: {''.join(k for _, k in marks)}")
         for (a, _), (b, _) in itertools.pairwise(marks):
             (ee_a, img_a), (ee_b, img_b) = _pose(log, a), _pose(log, b)
             hand = abs((img_b - img_a)[0 if axis == "left_right" else 1])
             move = log["target"][a:b + 1]
             clipped = bool(np.any(move <= low + 1e-9) or np.any(move >= high - 1e-9))
-            print(f"  {a:5d}->{b:5d}  arm {abs(ee_b[column] - ee_a[column]) * 100:5.1f} cm  "
-                  f"hand {hand:.2f} of image {unit}  clipped={clipped}")
+            lines.append(f"  {a:5d}->{b:5d}  arm {abs(ee_b[column] - ee_a[column]) * 100:5.1f} cm  "
+                         f"hand {hand:.2f} of image {unit}  clipped={clipped}")
+    return lines
+
+
+def main(path: str) -> int | None:
+    try:
+        lines = _stroke_lines(load_log(path))
+    except (OSError, EOFError, BadZipFile, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+        print(f"FAIL: cannot read the ruler session: {error!r}")
+        return 1
+    print("\n".join(lines))
+    return None
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    sys.exit(main(sys.argv[1]))

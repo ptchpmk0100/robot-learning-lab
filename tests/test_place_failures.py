@@ -38,9 +38,6 @@ def test_cli_reports_failed_seed_and_population_geometry(tmp_path, monkeypatch, 
     assert captured.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True, raises=json.JSONDecodeError, reason="scripts/place_failures.py:16 lets JSONDecodeError escape"
-)
 def test_malformed_result_exits_with_one_failure(tmp_path, monkeypatch, capsys):
     result = tmp_path / "result.json"
     result.write_text("{")

@@ -45,9 +45,6 @@ def test_cli_reports_first_success_step_and_distance(monkeypatch, capsys):
     assert capsys.readouterr().out == "expert: 1 of 1 reached; step min 2, median 2, max 2; largest distance at success 0.50 cm\n"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=FileNotFoundError, reason="scripts/reach_steps.py:33 does not handle a missing policy.pt"
-)
 def test_missing_policy_exits_with_one_failure(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(tmp_path / "missing")])
     monkeypatch.setattr(reach, "ReachEnv", ReachFixture)

@@ -4,8 +4,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import cube_tracking_summary
 
@@ -48,7 +46,6 @@ def test_malformed_json_reports_one_failure(tmp_path, capsys):
     assert_clean_fail(tmp_path, capsys)
 
 
-@pytest.mark.xfail(strict=True, reason="scripts/cube_tracking_summary.py:25 prints a partial summary before validating NEES")
 def test_missing_nees_reports_one_failure(tmp_path, capsys):
     write_results(tmp_path, include_nees=False)
     assert_clean_fail(tmp_path, capsys)

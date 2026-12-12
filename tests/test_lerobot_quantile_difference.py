@@ -53,7 +53,6 @@ def test_reports_quantile_error_for_one_short_episode():
     assert max(q01, q50, q99) > 1e-3
 
 
-@pytest.mark.xfail(strict=True, reason="scripts/lerobot_quantile_difference.py:37 lets invalid Parquet raise ArrowInvalid")
 def test_malformed_parquet_exits_with_one_failure(tmp_path):
     malformed = tmp_path / "bad.parquet"
     malformed.write_bytes(b"invalid parquet")

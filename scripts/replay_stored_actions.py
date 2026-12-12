@@ -12,6 +12,8 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from pickle import UnpicklingError
+from zipfile import BadZipFile
 
 import numpy as np
 
@@ -28,11 +30,21 @@ def main(argv=None) -> int:
         rows = []
         for index in wanted:
             entry = listed[index]
-            data = np.load(folder / "dataset" / entry["file"], allow_pickle=True)
             tray = entry["sentence"].split(" in the ")[1].removesuffix(" tray.")
-            rows.append((index, int(entry["seed"]), tray, np.asarray(data["joint_targets"])))
-    except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError) as error:
-        print(f"FAIL: cannot read the demonstrations: {type(error).__name__}: {error}")
+            with np.load(folder / "dataset" / entry["file"], allow_pickle=True) as data:
+                targets = np.asarray(data["joint_targets"])
+            if targets.ndim != 2 or targets.shape[1] != 6:
+                raise ValueError(f"episode {index} needs six joint targets per step")
+            if targets.dtype.kind not in "fiu" or not np.isfinite(targets).all():
+                raise ValueError(f"episode {index} has nonnumeric or nonfinite joint targets")
+            with np.errstate(over="ignore"):
+                if not np.isfinite(targets.astype(np.float32)).all():
+                    raise ValueError(f"episode {index} has joint targets outside the float32 range")
+            rows.append((index, int(entry["seed"]), tray, targets))
+    except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError, EOFError,
+            BadZipFile, UnpicklingError) as error:
+        detail = " ".join(str(error).splitlines())
+        print(f"FAIL: cannot read the demonstrations: {type(error).__name__}: {detail}")
         return 1
     from rll.sort_scene import SortEnv
 
