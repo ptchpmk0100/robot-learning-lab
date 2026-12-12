@@ -6,12 +6,19 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from teleop_il.evaluation import wilson_interval
+
 from rll.gate import null_verdict
 from rll.run_folder import new_run_folder
 from rll.seeds import SORT_TUNE_SEEDS
-from rll.sort_scene import TRAYS
+from rll.sort_scene import EPISODE_STEPS, TRAYS
 
 RULE = "Choose the checkpoint with the most successes on the tune seeds. Break ties by choosing the earlier step."
+SCORE_MODULE = ["-m", "rll.sort_harness", "score"]
+SCORE_COMMANDS = (
+    ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", *SCORE_MODULE],
+    ["python", *SCORE_MODULE],
+)
 
 
 @dataclass(frozen=True)
@@ -53,11 +60,16 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
         data = json.loads(raw, object_pairs_hook=unique_object)
         if data["task"] != "sort":
             raise ValueError("expected a sorting result")
-        command = data.get("command", [])
-        if not isinstance(command, list) or not all(isinstance(arg, str) for arg in command):
-            raise ValueError("expected the recorded command as a list of strings")
+        command = data.get("command")
+        if not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command):
+            raise ValueError("expected the recorded command as a nonempty list of strings")
+        if not any(command[:len(prefix)] == prefix for prefix in SCORE_COMMANDS):
+            raise ValueError("the recorded command must invoke rll.sort_harness score")
         if data["trial"] is not None or any(arg == "--trial" or arg.startswith("--trial=") for arg in command):
             raise ValueError("trial runs cannot be used to choose a checkpoint")
+        max_steps = data.get("max_steps")
+        if type(max_steps) is not int or max_steps != EPISODE_STEPS:
+            raise ValueError(f"the episodes were not run for {EPISODE_STEPS} steps")
         seeds = data["seeds"]
         if (data["seed_block"] != "tune" or seeds != list(SORT_TUNE_SEEDS)
                 or any(type(seed) is not int for seed in seeds)):
@@ -85,9 +97,10 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
         if (type(n) is not int or n != len(episodes) or type(successes) is not int
                 or successes != sum(episode["success"] for episode in episodes)):
             raise ValueError("n or successes disagree with the episodes")
-        lo, hi = row["ci"]
-        if not (type(lo) in (int, float) and type(hi) in (int, float) and 0 <= lo <= hi <= 1):
-            raise ValueError("invalid confidence interval")
+        interval = row["ci"]
+        if interval != list(wilson_interval(successes, n)) or any(type(bound) not in (int, float) for bound in interval):
+            raise ValueError(f"{tray}: the interval is wrong")
+        lo, hi = interval
 
         null = row["null"]
         null_n, hold, random = null["n"], null["do_nothing"], null["random"]

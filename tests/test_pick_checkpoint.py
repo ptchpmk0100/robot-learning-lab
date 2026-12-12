@@ -21,6 +21,7 @@ def result(step="010000", successes=61, *, run="runs/right-act", tray="right"):
         "seed_block": "tune",
         "seeds": list(SORT_TUNE_SEEDS),
         "trial": None,
+        "max_steps": 400,
         "trays": [{"tray": tray, "n": n, "successes": successes, "ci": wilson_interval(successes, n),
                    "episodes": [{"seed": seed, "success": i < successes, "ended": tray if i < successes else "none"}
                                 for i, seed in enumerate(SORT_TUNE_SEEDS)],
@@ -91,7 +92,9 @@ def test_tie_goes_to_earlier_step_for_requested_tray(tmp_path):
 
 
 def test_digest_uses_original_json_bytes(tmp_path):
-    formatted = json.dumps(result(), indent=4, sort_keys=True) + "\n"
+    data = result()
+    data["command"] = ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", *data["command"]]
+    formatted = json.dumps(data, indent=4, sort_keys=True) + "\n"
     assert formatted != json.dumps(json.loads(formatted))
     write_raw_result(tmp_path, "score", formatted)
 
@@ -128,6 +131,36 @@ def test_refuses_trial_with_duplicate_keys(tmp_path):
     data["command"].extend(("--trial", "100"))
     write_raw_result(tmp_path, "trial", '{"trial":100,"passed":false,' + json.dumps(data)[1:])
     assert_failure(tmp_path, pick(tmp_path, "trial"), "duplicate key 'trial'")
+
+
+def test_refuses_missing_recorded_command(tmp_path):
+    data = result(successes=40)
+    del data["command"]
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), "recorded command")
+
+
+@pytest.mark.parametrize("command", [
+    ["echo", "unrelated"],
+    ["echo", "-m", "rll.sort_harness", "score"],
+    ["python", "-m", "rll.sort_harness", "check"],
+])
+def test_refuses_commands_that_do_not_invoke_harness_score(tmp_path, command):
+    write_result(tmp_path, "score", result(successes=40) | {"command": command})
+    assert_failure(tmp_path, pick(tmp_path, "score"), "rll.sort_harness score")
+
+
+def test_refuses_wrong_interval(tmp_path):
+    data = result(successes=40)
+    data["trays"][0]["ci"] = [1, 1]
+    write_result(tmp_path, "score", data)
+    assert_failure(tmp_path, pick(tmp_path, "score"), "the interval is wrong")
+
+
+@pytest.mark.parametrize("max_steps", [1, 400.0])
+def test_requires_default_episode_length(tmp_path, max_steps):
+    write_result(tmp_path, "score", result(successes=40) | {"max_steps": max_steps})
+    assert_failure(tmp_path, pick(tmp_path, "score"), "the episodes were not run for 400 steps")
 
 
 @pytest.mark.parametrize("seed", [9605, 9900.0])
