@@ -5,8 +5,10 @@ Use "tally HARNESS.json --traces TRACES.json" to write a failure table, and
 The trace file has an "episodes" list with tray, seed, success (from simulator
 state), and rows for each episode. Each row has step, ee_cube and bottom (both
 in metres), grasp (simultaneous jaw contacts), and in_tray (cube centre in the
-requested tray's XY bounds). Alternatively, omit --traces and include a "trace"
-object with success and rows in each harness episode.
+requested tray's XY bounds). The trace's result digest must match the harness
+result. Use --allow-undigested for a legacy sidecar with no digest. To use
+embedded traces, omit --traces and include a "trace" object with success and
+rows in each harness episode.
 
 Use "check-close DEMOS PREDICTIONS.npy" for the close-frame check. Predictions
 are six joint targets per episode, one row at the expert's first close command.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -27,6 +30,7 @@ import numpy as np
 from rll.gate import null_verdict
 from rll.run_folder import new_run_folder
 from rll.seeds import SORT_DEMO_SEEDS
+from rll.sort_harness import result_digest
 from rll.sort_scene import TRAYS, sentence_for
 
 STAGES = {
@@ -245,7 +249,20 @@ def close_check(args):
     require(not misses, f"close-frame error exceeds {CLOSE_LIMIT_MM:g} mm for {', '.join(misses)}")
 
 
-def build_table(args, harness):
+def sidecar_traces(data, expected_digest, allow_undigested):
+    require(isinstance(data, dict), "expected a trace object")
+    undigested = "result_sha256" not in data
+    if undigested:
+        require(allow_undigested, "missing result digest (use --allow-undigested for an older sidecar)")
+    else:
+        digest = data["result_sha256"]
+        require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest), "invalid result digest")
+        require(digest == expected_digest, "trace result digest does not match the harness result")
+    return keyed_episodes(data["episodes"]), undigested
+
+
+def build_table(args, harness, harness_data):
+    undigested = False
     if args.traces is None:
         traces = []
         for (tray, seed), episode in harness.items():
@@ -254,7 +271,9 @@ def build_table(args, harness):
             traces.append({**trace, "tray": tray, "seed": seed})
         traces = keyed_episodes(traces)
     else:
-        traces = read_json(args.traces, lambda data: keyed_episodes(data["episodes"]))
+        expected_digest = result_digest(harness_data)
+        traces, undigested = read_json(
+            args.traces, lambda data: sidecar_traces(data, expected_digest, args.allow_undigested))
     result = phase_result(harness, traces)
     check_result(result, harness)
     result["harness"] = str(args.harness)
@@ -262,6 +281,8 @@ def build_table(args, harness):
     lines = ["Stage  Failed  First stage not reached"]
     lines.extend(f"{stage:>5}  {result['tally'][str(stage)]:>6}  {label}" for stage, label in STAGES.items())
     lines.append(f"Total  {result['failed']:>6}  Failed episodes")
+    if undigested:
+        lines.append("Used an undigested trace sidecar (--allow-undigested).")
     table = "\n".join(lines) + "\n"
     folder = new_run_folder(args.runs_dir, "sort-failure-phase")
     (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -281,6 +302,7 @@ def main(argv=None):
     build = commands.add_parser("tally", help="classify saved harness traces and write a new run")
     build.add_argument("harness", type=Path)
     build.add_argument("--traces", type=Path)
+    build.add_argument("--allow-undigested", action="store_true", help="accept legacy trace sidecars without a digest")
     build.add_argument("--runs-dir", type=Path, default=Path("runs"))
     check = commands.add_parser("check", help="verify a saved phase result against the harness")
     check.add_argument("result", type=Path)
@@ -294,9 +316,9 @@ def main(argv=None):
         if args.command == "check-close":
             close_check(args)
         else:
-            harness = read_json(args.harness, harness_episodes)
+            harness_data, harness = read_json(args.harness, lambda data: (data, harness_episodes(data)))
             if args.command == "tally":
-                build_table(args, harness)
+                build_table(args, harness, harness_data)
             else:
                 read_json(args.result, lambda result: check_result(result, harness))
                 print(f"PASS: {args.result}")

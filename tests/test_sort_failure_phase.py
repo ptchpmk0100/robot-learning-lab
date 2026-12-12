@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -29,6 +30,10 @@ def frame(step, *, near=True, grasp=False, lift=False, over=False):
             "bottom": 0.03 if lift else 0.002, "in_tray": over}
 
 
+def result_digest(result):
+    return hashlib.sha256(json.dumps(result, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 @pytest.fixture
 def phase_files(tmp_path):
     seeds = list(SORT_TUNE_SEEDS[:6])
@@ -46,7 +51,8 @@ def phase_files(tmp_path):
         {"tray": "left", "episodes": episodes, "n": len(seeds), "successes": 1,
          "null": {"n": len(seeds), "do_nothing": 0, "random": 0}},
     ]}
-    traces = {"episodes": [{"tray": "left", "seed": episode["seed"], "success": episode["success"], "rows": rows}
+    traces = {"result_sha256": result_digest(harness),
+              "episodes": [{"tray": "left", "seed": episode["seed"], "success": episode["success"], "rows": rows}
                            for episode, rows in zip(episodes, trajectories, strict=True)]}
     return write_json(tmp_path / "harness.json", harness), write_json(tmp_path / "traces.json", traces)
 
@@ -94,6 +100,43 @@ def test_embedded_traces_and_no_traces(phase_files, tmp_path, capsys):
     embedded = write_json(tmp_path / "embedded.json", data)
     args[1] = str(embedded)
     assert main(args) == 0
+
+
+def test_trace_digest_rejects_another_run_with_identical_outcomes(phase_files, tmp_path, capsys):
+    harness, traces = phase_files
+    data = json.loads(harness.read_text())
+    other = write_json(tmp_path / "other.json", {**data, "seconds": 1})
+    runs = tmp_path / "runs"
+    argv = ["tally", str(other), "--traces", str(traces), "--runs-dir", str(runs)]
+    for override in ([], ["--allow-undigested"]):
+        assert main([*argv, *override]) == 1
+        assert_fail(capsys, "digest does not match")
+    assert not runs.exists()
+
+
+def test_undigested_trace_needs_explicit_override(phase_files, tmp_path, capsys):
+    harness, traces = phase_files
+    data = json.loads(traces.read_text())
+    del data["result_sha256"]
+    legacy = write_json(tmp_path / "legacy.json", data)
+    runs = tmp_path / "runs"
+    argv = ["tally", str(harness), "--traces", str(legacy), "--runs-dir", str(runs)]
+    assert main(argv) == 1
+    assert_fail(capsys, "missing result digest")
+    assert not runs.exists()
+    assert main([*argv, "--allow-undigested"]) == 0
+    assert "undigested" in capsys.readouterr().out
+    (run,) = runs.iterdir()
+    assert "undigested" in (run / "output.txt").read_text()
+
+
+def test_malformed_trace_digest_is_refused_even_with_override(phase_files, tmp_path, capsys):
+    harness, traces = phase_files
+    data = json.loads(traces.read_text())
+    malformed = write_json(tmp_path / "malformed.json", {**data, "result_sha256": None})
+    assert main(["tally", str(harness), "--traces", str(malformed), "--allow-undigested",
+                 "--runs-dir", str(tmp_path / "runs")]) == 1
+    assert_fail(capsys, "invalid result digest")
 
 
 def test_disagreement_prints_all_seeds(phase_files, tmp_path, capsys):

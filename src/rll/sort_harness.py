@@ -11,7 +11,7 @@ first N seeds of dev or tune to try things out: the result says so, cannot pass 
 random null checks run per tray on the same seeds. Writes a new folder under runs/ (result.json, table.txt, and for
 `--seeds list:S1,S2,...` replays sorting demonstration seeds (9400-9899) on the one tray named by `--tray`, for the memorize test:
 a diagnosis that says so, cannot pass and exits 1, like `--trial`. `--video SEED` videos.json and front-beside-wrist clips).
-`--trace-out PATH` saves per-step phase traces to the named file inside the new run folder.
+`--trace-out PATH` saves per-step phase traces and their result digest inside the new run folder.
 
 `python -m rll.sort_harness check RESULT.json` exits 0 only if a result file is a passing score that agrees with itself and
 with the seed blocks, episode length, tray sentences and null limits of the code. It does not re-run episodes, so the per-episode outcomes,
@@ -19,6 +19,7 @@ the latencies and the checkpoint label are not verified against anything outside
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -252,6 +253,11 @@ def _table(spec: str, rows, confusion, problems, plan, args) -> str:
     return text
 
 
+def result_digest(result: dict) -> str:
+    canonical = json.dumps(result, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
     started = time.time()
     plan = _plan(args, seed_blocks)
@@ -278,10 +284,6 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
         table = _table(args.policy, rows, confusion, problems, plan, args)
         try:
             folder = new_run_folder(Path(args.runs_dir), "sort-harness")
-            if trace_path is not None:
-                with (folder / trace_path).open("x") as stream:
-                    json.dump({"episodes": traces}, stream)
-                    stream.write("\n")
         except OSError as err:
             if trace_path is None:
                 raise
@@ -294,14 +296,22 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     passed = not problems and args.trial is None and not args.seeds.startswith(h.SEED_LIST)
-    (folder / "table.txt").write_text(table + "\n")
-    (folder / "result.json").write_text(json.dumps({
+    result = {
         "command": ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", "-m", "rll.sort_harness",
                     *command_args],
         "task": "sort", "policy": args.policy, "seed_block": args.seeds, "seeds": list(plan["seeds"]),
         "checkpoint": args.checkpoint, "trial": args.trial, "max_steps": max_steps, "execution": plan["execution"],
         "camera_map": camera_map, "seconds": time.time() - started, "trays": rows, "confusion": confusion,
-        "null_problems": problems, "passed": passed}, indent=2) + "\n")
+        "null_problems": problems, "passed": passed}
+    if trace_path is not None:
+        try:
+            with (folder / trace_path).open("x") as stream:
+                json.dump({"result_sha256": result_digest(result), "episodes": traces}, stream)
+                stream.write("\n")
+        except OSError as err:
+            raise h.HarnessError(f"--trace-out {args.trace_out!r}: " + " ".join(str(err).splitlines())) from None
+    (folder / "table.txt").write_text(table + "\n")
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(table)
     print(f"{'PASS' if passed else 'FAIL'}: {folder}")
     return 0 if passed else 1
