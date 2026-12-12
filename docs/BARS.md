@@ -182,3 +182,7 @@ human demos have a still run of 9 to 26 steps in the first 100 (`env -u PYTHONPA
 
 ## Result 2026-12-12 (afternoon): memorize on reactive demos, bar M not met
 Loss ratio 0.117 (met). Closed loop on the 6 demonstration seeds: 0 of 6 at 50 actions per prediction and 0 of 6 at 10 (bar: 5 of 6, not met). No Kaggle full SmolVLA run is justified by bar M. Recorded numbers and commands are in the README memorize bullet.
+
+## Result 2026-12-12 (evening): ACT right tray, reactive scripted + 9 human demos x3
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (34, 35, 31, 40 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 42 of 100, nulls 0 and 0.
+Bars as written: 30 to go on (met), 80 to call it working (not met). No scripted-only run exists: no claim about the human demonstrations. Commands and folders: README.
