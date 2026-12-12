@@ -1,8 +1,10 @@
 """The sorting harness: forced trays, success and the cube's final tray read from simulator state, null checks per tray,
 seed blocks, and `check` on a result file."""
 import json
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -164,6 +166,158 @@ def test_two_runs_never_share_a_folder(tmp_path):
     _run(tmp_path, "--policy", "do-nothing", "--tray", "left")
     _, folders = _run(tmp_path, "--policy", "do-nothing", "--tray", "left")
     assert len(folders) == 2
+
+
+@pytest.fixture
+def trace_run(monkeypatch, tmp_path):
+    seeds = SORT_TUNE_SEEDS[:2]
+    actions = []
+
+    class FakePolicy:
+        needs_image = False
+
+        def __init__(self, command):
+            self.last_reply = {}
+
+        def reset(self, seed):
+            pass
+
+        def __call__(self, obs):
+            return np.full(6, 2.0)
+
+        def close(self):
+            pass
+
+    class FakeEnv:
+        action_bounds = (np.full(6, -1.0), np.full(6, 1.0))
+        _cube_geom = 0
+        model = SimpleNamespace(geom_bodyid=[0, 1, 2, 3], body=lambda i: SimpleNamespace(
+            name=["cube", "gripper", "moving_jaw_so101_v1", "table"][i]))
+
+        def reset(self, seed, tray):
+            self.seed, self.tray, self.steps = seed, tray, 0
+            self.task = sentence_for(tray)
+            self.scored = False
+            self.data = SimpleNamespace(ncon=0, contact=[])
+            return {"joint_pos": np.zeros(6)}
+
+        def step(self, action):
+            actions.append(tuple(action))
+            self.scored = bool(np.all(action == 2.0))
+            self.steps += 1
+            pairs = {1: [(1, 0), (2, 3)], 2: [(0, 2), (1, 0)], 3: [(0, 2)]}[self.steps]
+            self.data.contact = [SimpleNamespace(geom1=a, geom2=b) for a, b in pairs]
+            self.data.ncon = len(pairs)
+            return {"joint_pos": action}
+
+        def success(self):
+            return self.scored and self.seed == seeds[0] and self.steps == 2
+
+        def object_pose(self, name):
+            tray = TRAYS[self.tray]
+            x, y = tray.center_xy
+            if self.steps == 1:
+                # Inside the outer half-width, but beyond the inner edge of the wall.
+                x += tray.half_xy[0] - s._WALL_HALF_THICKNESS / 2
+                return np.array([x, y, 0.1, np.cos(np.pi / 8), np.sin(np.pi / 8), 0, 0])
+            return np.array([x, y, tray.floor_top + CUBE_HALF, 1, 0, 0, 0])
+
+        def ee_position(self):
+            return self.object_pose("green cube")[:3] + [0.02, 0, 0]
+
+    monkeypatch.setattr(s, "PipePolicy", FakePolicy)
+    monkeypatch.setattr(s, "time", SimpleNamespace(time=lambda: 10.0, perf_counter=lambda: 20.0))
+    runs = tmp_path / "runs"
+
+    def run(*args):
+        actions.clear()
+        existing = set(runs.iterdir()) if runs.exists() else set()
+        status, folders = _run(runs, "--policy", "pipe:fake", "--seeds", "tune", *args,
+                               seed_blocks={"tune": seeds}, env_factory=FakeEnv, max_steps=3)
+        return status, set(folders) - existing, actions.copy()
+
+    return run
+
+
+@pytest.mark.parametrize("trace_args", [("--trace-out", "phase.json"), ("--trace-out=phase.json",)])
+def test_trace_leaves_result_bytes_and_actions_unchanged(trace_run, trace_args):
+    plain_code, (plain,), plain_actions = trace_run()
+    traced_code, (traced,), traced_actions = trace_run(*trace_args)
+    assert plain_code == traced_code == 0
+    assert plain_actions and traced_actions == plain_actions
+    assert {p.name for p in plain.iterdir()} == {"result.json", "table.txt"}
+    assert {p.name for p in traced.iterdir()} == {"result.json", "table.txt", "phase.json"}
+    for name in ("result.json", "table.txt"):
+        assert (plain / name).read_bytes() == (traced / name).read_bytes()
+
+
+def test_produced_trace_is_accepted_by_phase_tally(trace_run, tmp_path):
+    code, (folder,), _ = trace_run("--trace-out", "phase.json")
+    assert code == 0
+    trace_path = folder / "phase.json"
+    episodes = json.loads(trace_path.read_text())["episodes"]
+    flags = {(row["tray"], episode["seed"]): episode["success"]
+             for row in _result(folder)["trays"] for episode in row["episodes"]}
+    assert list(flags.values()) == [True, False] * len(TRAYS)
+    assert {(e["tray"], e["seed"]): e["success"] for e in episodes} == flags
+    for episode in episodes:
+        rows = episode["rows"]
+        tray = TRAYS[episode["tray"]]
+        assert [row["step"] for row in rows] == list(range(2 if episode["success"] else 3))
+        assert rows[0] == {"step": 0, "ee_cube": pytest.approx(0.02),
+                           "bottom": pytest.approx(0.1 - CUBE_HALF * np.sqrt(2)),
+                           "grasp": False, "in_tray": False}
+        assert rows[1] == {"step": 1, "ee_cube": pytest.approx(0.02),
+                           "bottom": pytest.approx(tray.floor_top), "grasp": True, "in_tray": True}
+        if not episode["success"]:
+            assert rows[2] == {**rows[1], "step": 2, "grasp": False}
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "sort_failure_phase.py"
+    tally_runs = tmp_path / "tally-runs"
+    command = [sys.executable, str(script), "tally", str(folder / "result.json"), "--traces", str(trace_path),
+               "--runs-dir", str(tally_runs)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    (tally_folder,) = tally_runs.iterdir()
+    tally = _result(tally_folder)
+    assert sum(tally["tally"].values()) == tally["failed"] == sum(not flag for flag in flags.values())
+    assert {(e["tray"], e["seed"]): e["success"] for e in tally["episodes"]} == flags
+
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text('{"episodes": [null]}')
+    command[5] = str(malformed)
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 1 and result.stderr == ""
+    (line,) = result.stdout.splitlines()
+    assert line.startswith(f"FAIL: {malformed}:")
+    assert list(tally_runs.iterdir()) == [tally_folder]
+
+
+@pytest.mark.parametrize("path", ["missing/phase.json", "../phase.json", "/phase.json", "result.json", ""])
+def test_bad_trace_path_fails_before_scoring(trace_run, capsys, path):
+    code, folders, actions = trace_run("--trace-out", path)
+    assert code == 1 and not folders and not actions
+    output = capsys.readouterr()
+    assert output.err == ""
+    (line,) = output.out.splitlines()
+    assert line.startswith("FAIL: ") and "--trace-out" in line
+
+
+def test_unwritable_trace_path_prints_one_fail(trace_run, monkeypatch, capsys):
+    original = Path.open
+
+    def deny_trace(path, *args, **kwargs):
+        if path.name == "phase.json":
+            raise PermissionError("trace write denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_trace)
+    code, folders, _ = trace_run("--trace-out", "phase.json")
+    assert code == 1 and all(not (folder / "result.json").exists() for folder in folders)
+    output = capsys.readouterr()
+    assert output.err == ""
+    (line,) = output.out.splitlines()
+    assert line.startswith("FAIL: ") and "trace write denied" in line
 
 
 def test_a_pipe_policy_is_scored_with_both_cameras(tmp_path):

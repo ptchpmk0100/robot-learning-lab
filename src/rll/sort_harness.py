@@ -11,6 +11,7 @@ first N seeds of dev or tune to try things out: the result says so, cannot pass 
 random null checks run per tray on the same seeds. Writes a new folder under runs/ (result.json, table.txt, and for
 `--seeds list:S1,S2,...` replays sorting demonstration seeds (9400-9899) on the one tray named by `--tray`, for the memorize test:
 a diagnosis that says so, cannot pass and exits 1, like `--trial`. `--video SEED` videos.json and front-beside-wrist clips).
+`--trace-out PATH` saves per-step phase traces to the named file inside the new run folder.
 
 `python -m rll.sort_harness check RESULT.json` exits 0 only if a result file is a passing score that agrees with itself and
 with the seed blocks, episode length, tray sentences and null limits of the code. It does not re-run episodes, so the per-episode outcomes,
@@ -54,21 +55,42 @@ SEED_BLOCKS = {"dev": SORT_DEV_SEEDS, "tune": SORT_TUNE_SEEDS, "held-out": SORT_
 ENDS = (*TRAYS, "none")
 
 
+def _cube_bottom(pose) -> float:
+    w, x, y, z = pose[3:]
+    up = np.array([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)])     # third row of the rotation
+    return float(pose[2] - CUBE_HALF * np.abs(up).sum())
+
+
+def _inside_tray(pose, tray) -> bool:
+    inner = np.array(tray.half_xy) - _WALL_HALF_THICKNESS
+    return bool(np.all(np.abs(pose[:2] - tray.center_xy) <= inner))
+
+
 def tray_of(env) -> str:
     """The tray the cube is in now: its centre inside the walls and its lowest point below their top; else "none"."""
     pose = env.object_pose(TARGET_OBJECT)
-    w, x, y, z = pose[3:]
-    up = np.array([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)])     # third row of the rotation
-    bottom = pose[2] - CUBE_HALF * np.abs(up).sum()
+    bottom = _cube_bottom(pose)
     for name, tray in TRAYS.items():
-        inner = np.array(tray.half_xy) - _WALL_HALF_THICKNESS
-        if np.all(np.abs(pose[:2] - tray.center_xy) <= inner) and bottom < tray.wall_height:
+        if _inside_tray(pose, tray) and bottom < tray.wall_height:
             return name
     return "none"
 
 
+def _trace_row(env, step: int, tray: str) -> dict:
+    pose = env.object_pose(TARGET_OBJECT)
+    touching = set()
+    for contact in env.data.contact[:env.data.ncon]:
+        pair = {int(contact.geom1), int(contact.geom2)}
+        if env._cube_geom in pair:
+            for geom in pair - {env._cube_geom}:
+                touching.add(env.model.body(int(env.model.geom_bodyid[geom])).name)
+    return {"step": step, "ee_cube": float(np.linalg.norm(env.ee_position() - pose[:3])),
+            "bottom": _cube_bottom(pose), "grasp": {"gripper", "moving_jaw_so101_v1"} <= touching,
+            "in_tray": _inside_tray(pose, TRAYS[tray])}
+
+
 def run_episode(env, policy, seed: int, tray: str, *, privileged: bool = False, max_steps: int = EPISODE_STEPS,
-                record: list | None = None) -> tuple[bool, str, list[float]]:
+                record: list | None = None, trace: list | None = None) -> tuple[bool, str, list[float]]:
     """(success, tray the cube ended in, milliseconds of each policy call). `privileged` is for the scripted expert only: it
     is given the simulator's observation; every other policy gets joints, sentence and (if it asks) the camera images."""
     obs = env.reset(seed, tray=tray)
@@ -78,7 +100,7 @@ def run_episode(env, policy, seed: int, tray: str, *, privileged: bool = False, 
         policy.reset()
     wants_images = bool(getattr(policy, "needs_image", False))
     call_ms = []
-    for _ in range(max_steps):
+    for step in range(max_steps):
         view = dict(obs) if privileged else {"joint_pos": obs["joint_pos"]}
         view["sentence"] = env.task
         if wants_images or record is not None:
@@ -91,6 +113,8 @@ def run_episode(env, policy, seed: int, tray: str, *, privileged: bool = False, 
         action = policy(view)
         call_ms.append((time.perf_counter() - started) * 1000.0)
         obs = env.step(action)
+        if trace is not None:
+            trace.append(_trace_row(env, step, tray))
         if env.success():
             break
     if record is not None:
@@ -160,7 +184,7 @@ def _need_both_cameras(camera_map) -> None:
     _need(fed == set(CAMERAS), f"the checkpoint must be fed the cameras {', '.join(CAMERAS)}; it was fed {sorted(fed) or 'none'}")
 
 
-def _score(env, spec: str, plan: dict, staging: Path, max_steps: int):
+def _score(env, spec: str, plan: dict, staging: Path, max_steps: int, traces: list | None = None):
     kind, rest = h.parse_policy(spec)
     if kind == "do-nothing":
         policy = HoldPolicy()
@@ -181,9 +205,12 @@ def _score(env, spec: str, plan: dict, staging: Path, max_steps: int):
             episodes, call_ms = [], []
             for seed in plan["seeds"]:
                 frames = [] if seed in plan["video"] else None
+                trace = [] if traces is not None else None
                 ok, ended, ms = run_episode(env, policy, seed, tray, privileged=kind == "expert", max_steps=max_steps,
-                                            record=frames)
+                                            record=frames, trace=trace)
                 episodes.append({"seed": seed, "success": ok, "ended": ended})
+                if traces is not None:
+                    traces.append({"tray": tray, "seed": seed, "success": ok, "rows": trace})
                 call_ms += ms
                 if frames is not None:
                     name = f"{tray}_seed{seed}.mp4"
@@ -228,16 +255,37 @@ def _table(spec: str, rows, confusion, problems, plan, args) -> str:
 def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
     started = time.time()
     plan = _plan(args, seed_blocks)
+    command_args = argv if argv is not None else sys.argv[1:]
+    trace_path, traces = None, None
+    if args.trace_out is not None:
+        trace_path = Path(args.trace_out)
+        _need(trace_path == Path(trace_path.name) and trace_path.name not in {"", "..", "result.json", "table.txt",
+              "videos", "videos.json"} and not args.trace_out.endswith("/") and "\0" not in args.trace_out,
+              f"--trace-out {args.trace_out!r} must name a separate file inside the new run folder")
+        traces = []
+        # Keep the saved scoring command independent of diagnostic output options.
+        command_args = [arg for i, arg in enumerate(command_args)
+                        if arg != "--trace-out" and not arg.startswith("--trace-out=")
+                        and (i == 0 or command_args[i - 1] != "--trace-out")]
     env = env_factory()
     staging = Path(tempfile.mkdtemp(prefix="sort-harness-"))
     try:
         nulls, problems = _null_checks(env, plan, max_steps)
-        rows, clips, camera_map = _score(env, args.policy, plan, staging, max_steps)
+        rows, clips, camera_map = _score(env, args.policy, plan, staging, max_steps, traces=traces)
         for row in rows:
             row["null"] = nulls[row["tray"]]
         confusion = _confusion(rows)
         table = _table(args.policy, rows, confusion, problems, plan, args)
-        folder = new_run_folder(Path(args.runs_dir), "sort-harness")
+        try:
+            folder = new_run_folder(Path(args.runs_dir), "sort-harness")
+            if trace_path is not None:
+                with (folder / trace_path).open("x") as stream:
+                    json.dump({"episodes": traces}, stream)
+                    stream.write("\n")
+        except OSError as err:
+            if trace_path is None:
+                raise
+            raise h.HarnessError(f"--trace-out {args.trace_out!r}: " + " ".join(str(err).splitlines())) from None
         if plan["video"]:
             shutil.copytree(staging, folder / "videos")
             (folder / "videos.json").write_text(json.dumps(
@@ -249,7 +297,7 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
     (folder / "table.txt").write_text(table + "\n")
     (folder / "result.json").write_text(json.dumps({
         "command": ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", "-m", "rll.sort_harness",
-                    *(argv if argv is not None else sys.argv[1:])],
+                    *command_args],
         "task": "sort", "policy": args.policy, "seed_block": args.seeds, "seeds": list(plan["seeds"]),
         "checkpoint": args.checkpoint, "trial": args.trial, "max_steps": max_steps, "execution": plan["execution"],
         "camera_map": camera_map, "seconds": time.time() - started, "trays": rows, "confusion": confusion,
@@ -324,6 +372,7 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--checkpoint", default=None, help="the name of the checkpoint a held-out score belongs to")
     score.add_argument("--trial", type=int, default=None, metavar="N", help="first N seeds only; never passes")
     score.add_argument("--video", default="", help="comma-separated seeds to record for every tray")
+    score.add_argument("--trace-out", metavar="PATH", help="write phase traces to this filename inside the new run folder")
     score.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     score.add_argument("--n-action-steps", type=int, default=None, help="lerobot only: actions executed per prediction")
     score.add_argument("--temporal-ensemble", type=float, default=None, help="lerobot only: ACT temporal ensemble")
