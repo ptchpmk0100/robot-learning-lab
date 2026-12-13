@@ -219,6 +219,9 @@ Values are chosen, not measured. Runs D (left tray) and E (middle tray): the rec
 ## Result 2026-12-13 (midday): run D, left tray
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (35, 24, 29, 20 of 100 at 10k to 40k steps; step 10000). Development seeds, scored once: 36 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Against the earlier left run (13 of 100) the gap is 23 points, called a difference by the 15-point rule, with the confounds named above. The tune scores fall with more steps; one score per step cannot separate a step effect from scoring noise.
 
+## Result 2026-12-13 (evening): run E, middle tray
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (43, 40, 37, 49 of 100; step 40000). Development seeds, scored once: 49 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Trays by dev score, one run each: right 55 to 61, middle 49, left 36; the left-to-right gap is over the 15-point rule, the others are not called differences.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
