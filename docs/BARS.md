@@ -201,6 +201,12 @@ scripted demonstrations replaced by the right-tray ones of the noisy reactive re
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (38, 55, 38, 70 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 61 of 100, nulls 0 and 0, held-out untouched.
 Bars: 30 to go on (met), 80 to call it working (not met). Against run A (42 of 100) the gap is 19 points, over the 15-point rule written before run B, so it is called a difference; the noise, IK and episode-count changes are bundled, so no claim about which one did it.
 
+## Added 2026-12-13 (night), before the next ACT run: run C, no human demonstrations
+Values are chosen, not measured. Run C: the same export, recipe and seed as run B (ACT, right tray, 40000 steps, batch 8, seed 0, a checkpoint every 10000), trained on its 100 noisy scripted episodes only, with the 27 human entries (9 webcam demonstrations x 3) left out by skipping their seeds (`scripts/train_act_right.sh <run B export> <run B mix> 4137,4140,4141,4148,4151,4162,4165,4181,4185`).
+- Checkpoint chosen on the tune seeds by `scripts/pick_checkpoint.py`; scored once on the development seeds, right tray, with the null checks (`scripts/score_act_run.sh`).
+- The comparison is with run B (61 of 100 on the same development seeds). A gap under 15 points: the human demonstrations are not shown to help, the README says so. Run C 15 or more points below run B: the human demonstrations helped in this recipe, with the caveat that run C has 100 episodes against 127. Run C 15 or more points above run B: the human demonstrations hurt.
+- One run per recipe: no spread across training seeds is known. Held-out seeds are not used.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
