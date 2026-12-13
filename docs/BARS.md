@@ -217,7 +217,7 @@ Values are chosen, not measured. Runs D (left tray) and E (middle tray): the rec
 - A tray scoring under 30 is the end of this recipe for that tray; the next step is then the tray-input test (one policy for all trays), not more steps. Held-out seeds are not used.
 
 ## Result 2026-12-13 (midday): run D, left tray
-Chosen on tune seeds by `scripts/pick_checkpoint.py` (35, 24, 29, 20 of 100 at 10k to 40k steps; step 10000). Development seeds, scored once: 36 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Against the earlier left run (13 of 100) the gap is 23 points, called a difference by the 15-point rule, with the confounds named above. The tune scores fall with more steps; one score per step cannot separate a step effect from scoring noise.
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (35, 24, 29, 20 of 100 at 10k to 40k steps; step 10000). Development seeds, scored once: 36 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Against the earlier left run (13 of 100) the gap is 23 points, called a difference by the 15-point rule, with the confounds named above. Every later step scored lower on tune than step 10000 (35, then 24, 29, 20; not a steady fall); one score per step cannot separate a step effect from scoring noise.
 
 ## Result 2026-12-13 (evening): run E, middle tray
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (43, 40, 37, 49 of 100; step 40000). Development seeds, scored once: 49 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Trays by dev score, one run each: right 55 to 61, middle 49, left 36; the left-to-right gap is over the 15-point rule, the others are not called differences.
