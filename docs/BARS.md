@@ -210,6 +210,12 @@ Values are chosen, not measured. Run C: the same export, recipe and seed as run 
 ## Result 2026-12-13 (morning): run C, no human demonstrations
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (49, 49, 50, 59 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 55 of 100, nulls 0 and 0, held-out untouched. Against run B (61) the gap is 6 points, under the 15-point rule written before the run: the human demonstrations are not shown to help in this recipe (100 against 127 episodes, one run each).
 
+## Added 2026-12-13 (morning), before the left and middle ACT runs
+Values are chosen, not measured. Runs D (left tray) and E (middle tray): the recipe of run C (ACT, 100 noisy scripted episodes of that tray from `runs/20261212T163458Z-sort-demos`, no human demonstrations, 40000 steps, batch 8, seed 0, a checkpoint every 10000), exported in one step with the other trays and selected by tray sentence (`TRAY=left bash scripts/train_act_right.sh <export> runs/20261212T163458Z-sort-demos`). Scored like run C with `TRAY=left bash scripts/score_act_run.sh <run folder>`: four tune scores, checkpoint chosen by `scripts/pick_checkpoint.py`, one dev score, null checks. Run D first, then run E, one GPU job at a time.
+- Bars as before: 30 of 100 to go on, 80 to call it working. Against the earlier left-tray ACT run (13 of 100, reactive scripted, no noise) a gap of 15 or more points is called a difference; the two recipes differ in noise, IK mode and seeds together, so no single cause is named.
+- The three trays are compared by their dev scores only as a description (right 55 to 61, one run each); a spread across trays under 15 points is not called a tray effect.
+- A tray scoring under 30 is the end of this recipe for that tray; the next step is then the tray-input test (one policy for all trays), not more steps. Held-out seeds are not used.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
