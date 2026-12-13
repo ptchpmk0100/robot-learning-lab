@@ -1,4 +1,4 @@
-"""The SmolVLA learning bar (docs/BARS.md bar 6) judged from a frame_check result.
+"""The SmolVLA learning bar (the learning bar) judged from a frame_check result.
 
 A save point meets the bar when its frame-check error over holding still is below 0.5 on both lift and place
 (on each tray for a sorting run; below 0.2 for the sorting memorize run).

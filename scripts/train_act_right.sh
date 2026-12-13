@@ -1,6 +1,6 @@
 #!/bin/bash
 # Right-tray ACT with 98 reactive scripted demos after excluding seeds 9653 and 9668,
-# plus 27 human entries for 125 episodes. See docs/BARS.md for the training recipe.
+# plus 27 human entries for 125 episodes. See the README for the training recipe.
 if (( $# < 2 || $# > 3 )); then
   printf 'Usage: %s EXP MIX [SKIP_SEEDS]\n' "$0" >&2
   exit 2

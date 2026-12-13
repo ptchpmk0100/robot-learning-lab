@@ -1,0 +1,31 @@
+digraph G {
+  rankdir=TB; newrank=true; fontname="Helvetica"; nodesep=0.3; ranksep=0.55; pad=0.3; bgcolor="white";
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12, color="#555555", fillcolor="#f4f6f8", margin="0.16,0.1"];
+  edge [color="#555555", fontname="Helvetica", fontsize=10];
+
+  subgraph cluster_data { label="1. Collect and train (offline)"; fontname="Helvetica-Bold"; fontsize=13; style="rounded"; color="#9aa5b1";
+    web [label="Webcam hand tracking\n(MediaPipe)"];
+    scr [label="Scripted expert\n(reads simulator state)"];
+    ds  [label="LeRobot dataset\n96x128 image + 6 joints\n+ task sentence"];
+    tr  [label="Train: ACT or SmolVLA\n(free Colab / Kaggle GPUs)"];
+    web -> ds [label="human demos"];
+    scr -> ds [label="scripted demos"];
+    ds -> tr;
+  }
+
+  subgraph cluster_loop { label="2. Closed loop in simulation (20 steps per second)"; fontname="Helvetica-Bold"; fontsize=13; style="rounded"; color="#9aa5b1";
+    pol [label="Policy\nimage + joints + sentence\n-> action chunk"];
+    sim [label="MuJoCo SO-101 arm\n(sorting and lift / place scenes)"];
+    chk [label="Independent checker\nsuccess read from simulator state", fillcolor="#e8f3ea"];
+    pol -> sim [label="joint targets"];
+    sim -> pol [label="camera image,\njoint positions", constraint=false];
+    sim -> chk;
+  }
+
+  {rank=same; scr; web}
+  {rank=same; ds; tr}
+  {rank=same; pol; sim; chk}
+  res [label="Results\nsuccess out of 100 seeds,\ndo-nothing and random baselines", fillcolor="#fff6e0"];
+  tr -> pol [label="checkpoint"];
+  chk -> res;
+}

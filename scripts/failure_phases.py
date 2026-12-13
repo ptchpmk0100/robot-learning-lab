@@ -3,7 +3,7 @@
     env -u PYTHONPATH uv run python scripts/failure_phases.py runs/<stamp>-sort-harness/trace.json
 
 Phases, in order of progress, and the furthest one an episode reached is its phase (the thresholds are chosen
-here, not measured, and are fixed in docs/BARS.md before the first trace is read):
+here, not measured, and are fixed before the first trace is read):
   never_reached        the hand never came within REACH_M of the cube
   reached_no_grasp     within REACH_M, but both jaws never touched the cube for GRASP_STEPS steps in a row
   grasped_not_lifted   grasped, but the cube bottom never rose LIFT_M above its first-row height

@@ -6,7 +6,7 @@ Run in the repository's LeRobot environment, for example:
         --dataset runs/EXPORT/dataset --checkpoint smolvla=runs/TRAIN/checkpoints/002000/pretrained_model
 
 On a sorting dataset (front and wrist cameras) both cameras are fed, the numbers are reported per tray, and the learning bar
-(docs/BARS.md bar 6) is applied to each tray. `--trays left` judges a policy trained on one tray only.
+(the learning bar) is applied to each tray. `--trays left` judges a policy trained on one tray only.
 
 Torch and LeRobot are imported only while loading local data or a policy.  The sampling and metric functions use plain
 NumPy arrays so the repository's main environment can test this module without importing LeRobot.
@@ -483,7 +483,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--episodes-per-task", type=int, default=10, help="per tray on a sorting dataset")
     parser.add_argument("--trays", help="sorting datasets only: judge these trays, e.g. left (default: all three)")
     parser.add_argument("--bar", default="0.5", help="sorting datasets: the real/hold mark each tray must be below "
-                        "(0.5 is docs/BARS.md bar 6; the memorize test asks 0.2)")
+                        "(0.5 is the learning bar; the memorize test asks 0.2)")
     parser.add_argument("--frames-per-episode", type=int, default=5)
     parser.add_argument("--horizon", type=int, default=50)
     parser.add_argument("--runs-dir", default="runs")
@@ -501,7 +501,7 @@ def parse_bar(text: str) -> float:
 
 
 def judge_trays(record: dict, args, groups) -> tuple[dict, list[str], bool]:
-    """docs/BARS.md bar 6 on each tray of each checkpoint: the stored verdicts, the lines to print, any missing ratio."""
+    """The learning bar on each tray of each checkpoint: the stored verdicts, the lines to print, any missing ratio."""
     bar = _load_path_module("frame_check_learning_bar", Path(__file__).with_name("learning_bar.py"))
     notes = []
     if len(groups) < len(TRAYS):
