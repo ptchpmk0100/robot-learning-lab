@@ -72,11 +72,23 @@ The work is still moving. Where each part stands today:
 
 ## Demo videos
 
+**1. The human teaches** (data collection, not a learned policy)
+
 | Video | What it shows |
 |---|---|
-| [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4) | Live teleoperation, screen recording (19 s, no sound): hand pose from the webcam steers the arm; "clutch" and pinch (thumb and index) control the gripper. The clip ends mid-task. Not a learned policy. |
-| [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4) | A recorded human demonstration: webcam hand tracking steers the arm to put the green cube in the right tray (312 steps; top, front and wrist views). A replay, not a live run, and not a learned policy. |
-| [sort_expert_illustration.mp4](docs/media/sort_expert_illustration.mp4) | The scripted expert putting the green cube in each of the three trays. An illustration, not a score and not a learned policy. |
+| [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4) | Live teleoperation, screen recording (19 s, no sound): hand pose from the webcam steers the arm; "clutch" and pinch (thumb and index) control the gripper. The clip ends mid-task. |
+| [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4) | A recorded human demonstration, replayed: the arm puts the green cube in the right tray (312 steps; top, front and wrist views). |
+
+**2. The robot tries by itself** (a trained ACT policy runs alone, no human input, development seeds, one success and one failure per task)
+
+| Task | Success | Failure |
+|---|---|---|
+| Lift | [seed 40000](docs/media/lift_seed40000_success.mp4) | [seed 40001](docs/media/lift_seed40001_failure.mp4) |
+| Place | [seed 40002](docs/media/place_seed40002_success.mp4) | [seed 40000](docs/media/place_seed40000_failure.mp4) |
+
+Policy: ACT trained on 100 demos for 20,000 steps. These clips come from an earlier scoring run than the 58/100 and 52/100 in the table above, so they are examples of what the policy does, not the score. Failures are shown on purpose.
+
+**3. The scripted expert** (an illustration, not learned): [sort_expert_illustration.mp4](docs/media/sort_expert_illustration.mp4) puts the green cube in each of the three trays.
 
 ## Run it
 
