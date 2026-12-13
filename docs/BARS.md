@@ -197,6 +197,10 @@ scripted demonstrations replaced by the right-tray ones of the noisy reactive re
 - Still-stretch rule: the noisy scripted demos have none over 5 steps (0 of 300); the human demos are used as recorded.
 - Held-out seeds are not used.
 
+## Result 2026-12-13 (night): run B, noisy scripted demonstrations
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (38, 55, 38, 70 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 61 of 100, nulls 0 and 0, held-out untouched.
+Bars: 30 to go on (met), 80 to call it working (not met). Against run A (42 of 100) the gap is 19 points, over the 15-point rule written before run B, so it is called a difference; the noise, IK and episode-count changes are bundled, so no claim about which one did it.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
