@@ -89,6 +89,24 @@ Too little training is the leading explanation, not a proven one. A second confi
 only) does better in a trial score, lift 28/100 and place 4/100, still below the bar:
 verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
+**Sorting a cube into a named tray (three trays, ACT from two cameras).** One ACT model per tray, trained on 100 noisy scripted
+demonstrations of that tray (the right tray also with 9 webcam demonstrations in one of its two runs), scored on the 100
+development seeds, one run per recipe, do-nothing and random policies 0/100 each:
+
+| tray | dev score | against the bars (go-on 30, working 80) |
+|---|---|---|
+| right | 61 (with webcam demos), 55 (without) | go-on met, working not met |
+| left | 36 | go-on met, working not met |
+| middle | 49 | go-on met, working not met |
+
+The webcam demonstrations are not shown to help (6 points, under the 15-point rule set in advance). The same checkpoint
+scores up to about 9 points differently from one scoring run to the next. Sorting the failed episodes by how far they got:
+the hand reached the cube in every failed episode on all three trays, and most failures stop at "cube grasped but never
+lifted" (20 of 35 right, 37 of 69 left; 23 of 52 on the middle tray, where 21 more lifted it but did not reach the tray), so
+the approach is not where this recipe fails. Held-out seeds are not used yet. Claim (source: the entries "ACT on the right tray
+...", "ACT on the left tray ...", "ACT on the middle tray ..." and "Where the failed episodes stop" in the S1 section below,
+each with its command and run folder).
+
 **Null-policy checks.** The nine harness runs behind the ACT and LoRA SmolVLA scores also score a do-nothing and a random policy,
 which succeed 0/100 on every task scored (the allowance is 0 and at most 2): verified
 (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
