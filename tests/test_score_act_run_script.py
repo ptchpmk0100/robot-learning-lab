@@ -44,6 +44,7 @@ exec "$@"
         stub.write_text("#!/bin/bash\n" + body, encoding="utf-8")
         stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("TRAY", raising=False)
     monkeypatch.setenv("TEST_PYTHON", sys.executable)
     monkeypatch.setenv("STUB_FILE", str(Path(__file__).resolve()))
 
@@ -151,7 +152,7 @@ def stub_python(args):
 
     mode, module, action, policy_flag, policy, tray_flag, tray, seeds_flag, block = args
     assert (mode, module, action) == ("-m", "rll.sort_harness", "score")
-    assert (policy_flag, tray_flag, seeds_flag) == ("--policy", "--tray", "--seeds") and tray in ("left", "right")
+    assert (policy_flag, tray_flag, seeds_flag) == ("--policy", "--tray", "--seeds") and tray in ("left", "middle", "right")
     assert policy.startswith("lerobot-cuda:") and block in ("tune", "dev")
     step = Path(policy).parent.name
     seeds = SORT_TUNE_SEEDS if block == "tune" else SORT_DEV_SEEDS
@@ -183,14 +184,15 @@ if __name__ == "__main__":
     sys.exit(stub_python(sys.argv[1:]))
 
 
-def test_left_tray_scores_the_left_folder_on_the_left_tray(tmp_path, launch):
-    run = training_run(tmp_path, tray="left")
-    completed = launch(run, TRAY="left")
+@pytest.mark.parametrize("tray", ["left", "middle"])
+def test_other_trays_score_their_own_folder_on_their_own_tray(tmp_path, launch, tray):
+    run = training_run(tmp_path, tray=tray)
+    completed = launch(run, TRAY=tray)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     attempts = calls(tmp_path)
-    assert attempts[:4] == [harness_args(run, step, "tune", "left") for step in STEPS]
-    assert attempts[4][-2:] == ["--tray", "left"]
-    assert attempts[5][-3] == "left" and attempts[5][-1] == "dev" and "sort-left_act-train" in attempts[5][4]
+    assert attempts[:4] == [harness_args(run, step, "tune", tray) for step in STEPS]
+    assert attempts[4][-2:] == ["--tray", tray]
+    assert attempts[5] == harness_args(run, "030000", "dev", tray)
 
 
 def test_unknown_tray_is_refused_before_scoring(tmp_path, launch):

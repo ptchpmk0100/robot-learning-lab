@@ -48,6 +48,7 @@ exit "${TRAINER_EXIT:-7}"
         path = bin_dir / name
         path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
         path.chmod(0o755)
+    monkeypatch.delenv("TRAY", raising=False)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
     def run(*args, block_once=False, trainer_exit=7, tray=None):
@@ -205,6 +206,23 @@ def test_left_tray_picks_only_left_episodes_and_names_the_folder_after_it(tmp_pa
     text = log.read_text(encoding="utf-8")
     assert "--dataset.episodes=[0,3]\n" in text
     assert "/sort-left_act-train" in text
+
+
+def test_left_tray_does_not_skip_the_right_tray_default_seeds(tmp_path, launch):
+    sentences = (LEFT, LEFT, LEFT, RIGHT)
+    completed = launch(*write_pair(tmp_path, sentences=sentences), tray="left")
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    assert "Selected 3 episodes" in completed.stdout
+    log, = (tmp_path / "runs").glob("*-sort-act-left/console.log")
+    assert "--dataset.episodes=[0,1,2]\n" in log.read_text(encoding="utf-8")
+
+
+def test_middle_tray_picks_only_middle_episodes(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path, sentences=(MIDDLE, LEFT, MIDDLE, RIGHT)), tray="middle")
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    log, = (tmp_path / "runs").glob("*-sort-act-middle/console.log")
+    text = log.read_text(encoding="utf-8")
+    assert "--dataset.episodes=[0,2]\n" in text and "/sort-middle_act-train" in text
 
 
 def test_left_tray_without_any_left_episode_fails_loudly(tmp_path, launch):
