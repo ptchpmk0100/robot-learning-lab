@@ -40,6 +40,9 @@ def main() -> int:
     if not args.dataset.is_dir() or not args.checkpoint.is_dir():
         print("FAIL: the dataset or the checkpoint folder does not exist")
         return 1
+    if args.batches < 1 or args.batch_size < 1 or args.batches * args.batch_size < 2:
+        print(f"FAIL: --batches {args.batches} x --batch-size {args.batch_size} gives fewer than 2 frames; the frames are spread over the dataset")
+        return 1
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
