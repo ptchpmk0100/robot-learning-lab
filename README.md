@@ -6,6 +6,16 @@
 
 *Live teleoperation, screen recording: the operator's hand (webcam, right) steers the simulated SO-101 arm toward the right tray with the green cube. The clip is a 19-second cut and ends while the arm is still carrying the cube, so it shows the control, not a finished sort. Full clip: [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4). A finished sort, replayed from a recorded demonstration: [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4).*
 
+## How the robot learns (60-second video)
+
+[![How the robot learns: a human demonstrates, a policy is trained on the demonstrations, the robot then picks and places on its own](docs/media/how_the_robot_learns_poster.jpg)](docs/media/how_the_robot_learns.mp4)
+
+1. **A human demonstrates.** Webcam hand tracking steers the simulated arm, and each demonstration records the camera image and the joint positions at every step.
+2. **The demonstrations become training data.** An ACT policy is trained on them (100 demos, 20,000 training steps).
+3. **The robot acts alone.** The trained policy reads the camera image and the joint positions and moves the arm by itself, with no human input. Successes and failures are both shown. Best run on development seeds: lift 58/100, place 52/100.
+
+Click the picture to play the video ([how_the_robot_learns.mp4](docs/media/how_the_robot_learns.mp4), no sound). Simulation only.
+
 **The question.** A new robot task needs demonstrations and a trained policy. How far can a webcam and free GPUs get in simulation, and where does it fail? Motivation only, nothing here reproduces these papers: camera-based teleoperation as a low-cost way to collect demonstrations ([AnyTeleop](https://arxiv.org/abs/2307.04577)) and cheaper vision-language-action training ([SmolVLA](https://arxiv.org/abs/2506.01844)).
 
 ## Approach
