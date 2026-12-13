@@ -9,13 +9,16 @@ EXP=$1
 MIX=$2
 # TRAY (default right) names the tray to train. For right the mix must hold right-tray episodes only (strict, as in runs A to C).
 # For left or middle the mix may hold all three trays: the other trays are left out, and no seeds are skipped by default.
+# TRAY=all takes every episode of the three trays and no seeds are skipped by default.
 TRAY=${TRAY:-right}
 case $TRAY in
   right) DEFAULT_SKIP=9653,9668 ;;
-  left|middle) DEFAULT_SKIP= ;;
-  *) printf 'FAIL: TRAY must be left, middle or right, not %s\n' "$TRAY" >&2; exit 2 ;;
+  left|middle|all) DEFAULT_SKIP= ;;
+  *) printf 'FAIL: TRAY must be left, middle, right or all, not %s\n' "$TRAY" >&2; exit 2 ;;
 esac
 export TRAY
+STATE_DIM=6
+[[ $TRAY == all ]] && STATE_DIM=9   # the export carries the tray as three extra state values (scripts/add_tray_state.py)
 SKIP=${3-$DEFAULT_SKIP}
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
 
@@ -78,15 +81,19 @@ except ValueError:
 import os
 tray = os.environ["TRAY"]
 right = f"Put the green cube in the {tray} tray."
+all_sentences = {f"Put the green cube in the {name} tray." for name in ("left", "middle", "right")}
 selected = []
 for index, seed, sentence, digest in merged:
     if seed in skip:
         continue
     if not 0 <= seed < 9900:
         fail(f"{tasks}: episode {index} has seed {seed}; training seeds must be from 0 to 9899 (9900-9999 are the tune seeds)", 2)
-    if sentence != right and tray != "right":
+    if tray == "all":
+        if sentence not in all_sentences:
+            fail(f"{tasks}: episode {index} (seed {seed}) has the unknown sentence {sentence!r}", 2)
+    elif sentence != right and tray != "right":
         continue
-    if sentence != right:
+    elif sentence != right:
         fail(f"{tasks}: episode {index} (seed {seed}) must say {right!r}", 2)
     _, _, exported_sentence, exported_digest = exported[index]
     if (sentence, digest) != (exported_sentence, exported_digest):
@@ -115,7 +122,7 @@ while true; do
     -m lerobot.scripts.lerobot_train \
     --dataset.repo_id=local/s1_sort_images --dataset.root="$EXP/dataset" --dataset.episodes="[$EPS]" \
     --policy.type=act --policy.push_to_hub=false \
-    '--policy.input_features={"observation.state": {"type": "STATE", "shape": [6]}, "observation.images.front": {"type": "VISUAL", "shape": [3, 240, 320]}, "observation.images.wrist": {"type": "VISUAL", "shape": [3, 240, 320]}}' \
+    "--policy.input_features={\"observation.state\": {\"type\": \"STATE\", \"shape\": [$STATE_DIM]}, \"observation.images.front\": {\"type\": \"VISUAL\", \"shape\": [3, 240, 320]}, \"observation.images.wrist\": {\"type\": \"VISUAL\", \"shape\": [3, 240, 320]}}" \
     '--policy.output_features={"action": {"type": "ACTION", "shape": [6]}}' \
     --steps=40000 --batch_size=8 --seed=0 --num_workers=2 --log_freq=200 --save_checkpoint=true --save_freq=10000 \
     --output_dir="$F/sort-${TRAY}_act-train" --policy.device=cuda >> "$F/console.log" 2>&1

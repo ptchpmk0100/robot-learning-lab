@@ -233,3 +233,33 @@ def test_left_tray_without_any_left_episode_fails_loudly(tmp_path, launch):
 def test_unknown_tray_is_refused(tmp_path, launch):
     completed = launch(*write_pair(tmp_path), tray="top")
     assert_failure(tmp_path, completed, 2, "TRAY must be")
+
+
+def test_all_trays_takes_every_episode_with_a_nine_value_state_and_names_the_folder_after_all(tmp_path, launch):
+    sentences = (LEFT, MIDDLE, RIGHT, RIGHT)
+    completed = launch(*write_pair(tmp_path, sentences=sentences), tray="all")
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    assert "Selected 4 episodes" in completed.stdout
+    log, = (tmp_path / "runs").glob("*-sort-act-all/console.log")
+    text = log.read_text(encoding="utf-8")
+    assert "--dataset.episodes=[0,1,2,3]\n" in text
+    assert '"observation.state": {"type": "STATE", "shape": [9]}' in text
+    assert "/sort-all_act-train" in text
+
+
+def test_every_other_tray_keeps_the_six_value_state(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path))
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    assert '"observation.state": {"type": "STATE", "shape": [6]}' in console_log(tmp_path)
+
+
+def test_all_trays_refuses_an_unknown_sentence(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path, sentences=(LEFT, MIDDLE, "Put the green cube in the top tray.", RIGHT)),
+                       tray="all")
+    assert_failure(tmp_path, completed, 2, "unknown sentence")
+
+
+def test_all_trays_still_refuses_a_held_out_seed(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path, task_seeds=(9605, 9653, 9668, 70000), seeds=(9605, 9653, 9668, 70000),
+                                   sentences=(LEFT, MIDDLE, RIGHT, RIGHT)), tray="all")
+    assert_failure(tmp_path, completed, 2, "training seeds must be from 0 to 9899")

@@ -150,9 +150,15 @@ def stub_python(args):
     if args[0] == str(PICKER):
         os.execv(sys.executable, [sys.executable, *args])
 
-    mode, module, action, policy_flag, policy, tray_flag, tray, seeds_flag, block = args
+    if len(args) == 7:      # TRAY=all: no --tray, the harness scores the three trays in one run
+        mode, module, action, policy_flag, policy, seeds_flag, block = args
+        tray, trays = "all", ["left", "middle", "right"]
+        assert (policy_flag, seeds_flag) == ("--policy", "--seeds")
+    else:
+        mode, module, action, policy_flag, policy, tray_flag, tray, seeds_flag, block = args
+        trays = [tray]
+        assert (policy_flag, tray_flag, seeds_flag) == ("--policy", "--tray", "--seeds") and tray in ("left", "middle", "right")
     assert (mode, module, action) == ("-m", "rll.sort_harness", "score")
-    assert (policy_flag, tray_flag, seeds_flag) == ("--policy", "--tray", "--seeds") and tray in ("left", "middle", "right")
     assert policy.startswith("lerobot-cuda:") and block in ("tune", "dev")
     step = Path(policy).parent.name
     seeds = SORT_TUNE_SEEDS if block == "tune" else SORT_DEV_SEEDS
@@ -163,13 +169,13 @@ def stub_python(args):
         "command": ["python", *args], "task": "sort", "policy": policy, "seed_block": block,
         "seeds": seeds, "trial": None, "max_steps": EPISODE_STEPS, "passed": status == 0, "null_problems": [],
         "trays": [{
-            "tray": tray, "n": n, "successes": successes, "ci": wilson_interval(successes, n),
+            "tray": name, "n": n, "successes": successes, "ci": wilson_interval(successes, n),
             "episodes": [
-                {"seed": seed, "success": i < successes, "ended": tray if i < successes else "none"}
+                {"seed": seed, "success": i < successes, "ended": name if i < successes else "none"}
                 for i, seed in enumerate(seeds)
             ],
             "null": {"n": n, "do_nothing": 0, "random": 0},
-        }],
+        } for name in trays],
     }
     folder = new_run_folder(Path("runs"), "sort-harness")
     malformed = os.environ.get("MALFORMED") == "yes" and step == STEPS[0]
@@ -199,3 +205,15 @@ def test_unknown_tray_is_refused_before_scoring(tmp_path, launch):
     completed = launch(training_run(tmp_path), TRAY="top")
     assert completed.returncode == 2 and "TRAY must be" in completed.stderr
     assert not (tmp_path / "calls.jsonl").exists()
+
+
+def test_all_trays_scores_the_three_trays_in_one_run_each_and_picks_on_all_of_them(tmp_path, launch):
+    run = training_run(tmp_path, tray="all")
+    completed = launch(run, TRAY="all")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    attempts = calls(tmp_path)
+    model = "lerobot-cuda:" + str(run / "sort-all_act-train" / "checkpoints" / "{}" / "pretrained_model")
+    assert attempts[:4] == [["-m", "rll.sort_harness", "score", "--policy", model.format(step), "--seeds", "tune"]
+                            for step in STEPS]
+    assert attempts[4][-2:] == ["--tray", "all"]
+    assert attempts[5] == ["-m", "rll.sort_harness", "score", "--policy", model.format("030000"), "--seeds", "dev"]

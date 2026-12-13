@@ -7,8 +7,10 @@ if (( $# != 1 )) || [[ $1 == -* ]]; then
 fi
 
 tray=${TRAY:-right}
-[[ $tray == left || $tray == middle || $tray == right ]] || { printf 'FAIL: TRAY must be left, middle or right, not %s\n' "$tray" >&2; exit 2; }
+[[ $tray == left || $tray == middle || $tray == right || $tray == all ]] || { printf 'FAIL: TRAY must be left, middle, right or all, not %s\n' "$tray" >&2; exit 2; }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
+tray_args=(--tray "$tray")   # TRAY=all scores the three trays in one run: no --tray
+[[ $tray == all ]] && tray_args=()
 checkpoint_dir="${1%/}/sort-${tray}_act-train/checkpoints"
 declare -A checkpoints=()
 for model in "$checkpoint_dir"/*/pretrained_model; do
@@ -90,7 +92,7 @@ python=(env -u PYTHONPATH MUJOCO_GL=egl uv run --project "$repo" python)
 score=("${python[@]}" -m rll.sort_harness score)
 tune_results=()
 for step in "${steps[@]}"; do
-  run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$step]}" --tray "$tray" --seeds tune || exit "$?"
+  run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$step]}" "${tray_args[@]}" --seeds tune || exit "$?"
   tune_results+=("$result_folder")
 done
 
@@ -107,5 +109,5 @@ if [[ -z $chosen ]] || [[ ! -v checkpoints[$chosen] ]]; then
   exit 1
 fi
 
-run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$chosen]}" --tray "$tray" --seeds dev
+run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$chosen]}" "${tray_args[@]}" --seeds dev
 exit "$?"
