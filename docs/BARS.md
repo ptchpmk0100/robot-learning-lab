@@ -222,6 +222,12 @@ Chosen on tune seeds by `scripts/pick_checkpoint.py` (35, 24, 29, 20 of 100 at 1
 ## Result 2026-12-13 (evening): run E, middle tray
 Chosen on tune seeds by `scripts/pick_checkpoint.py` (43, 40, 37, 49 of 100; step 40000). Development seeds, scored once: 49 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Trays by dev score, one run each: right 55 to 61, middle 49, left 36; the left-to-right gap is over the 15-point rule, the others are not called differences.
 
+## Added 2026-12-13 (evening), before any trace is read: where the failed episodes stop
+Values are chosen, not measured. A diagnosis, not a score: `scripts/failure_phases.py` sorts every failed episode of a traced scoring into the furthest phase it reached (thresholds in its docstring: hand within 0.04 m of the cube, both jaws on it for 3 steps in a row, cube bottom 0.03 m above its first height, cube inside the asked tray at some step). The traces come from new scorings with `--trace-out trace.json` of the chosen checkpoints on the development seeds, one per tray: right run B step 40000, left run D step 10000, middle run E step 40000 (a new scoring can differ from the saved one by the scoring noise noted above; the new success count is printed beside the phases and does not replace the saved score).
+- A phase is "the main stop" for a tray when it holds at least half of that tray's failures and at least 15 episodes. What each would change: never_reached, the approach (first 60 steps; the SmolVLA finding) is the next thing to look at; reached_no_grasp, the grasp (alignment, wrist view), not the tray; grasped_not_lifted, close and lift timing or slip; lifted_not_in_tray, carrying and placing (tray geometry); in_tray_then_left, release and settling.
+- No main stop: the failures are spread, no single fix is named, and the all-tray run goes ahead as planned. The same main stop on all three trays is a finding about the recipe, not about a tray.
+- Dev seeds are for diagnosis only; any change made from this is tuned on the tune seeds and scored on dev as before. Held-out seeds are not used.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
