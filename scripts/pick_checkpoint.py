@@ -13,7 +13,7 @@ from rll.run_folder import new_run_folder
 from rll.seeds import SORT_TUNE_SEEDS
 from rll.sort_scene import EPISODE_STEPS, TRAYS
 
-RULE = "Choose the checkpoint with the most successes on the tune seeds. Break ties by choosing the earlier step."
+RULE = "Choose the checkpoint with the most successes on the tune seeds (all trays added together for --tray all). Break ties by choosing the earlier step."
 SCORE_MODULE = ["-m", "rll.sort_harness", "score"]
 SCORE_COMMANDS = (
     ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", *SCORE_MODULE],
@@ -53,6 +53,39 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _check_row(row: dict, tray: str, seeds: list) -> tuple[int, int]:
+    episodes = row["episodes"]
+    if not isinstance(episodes, list):
+        raise TypeError("expected a list of episodes")
+    episode_seeds = [episode["seed"] for episode in episodes]
+    if episode_seeds != seeds or any(type(seed) is not int for seed in episode_seeds):
+        raise ValueError("episode seeds must match the tune seeds in order")
+    for episode in episodes:
+        if not isinstance(episode["success"], bool):
+            raise TypeError("expected a boolean simulator success flag")
+        if episode["ended"] not in (*TRAYS, "none"):
+            raise ValueError("invalid episode end location")
+        if episode["success"] and episode["ended"] != tray:
+            raise ValueError(f"episode reports success outside the {tray} tray")
+
+    n, successes = row["n"], row["successes"]
+    if (type(n) is not int or n != len(episodes) or type(successes) is not int
+            or successes != sum(episode["success"] for episode in episodes)):
+        raise ValueError("n or successes disagree with the episodes")
+    interval = row["ci"]
+    if interval != list(wilson_interval(successes, n)) or any(type(bound) not in (int, float) for bound in interval):
+        raise ValueError(f"{tray}: the interval is wrong")
+
+    null = row["null"]
+    null_n, hold, random = null["n"], null["do_nothing"], null["random"]
+    if (type(null_n) is not int or null_n != n
+            or any(type(count) is not int or not 0 <= count <= n for count in (hold, random))):
+        raise ValueError("invalid null check counts for the tune seeds")
+    if null_verdict(n, hold, random):
+        raise ValueError("the null checks must pass")
+    return successes, n
+
+
 def read_score(folder: Path, tray: str) -> tuple[str, Score]:
     path = folder / "result.json"
     try:
@@ -82,38 +115,17 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
             raise ValueError("expected the full sorting tune seed block")
 
         rows = data["trays"]
-        if not isinstance(rows, list) or len(rows) != 1 or rows[0]["tray"] != tray:
-            raise ValueError(f"expected a result for the {tray} tray alone")
-        row = rows[0]
-        episodes = row["episodes"]
-        if not isinstance(episodes, list):
-            raise TypeError("expected a list of episodes")
-        episode_seeds = [episode["seed"] for episode in episodes]
-        if episode_seeds != seeds or any(type(seed) is not int for seed in episode_seeds):
-            raise ValueError("episode seeds must match the tune seeds in order")
-        for episode in episodes:
-            if not isinstance(episode["success"], bool):
-                raise TypeError("expected a boolean simulator success flag")
-            if episode["ended"] not in (*TRAYS, "none"):
-                raise ValueError("invalid episode end location")
-            if episode["success"] and episode["ended"] != tray:
-                raise ValueError(f"episode reports success outside the {tray} tray")
-
-        n, successes = row["n"], row["successes"]
-        if (type(n) is not int or n != len(episodes) or type(successes) is not int
-                or successes != sum(episode["success"] for episode in episodes)):
-            raise ValueError("n or successes disagree with the episodes")
-        interval = row["ci"]
-        if interval != list(wilson_interval(successes, n)) or any(type(bound) not in (int, float) for bound in interval):
-            raise ValueError(f"{tray}: the interval is wrong")
-        lo, hi = interval
-
-        null = row["null"]
-        null_n, hold, random = null["n"], null["do_nothing"], null["random"]
-        if (type(null_n) is not int or null_n != n
-                or any(type(count) is not int or not 0 <= count <= n for count in (hold, random))):
-            raise ValueError("invalid null check counts for the tune seeds")
-        if null_verdict(n, hold, random) or data["null_problems"] != [] or data["passed"] is not True:
+        wanted = list(TRAYS) if tray == "all" else [tray]
+        if not isinstance(rows, list) or [row.get("tray") if isinstance(row, dict) else None for row in rows] != wanted:
+            raise ValueError("expected a result for all trays in order" if tray == "all"
+                             else f"expected a result for the {tray} tray alone")
+        successes, n = 0, 0
+        for row in rows:
+            row_successes, row_n = _check_row(row, row["tray"], seeds)
+            successes += row_successes
+            n += row_n
+        lo, hi = wilson_interval(successes, n) if tray == "all" else tuple(rows[0]["ci"])
+        if data["null_problems"] != [] or data["passed"] is not True:
             raise ValueError("the null checks must pass")
 
         run, step = checkpoint(data["policy"])
@@ -125,7 +137,7 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--results", required=True, metavar="FOLDER[,FOLDER...]", help="sorting tune result folders")
-    parser.add_argument("--tray", choices=tuple(TRAYS), default="right")
+    parser.add_argument("--tray", choices=(*TRAYS, "all"), default="right")
     args = parser.parse_args(argv)
 
     try:

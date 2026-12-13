@@ -259,3 +259,52 @@ def test_refuses_a_command_that_does_not_ask_for_exactly_the_tune_seeds(tmp_path
 def test_refuses_a_command_with_no_policy_two_policies_or_an_end_of_options_marker(tmp_path, command):
     write_result(tmp_path, "score", result() | {"command": command})
     assert_failure(tmp_path, pick(tmp_path, "score"), "exactly one --policy")
+
+
+def result_all(step, successes_by_tray, *, run="runs/all-act"):
+    data = result(step=step, run=run)
+    n = len(SORT_TUNE_SEEDS)
+    data["trays"] = [{"tray": tray, "n": n, "successes": k, "ci": wilson_interval(k, n),
+                      "episodes": [{"seed": seed, "success": i < k, "ended": tray if i < k else "none"}
+                                   for i, seed in enumerate(SORT_TUNE_SEEDS)],
+                      "null": {"n": n, "do_nothing": 0, "random": 0}}
+                     for tray, k in zip(("left", "middle", "right"), successes_by_tray, strict=True)]
+    return data
+
+
+def test_all_trays_picks_the_most_successes_added_over_the_three_trays(tmp_path):
+    first = write_result(tmp_path, "a", result_all("010000", (40, 40, 40)))     # 120
+    second = write_result(tmp_path, "b", result_all("020000", (10, 50, 70)))     # 130
+    third = write_result(tmp_path, "c", result_all("030000", (60, 30, 40)))      # 130, later step loses the tie
+    completed = pick(tmp_path, str(first.parent), str(second.parent), str(third.parent), args=("--tray", "all"))
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "Chosen step: 20000" in completed.stdout
+    saved = json.loads(next((tmp_path / "runs").glob("*-pick-checkpoint/result.json")).read_text())
+    assert saved["tray"] == "all" and saved["chosen_step"] == 20000
+    assert [row["successes"] for row in saved["inputs"]] == [120, 130, 130] and saved["inputs"][0]["n"] == 300
+
+
+@pytest.mark.parametrize("change", ["one tray only", "wrong order", "success in another tray", "bad interval", "null fails"])
+def test_all_trays_refuses_a_result_that_is_not_the_full_three_tray_check(tmp_path, change):
+    data = result_all("010000", (40, 40, 40))
+    rows = data["trays"]
+    if change == "one tray only":
+        data["trays"] = rows[:1]
+    elif change == "wrong order":
+        data["trays"] = rows[::-1]
+    elif change == "success in another tray":
+        rows[0]["episodes"][0]["ended"] = "right"
+    elif change == "bad interval":
+        rows[1]["ci"] = [0.0, 1.0]
+    else:
+        rows[2]["null"]["do_nothing"] = 5
+    folder = write_result(tmp_path, "a", data).parent
+    completed = pick(tmp_path, str(folder), args=("--tray", "all"))
+    assert completed.returncode == 1 and not (tmp_path / "runs").exists()
+    line, = completed.stdout.splitlines()
+    assert line.startswith("FAIL: ")
+
+
+def test_a_single_tray_result_is_still_refused_for_all(tmp_path):
+    folder = write_result(tmp_path, "a", result()).parent
+    assert_failure(tmp_path, pick(tmp_path, str(folder), args=("--tray", "all")), "all trays in order")
