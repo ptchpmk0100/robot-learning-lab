@@ -237,6 +237,9 @@ Values are chosen, not measured. Run F: ACT on all 300 noisy scripted episodes o
 ## Note 2026-12-13 (evening): checkpoints removed from runs/
 At Khoi's request the intermediate checkpoints of runs A, B, C, D and E were deleted to free disk (steps 10000 to 30000 for A, B, C, E; steps 20000 and 30000 for D). Kept: the final step 40000 of every run and step 10000 of run D (the one the picker chose). Every result.json, table and console.log is kept, so the scores stand; a deleted step cannot be scored again. Also deleted: eight folders no README, BARS, script, source or test names (an old frozen-policy training, a ros2 parity copy, two browser fixtures, a Colab spike bundle, three early exports).
 
+## Result 2026-12-13 (night): where the failed episodes stop
+Traced dev scorings (65, 31, 48 of 100, nulls 0 and 0) and `scripts/failure_phases.py`: right 35 failed, of which 20 grasped but not lifted; left 69 failed, 37 grasped but not lifted; middle 52 failed, 23 grasped but not lifted and 21 lifted but not in the tray. By the rule above, grasped-but-not-lifted is the main stop for right and left; middle has no main stop (44%, under half), so the same main stop is not found on all three trays. Never reached: 0 on all three, so the approach is not the failure of this recipe. What it changes: the next look is the grasp-and-lift (close timing, slip), not the approach; the all-tray run F goes ahead as planned.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
