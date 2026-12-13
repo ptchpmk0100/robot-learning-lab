@@ -78,3 +78,12 @@ def test_fewer_than_two_episodes_or_a_bad_action_index_is_one_fail_line(tmp_path
     (ckpt / "config.json").write_text("{}")
     _fail_line(capsys, ["--checkpoint", str(ckpt), "--demos", str(tmp_path), "--episodes", "0"])
     _fail_line(capsys, ["--checkpoint", str(ckpt), "--demos", str(tmp_path), "--episodes", "0,1", "--action", "-1"])
+
+
+def test_script_starts_when_run_the_way_the_docstring_says(tmp_path):
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run([sys.executable, "-I", str(root / "scripts" / "opening_chunks.py"), "--help"],
+                          cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr[-400:]
+    assert "--action" in done.stdout

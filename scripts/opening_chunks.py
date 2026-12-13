@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run as a script, scripts/ imports as a package
+
 from rll import policy_harness as h
 from rll.pipe_policy import PipePolicy
 from rll.sort_harness import CAMERAS, server_command
