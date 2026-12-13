@@ -207,6 +207,9 @@ Values are chosen, not measured. Run C: the same export, recipe and seed as run 
 - The comparison is with run B (61 of 100 on the same development seeds). A gap under 15 points: the human demonstrations are not shown to help, the README says so. Run C 15 or more points below run B: the human demonstrations helped in this recipe, with the caveat that run C has 100 episodes against 127. Whichever way it goes, the comparison is between two recipes that differ in the data source and the data size together. Run C 15 or more points above run B: the human demonstrations hurt, again with the caveat that the two runs differ in episode count (100 against 127) as well as in data source.
 - One run per recipe: no spread across training seeds is known. Held-out seeds are not used.
 
+## Result 2026-12-13 (morning): run C, no human demonstrations
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (49, 49, 50, 59 of 100 at 10k to 40k steps; step 40000). Development seeds, scored once: 55 of 100, nulls 0 and 0, held-out untouched. Against run B (61) the gap is 6 points, under the 15-point rule written before the run: the human demonstrations are not shown to help in this recipe (100 against 127 episodes, one run each).
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
