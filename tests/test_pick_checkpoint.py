@@ -242,6 +242,7 @@ def test_reports_missing_folder_in_one_line(tmp_path):
 
 @pytest.mark.parametrize("seed_args", [
     ["--seeds", "held-out"], ["--seeds=dev"], ["--seeds", "tune", "--seeds", "held-out"], [],
+    ["--seeds", "tune", "--seeds"],
 ])
 def test_refuses_a_command_that_does_not_ask_for_exactly_the_tune_seeds(tmp_path, seed_args):
     command = ["python", "-m", "rll.sort_harness", "score", *seed_args]

@@ -41,7 +41,9 @@ def test_malformed_files_print_one_fail_line(tmp_path, capsys):
     np.savez(archive, x=np.ones(2))
     other_shape = tmp_path / "shape.npy"
     np.save(other_shape, np.ones((3,), np.float32))
-    for bad in (empty_file, zero_size, text, archive, other_shape):
+    truncated = tmp_path / "truncated.npz"
+    truncated.write_bytes(archive.read_bytes()[:30])
+    for bad in (empty_file, zero_size, text, archive, other_shape, truncated):
         assert probe.main(["--compare", str(good), str(bad)]) == 1, bad
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 5 and all(line.startswith("FAIL:") for line in out)
+    assert len(out) == 6 and all(line.startswith("FAIL:") for line in out)

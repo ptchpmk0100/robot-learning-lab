@@ -65,7 +65,7 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
             raise ValueError("expected the recorded command as a nonempty list of strings")
         if not any(command[:len(prefix)] == prefix for prefix in SCORE_COMMANDS):
             raise ValueError("the recorded command must invoke rll.sort_harness score")
-        seed_args = [command[i + 1] for i, arg in enumerate(command[:-1]) if arg == "--seeds"]
+        seed_args = [command[i + 1] if i + 1 < len(command) else "" for i, arg in enumerate(command) if arg == "--seeds"]
         seed_args += [arg.split("=", 1)[1] for arg in command if arg.startswith("--seeds=")]
         if seed_args != ["tune"]:
             raise ValueError("the recorded command must ask for --seeds tune and nothing else")

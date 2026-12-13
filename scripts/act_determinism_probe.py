@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,7 @@ def compare(paths: list[str]) -> int:
             return _fail("need exactly two files with the same shape")
         diff = float(np.abs(arrays[0].astype(np.float64) - arrays[1].astype(np.float64)).max())
         same = arrays[0].tobytes() == arrays[1].tobytes()
-    except (OSError, ValueError, EOFError, TypeError, RecursionError) as error:
+    except (OSError, ValueError, EOFError, TypeError, RecursionError, zipfile.BadZipFile) as error:
         return _fail(f"cannot read or compare the files: {type(error).__name__}: {error}")
     print(f"largest absolute difference between the two files: {diff:.3e} ({'identical bytes' if same else 'different bytes'})")
     return 0

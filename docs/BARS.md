@@ -204,7 +204,7 @@ Bars: 30 to go on (met), 80 to call it working (not met). Against run A (42 of 1
 ## Added 2026-12-13 (night), before the next ACT run: run C, no human demonstrations
 Values are chosen, not measured. Run C: the same export, recipe and seed as run B (ACT, right tray, 40000 steps, batch 8, seed 0, a checkpoint every 10000), trained on its 100 noisy scripted episodes only, with the 27 human entries (9 webcam demonstrations x 3) left out by skipping their seeds (`scripts/train_act_right.sh <run B export> <run B mix> 4137,4140,4141,4148,4151,4162,4165,4181,4185`).
 - Checkpoint chosen on the tune seeds by `scripts/pick_checkpoint.py`; scored once on the development seeds, right tray, with the null checks (`scripts/score_act_run.sh`).
-- The comparison is with run B (61 of 100 on the same development seeds). A gap under 15 points: the human demonstrations are not shown to help, the README says so. Run C 15 or more points below run B: the human demonstrations helped in this recipe, with the caveat that run C has 100 episodes against 127. Run C 15 or more points above run B: the human demonstrations hurt.
+- The comparison is with run B (61 of 100 on the same development seeds). A gap under 15 points: the human demonstrations are not shown to help, the README says so. Run C 15 or more points below run B: the human demonstrations helped in this recipe, with the caveat that run C has 100 episodes against 127. Run C 15 or more points above run B: the human demonstrations hurt, again with the caveat that the two runs differ in episode count (100 against 127) as well as in data source.
 - One run per recipe: no spread across training seeds is known. Held-out seeds are not used.
 
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
