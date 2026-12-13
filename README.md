@@ -1,4 +1,4 @@
-# robot-learning-lab
+# webcam-teleoperation-to-vla-policy
 
 **Simulation only. No physical robot was used.** A simulated SO-101 arm (MuJoCo) learns to lift a cube, place it on a marker, or sort it into a named tray, from demonstrations recorded with a webcam.
 
@@ -81,8 +81,8 @@ The work is still moving. Where each part stands today:
 ## Run it
 
 ```
-git clone --recurse-submodules https://github.com/ptchpmk0100/robot-learning-lab.git
-cd robot-learning-lab
+git clone --recurse-submodules https://github.com/ptchpmk0100/webcam-teleoperation-to-vla-policy.git
+cd webcam-teleoperation-to-vla-policy
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
 env -u PYTHONPATH uv run pytest -m 'not slow'
