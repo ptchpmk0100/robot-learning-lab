@@ -58,9 +58,17 @@ Lift demos are human webcam demos with the grasp assist; place demos are scripte
 
 **Reference points.** The scripted expert, which reads simulator state, scores 100/100 on lift and place. An earlier state-policy version of this work scores 100/100 on held-out cube positions in three of three seeds and runs in C++ with ONNX Runtime with the same outcome as Python: [webcam-teleop-imitation](https://github.com/ptchpmk0100/webcam-teleop-imitation).
 
-## Not done
+## In development
 
-No real robot. No working VLA result. No ACT score of 80 on lift, place or any sorting tray. No held-out score for ACT or SmolVLA. No `ros2_control` controller.
+The work is still moving. Where each part stands today:
+
+| Direction | Status |
+|---|---|
+| **SmolVLA** | Lift 1/100 and place 0/100 with LoRA; lift 28/100 and place 4/100 training only the action expert. Next: more training steps and a check of why its action error stays high. |
+| **Other policy types** | ACT is the main policy. Diffusion Policy has only been smoke-tested for cost on a free T4 (5.24 GB, 1.2 s per step, no score yet). Scoring it on the same seeds is the next comparison. |
+| **ACT on sorting** | 36 to 61 out of 100 per tray against a target of 80. Work goes into the failure "cube grasped but never lifted". |
+| **Held-out scores** | Everything above is on development seeds. A held-out score comes once a configuration is final. |
+| **Real robot** | Not started. Simulation only. |
 
 ## Demo videos
 
