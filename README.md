@@ -42,6 +42,15 @@ Success is read from simulator state. Development seeds, not held-out; one train
 
 [Architecture](docs/ARCHITECTURE.md) · [Failure and fix log](docs/FIXLOG.md) · [Data card](docs/DATASET.md)
 
+## Demo videos
+
+| Video | What it shows | What it is not |
+|---|---|---|
+| [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4) | A recorded human demonstration: webcam hand tracking steers the SO-101 arm to put the green cube in the right tray (312 steps; top, front and wrist views). Replayed from the stored episode. Script: `scripts/human_demo_video.py`. | Not a live run and not a learned policy. |
+| [sort_expert_illustration.mp4](docs/media/sort_expert_illustration.mp4) | The scripted expert (it reads simulator state) putting the green cube in each of the three trays, first development seed once per tray, front and wrist views. Script: `scripts/sort_video.py`. | An illustration, not a score and not a learned policy. |
+
+The ACT policy clips (one success and one failure per task) are listed under [Policy videos](#policy-videos-s1a7b).
+
 <details>
 <summary>Commands behind the numbers</summary>
 
