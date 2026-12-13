@@ -191,3 +191,28 @@ def test_the_cameras_option_reaches_serve_and_excludes_camera_key(monkeypatch):
 
 def test_the_harness_server_command_for_one_camera_is_unchanged():
     assert "--cameras" not in h._server_command("lerobot", "/tmp")
+
+
+TRAYS = ("left", "middle", "right")
+
+
+def test_state_is_unchanged_when_the_checkpoint_takes_what_the_request_carries():
+    state = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    assert server.state_for(state, "Put the green cube in the left tray.", 6) is state
+    assert server.state_for(state, "anything", None) is state
+
+
+@pytest.mark.parametrize("index", range(3))
+def test_a_nine_value_checkpoint_gets_the_tray_one_hot_after_the_six_joints(index):
+    state = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    fed = server.state_for(state, f"Put the green cube in the {TRAYS[index]} tray.", 9)
+    assert fed[:6] == state and fed[6:] == [1.0 if i == index else 0.0 for i in range(3)]
+    assert state == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+
+
+@pytest.mark.parametrize("sentence, state_dim, joints", [
+    ("Put the green cube in the top tray.", 9, 6), ("", 9, 6), ("Put the green cube in the left tray.", 7, 6),
+    ("Put the green cube in the left tray.", 9, 5), ("Put the green cube in the left tray.", 6, 9)])
+def test_a_mismatch_is_refused_with_a_clear_message(sentence, state_dim, joints):
+    with pytest.raises(ValueError, match="state values|cannot tell the tray"):
+        server.state_for([0.0] * joints, sentence, state_dim)

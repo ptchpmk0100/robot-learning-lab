@@ -206,6 +206,22 @@ def load(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_
     return torch, policy, pre, post, camera_key, state_keys[0]
 
 
+TRAY_SENTENCES = tuple(f"Put the green cube in the {name} tray." for name in ("left", "middle", "right"))
+
+
+def state_for(state: list, sentence: str, state_dim: int) -> list:
+    """The state fed to the policy. Unchanged when the checkpoint takes as many values as the request carries (every
+    checkpoint before the all-tray ACT). A nine-value checkpoint is fed the six joints plus the tray one-hot (left,
+    middle, right) read from the sentence, as `scripts/add_tray_state.py` writes it into the training data."""
+    if state_dim is None or state_dim == len(state):
+        return state
+    if state_dim != 9 or len(state) != 6:
+        raise ValueError(f"the checkpoint takes {state_dim} state values and the request carries {len(state)}")
+    if sentence not in TRAY_SENTENCES:
+        raise ValueError(f"cannot tell the tray from the sentence {sentence!r}")
+    return [*state, *(1.0 if sentence == own else 0.0 for own in TRAY_SENTENCES)]
+
+
 def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action_steps: int | None = None,
           temporal_ensemble: float | None = None, cameras: list[str] | None = None) -> int:
     import numpy as np
@@ -215,6 +231,8 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action
     torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device, n_action_steps, temporal_ensemble,
                                                            *named)
     stdin = sys.stdin.buffer
+    features = getattr(getattr(policy, "config", None), "input_features", None)     # test doubles carry none
+    state_dim = int(features[state_key].shape[0]) if features else None
     episode_seed, action_position = None, 0
     while True:
         try:
@@ -257,7 +275,8 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action
             action_seed = int.from_bytes(hashlib.blake2b(seed_bytes, digest_size=8).digest(), "little")
             torch.manual_seed(action_seed)
             action_position += 1
-            batch = {state_key: torch.tensor(header["state"], dtype=torch.float32),
+            batch = {state_key: torch.tensor(state_for(header["state"], header["sentence"], state_dim),
+                                                     dtype=torch.float32),
                      **{key: torch.from_numpy(value.copy()).permute(2, 0, 1).float() / 255.0
                         for key, value in feeds.items()},
                      "task": header["sentence"]}
