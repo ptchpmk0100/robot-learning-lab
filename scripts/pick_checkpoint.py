@@ -67,6 +67,8 @@ def read_score(folder: Path, tray: str) -> tuple[str, Score]:
             raise ValueError("the recorded command must invoke rll.sort_harness score")
         seed_args = [command[i + 1] if i + 1 < len(command) else "" for i, arg in enumerate(command) if arg == "--seeds"]
         seed_args += [arg.split("=", 1)[1] for arg in command if arg.startswith("--seeds=")]
+        if "--" in command or command.count("--policy") + sum(arg.startswith("--policy=") for arg in command) != 1:
+            raise ValueError("the recorded command must name exactly one --policy and no end-of-options marker")
         if seed_args != ["tune"]:
             raise ValueError("the recorded command must ask for --seeds tune and nothing else")
         if data["trial"] is not None or any(arg == "--trial" or arg.startswith("--trial=") for arg in command):

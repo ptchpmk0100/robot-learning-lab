@@ -186,9 +186,9 @@ def test_requires_export_and_merge_paths(tmp_path, launch):
     assert not (tmp_path / "trainer-invoked").exists()
 
 
-@pytest.mark.parametrize("seed", [-1, 10000, 60000, 70000])
+@pytest.mark.parametrize("seed", [-1, 9900, 9999, 10000, 60000, 70000])
 def test_refuses_seeds_that_are_not_training_seeds(tmp_path, launch, seed):
     completed = launch(*write_pair(tmp_path, seeds=(*SEEDS[:-1], seed), task_seeds=(*SEEDS[:-1], seed)))
     assert completed.returncode == 2, completed.stdout + completed.stderr
-    assert "training seeds must be from 0 to 9999" in completed.stderr
+    assert "training seeds must be from 0 to 9899" in completed.stderr
     assert not (tmp_path / "trainer-invoked").exists()

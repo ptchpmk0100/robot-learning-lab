@@ -281,8 +281,9 @@ def test_archive_mismatch_is_rejected_before_any_episode_runs(demos, tmp_path, c
 
 def test_help_includes_the_readme_invocation(capsys):
     readme = Path(diagnostic.__file__).resolve().parents[1] / "README.md"
-    command, = (part for part in readme.read_text().split("`")
-                if part.startswith("env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py "))
+    commands = [part for part in readme.read_text().split("`")
+                if part.startswith("env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py ")]
+    command = commands[0]   # the README also cites later runs with other checkpoints; the first is the one in the help text
     with pytest.raises(SystemExit) as exit_info:
         diagnostic.main(["--help"])
 

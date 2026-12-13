@@ -4,9 +4,9 @@ Start zero uses the ordinary scene reset. Later starts restore the recorded
 positions and velocities once. The sorted step uses the demonstration's time
 index, and joint distance compares only time indices present in both runs.
 
-Exit status: always 1, like the other diagnoses that cannot pass (the README cites it as "exit 1 by design"). A run that
-finished prints its result table and writes the result folder; a failed run prints one line starting with FAIL:. Read the
-FAIL line, not the exit code, to tell them apart.
+Exit status: 1 after a finished run and 1 after a failed one, like the other diagnoses that cannot pass (the README cites it as
+"exit 1 by design"); --help exits 0. A finished run prints its result table and writes the result folder; a failed run prints one
+line starting with FAIL:. Read the FAIL line, not the exit code, to tell them apart.
 
     env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py --checkpoint runs/20261212T113513Z-sort-memorize-reactive-train/sort_memorize_reactive-train/checkpoints/last/pretrained_model --demos runs/20261212T112022Z-sort-demos --episodes 0,2,4 --starts 0,20,40,60,80,100 --device cpu
 """
@@ -225,7 +225,7 @@ def main(argv=None, *, runs_dir=Path("runs"), env_factory=SortEnv) -> int:
                 sort_harness._need_both_cameras(policy.last_reply.get("cameras"))
                 rows = _episodes(env, policy, demos, args.starts, args.max_steps)
         _write_result(runs_dir, args, demos, rows, checks)
-    except (OSError, ValueError, HarnessError, PolicyServerError) as error:
+    except (OSError, ValueError, RuntimeError, HarnessError, PolicyServerError) as error:
         print("FAIL: " + " ".join(str(error).splitlines()))
     return 1
 

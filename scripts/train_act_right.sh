@@ -71,8 +71,8 @@ selected = []
 for index, seed, sentence, digest in merged:
     if seed in skip:
         continue
-    if not 0 <= seed < 10000:
-        fail(f"{tasks}: episode {index} has seed {seed}; training seeds must be from 0 to 9999", 2)
+    if not 0 <= seed < 9900:
+        fail(f"{tasks}: episode {index} has seed {seed}; training seeds must be from 0 to 9899 (9900-9999 are the tune seeds)", 2)
     if sentence != right:
         fail(f"{tasks}: episode {index} (seed {seed}) must say {right!r}", 2)
     _, _, exported_sentence, exported_digest = exported[index]

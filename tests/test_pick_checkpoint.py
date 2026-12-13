@@ -15,7 +15,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "pick_checkpoint.py"
 def result(step="010000", successes=61, *, run="runs/right-act", tray="right"):
     n = len(SORT_TUNE_SEEDS)
     return {
-        "command": ["python", "-m", "rll.sort_harness", "score", "--seeds", "tune"],
+        "command": ["python", "-m", "rll.sort_harness", "score", "--policy", "x", "--seeds", "tune"],
         "task": "sort",
         "policy": f"lerobot-cuda:{run}/checkpoints/{step}/pretrained_model",
         "seed_block": "tune",
@@ -245,7 +245,17 @@ def test_reports_missing_folder_in_one_line(tmp_path):
     ["--seeds", "tune", "--seeds"],
 ])
 def test_refuses_a_command_that_does_not_ask_for_exactly_the_tune_seeds(tmp_path, seed_args):
-    command = ["python", "-m", "rll.sort_harness", "score", *seed_args]
+    command = ["python", "-m", "rll.sort_harness", "score", "--policy", "x", *seed_args]
     write_result(tmp_path, "score", result() | {"command": command})
     completed = pick(tmp_path, "score")
     assert_failure(tmp_path, completed, "--seeds tune")
+
+
+@pytest.mark.parametrize("command", [
+    ["python", "-m", "rll.sort_harness", "score", "--seeds", "tune"],
+    ["python", "-m", "rll.sort_harness", "score", "--policy", "x", "--policy", "y", "--seeds", "tune"],
+    ["python", "-m", "rll.sort_harness", "score", "--policy", "x", "--", "--seeds", "tune"],
+])
+def test_refuses_a_command_with_no_policy_two_policies_or_an_end_of_options_marker(tmp_path, command):
+    write_result(tmp_path, "score", result() | {"command": command})
+    assert_failure(tmp_path, pick(tmp_path, "score"), "exactly one --policy")

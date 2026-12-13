@@ -43,7 +43,17 @@ def test_malformed_files_print_one_fail_line(tmp_path, capsys):
     np.save(other_shape, np.ones((3,), np.float32))
     truncated = tmp_path / "truncated.npz"
     truncated.write_bytes(archive.read_bytes()[:30])
-    for bad in (empty_file, zero_size, text, archive, other_shape, truncated):
+    def npy(header: bytes) -> bytes:
+        header = header + b" " * (-(10 + len(header) + 1) % 64) + b"\n"
+        return b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little") + header
+
+    unfinished = tmp_path / "unfinished.npy"
+    unfinished.write_bytes(npy(b"{'descr': '<f8', 'fortran_order': False, 'shape': (2,"))
+    empty_descr = tmp_path / "empty_descr.npy"
+    empty_descr.write_bytes(npy(b"{'descr': (), 'fortran_order': False, 'shape': (2,), }"))
+    huge = tmp_path / "huge.npy"
+    huge.write_bytes(b"\x93NUMPY\x01\x00" + (65000).to_bytes(2, "little") + b" " * 65000 + b"\n")
+    for bad in (empty_file, zero_size, text, archive, other_shape, truncated, unfinished, empty_descr, huge):
         assert probe.main(["--compare", str(good), str(bad)]) == 1, bad
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 6 and all(line.startswith("FAIL:") for line in out)
+    assert len(out) == 9 and all(line.startswith("FAIL:") for line in out)
