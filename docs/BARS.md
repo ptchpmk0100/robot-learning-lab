@@ -216,6 +216,9 @@ Values are chosen, not measured. Runs D (left tray) and E (middle tray): the rec
 - The three trays are compared by their dev scores only as a description (right 55 to 61, one run each); a spread across trays under 15 points is not called a tray effect.
 - A tray scoring under 30 is the end of this recipe for that tray; the next step is then the tray-input test (one policy for all trays), not more steps. Held-out seeds are not used.
 
+## Result 2026-12-13 (midday): run D, left tray
+Chosen on tune seeds by `scripts/pick_checkpoint.py` (35, 24, 29, 20 of 100 at 10k to 40k steps; step 10000). Development seeds, scored once: 36 of 100, nulls 0 and 0, held-out untouched. Go-on 30 met, working 80 not met. Against the earlier left run (13 of 100) the gap is 23 points, called a difference by the 15-point rule, with the confounds named above. The tune scores fall with more steps; one score per step cannot separate a step effect from scoring noise.
+
 ## Note 2026-12-12 (evening): scoring is not reproducible run to run
 The same ACT checkpoint on the same 100 tune seeds scored 40, 47 and 38 of 100 in three identical scoring commands (README); the cause is not yet known (analysis lane running). Until it is
 found, a single score is read with about 5 points of extra noise: a difference under 15 points between two policies is not called a difference, the rule fixed for run B stands. This does not
