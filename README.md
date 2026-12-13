@@ -1,6 +1,6 @@
 # robot-learning-lab
 
-**Simulation only. No physical robot was used.** A simulated SO-101 arm (MuJoCo) learns to lift a cube or put it on a marker.
+**Simulation only. No physical robot was used.** A simulated SO-101 arm (MuJoCo) learns to lift a cube, put it on a marker, or sort a cube into a named tray (the three-tray ACT results are in the table below).
 
 ![A simulated SO-101 arm, driven by the trained ACT policy, picks up a green cube](docs/media/act_lift.gif)
 
@@ -29,14 +29,16 @@ Code: [teleop](https://github.com/ptchpmk0100/webcam-teleop-imitation) · [expor
 | Data | 100 human lift demos (with grasp assist), 16075 frames; 100 scripted place demos | [2] |
 | ACT from the camera, lift | **58/100** (bar 80, not reached); 62/100 executing 50 actions per prediction | [1], [7] |
 | ACT from the camera, place | **52/100** (bar 80, not reached); 46/100 executing 50 actions per prediction | [1], [7] |
-| SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (noise unseeded) | [3] |
+| SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (that scoring's sampling noise was not seeded, so a rerun can differ) | [3] |
 | SmolVLA, action expert only (`frozen_100`), trial score | lift 28/100, place 4/100: below the bar. VLA work is in progress | [6] |
+| ACT from two cameras, sorting into a named tray (one model per tray) | right 61, left 36, middle 49 of 100 on development seeds (bar 80, not reached; go-on bar 30 met) | [8] |
+| SmolVLA, sorting memorize test (replay 6 training demonstrations) | 0 of 6, three times: it has not learned to start the task | [9] |
 | Scripted expert (reads simulator state) | 100/100 on both tasks | [4] |
 | Do-nothing and random policies | 0/100 | [5] |
 
 Success is read from simulator state. Development seeds, not held-out; one training seed.
 
-**Not done:** no real robot, no working VLA result yet, no ACT score of 80, no held-out score for ACT or SmolVLA, no `ros2_control` controller.
+**Not done:** no real robot, no working VLA result yet (SmolVLA fails even the sorting memorize test), no ACT score of 80 on lift, place or any sorting tray, no held-out score for ACT or SmolVLA, no `ros2_control` controller.
 
 [Architecture](docs/ARCHITECTURE.md) · [Failure and fix log](docs/FIXLOG.md) · [Data card](docs/DATASET.md)
 
@@ -52,10 +54,12 @@ The `runs/` folders are not committed, so these commands run only on the machine
 - [5] verified (`grep -h '^null ' runs/20261209T162046Z-policy-harness/table.txt runs/20261209T162151Z-policy-harness/table.txt runs/20261209T183302Z-policy-harness/table.txt runs/20261209T183415Z-policy-harness/table.txt runs/20261209T183340Z-policy-harness/table.txt runs/20261210T124316Z-policy-harness/table.txt runs/20261210T212512Z-policy-harness/table.txt runs/20261210T220541Z-policy-harness/table.txt runs/20261209T235625Z-policy-harness/table.txt`, exit 0).
 - [6] verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 - [7] verified (`cat runs/20261211T101411Z-policy-harness/table.txt runs/20261211T102344Z-policy-harness/table.txt`, exit 0).
+- [8] verified (right: `bash scripts/score_act_run.sh runs/20261212T185842Z-sort-act-right-noisy`, left: `TRAY=left bash scripts/score_act_run.sh runs/20261213T073219Z-sort-act-left`, middle: `TRAY=middle bash scripts/score_act_run.sh runs/20261213T130023Z-sort-act-middle`, exit 0 each; the dev-seed folders are `runs/20261213T001546Z-sort-harness`, `runs/20261213T125928Z-sort-harness`, `runs/20261213T181049Z-sort-harness`). One run per tray; run C, right tray without human demonstrations, scored 55.
+- [9] claim (source: the memorize entries in the S1 section below, each with its command and run folder).
 
 </details>
 
-## Summary (2026-12-10)
+## Summary (updated 2026-12-13)
 
 An SO-101 arm in the MuJoCo simulator lifts a green cube or puts it on a blue marker. Everything below is simulation; no
 real robot has run these policies. Success is read from the simulator's state, never from the policy.
@@ -90,7 +94,7 @@ only) does better in a trial score, lift 28/100 and place 4/100, still below the
 verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
 **Sorting a cube into a named tray (three trays, ACT from two cameras).** One ACT model per tray, trained on 100 noisy scripted
-demonstrations of that tray (the right tray also with 9 webcam demonstrations in one of its two runs), scored on the 100
+demonstrations of that tray (noisy: 5 mm Gaussian noise added to the expert's hand target while the clean action is stored as the training label; the right tray also with 9 webcam demonstrations in one of its two runs), scored on the 100
 development seeds, one run per recipe, do-nothing and random policies 0/100 each:
 
 | tray | dev score | against the bars (go-on 30, working 80) |
@@ -99,7 +103,7 @@ development seeds, one run per recipe, do-nothing and random policies 0/100 each
 | left | 36 | go-on met, working not met |
 | middle | 49 | go-on met, working not met |
 
-The webcam demonstrations are not shown to help (6 points, under the 15-point rule set in advance). The same checkpoint
+The two right-tray runs are not a controlled comparison: the one with webcam demonstrations has 127 training episodes, the one without has 100. The webcam demonstrations are not shown to help (6 points apart, under the 15-point rule written before the runs: a difference under 15 points on 100 seeds is not called a difference). The same checkpoint
 scores up to about 9 points differently from one scoring run to the next. Sorting the failed episodes by how far they got:
 the hand reached the cube in every failed episode on all three trays, and most failures stop at "cube grasped but never
 lifted" (20 of 35 right, 37 of 69 left; 23 of 52 on the middle tray, where 21 more lifted it but did not reach the tray), so
