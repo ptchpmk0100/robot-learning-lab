@@ -50,8 +50,10 @@ exit "${TRAINER_EXIT:-7}"
         path.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
-    def run(*args, block_once=False, trainer_exit=7):
+    def run(*args, block_once=False, trainer_exit=7, tray=None):
         env = os.environ | {"BLOCK_ONCE": "yes" if block_once else "", "TRAINER_EXIT": str(trainer_exit)}
+        if tray is not None:
+            env["TRAY"] = tray
         return subprocess.run(["bash", SCRIPT, *args], cwd=tmp_path, env=env, capture_output=True, text=True,
                               check=False, timeout=15)
 
@@ -192,3 +194,24 @@ def test_refuses_seeds_that_are_not_training_seeds(tmp_path, launch, seed):
     assert completed.returncode == 2, completed.stdout + completed.stderr
     assert "training seeds must be from 0 to 9899" in completed.stderr
     assert not (tmp_path / "trainer-invoked").exists()
+
+
+def test_left_tray_picks_only_left_episodes_and_names_the_folder_after_it(tmp_path, launch):
+    sentences = (LEFT, MIDDLE, RIGHT, LEFT)
+    completed = launch(*write_pair(tmp_path, sentences=sentences), tray="left")
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    assert "Selected 2 episodes" in completed.stdout
+    log, = (tmp_path / "runs").glob("*-sort-act-left/console.log")
+    text = log.read_text(encoding="utf-8")
+    assert "--dataset.episodes=[0,3]\n" in text
+    assert "/sort-left_act-train" in text
+
+
+def test_left_tray_without_any_left_episode_fails_loudly(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path), tray="left")
+    assert_failure(tmp_path, completed, 2, "no episodes selected")
+
+
+def test_unknown_tray_is_refused(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path), tray="top")
+    assert_failure(tmp_path, completed, 2, "TRAY must be")

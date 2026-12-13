@@ -7,7 +7,16 @@ if (( $# < 2 || $# > 3 )); then
 fi
 EXP=$1
 MIX=$2
-SKIP=${3-9653,9668}
+# TRAY (default right) names the tray to train. For right the mix must hold right-tray episodes only (strict, as in runs A to C).
+# For left or middle the mix may hold all three trays: the other trays are left out, and no seeds are skipped by default.
+TRAY=${TRAY:-right}
+case $TRAY in
+  right) DEFAULT_SKIP=9653,9668 ;;
+  left|middle) DEFAULT_SKIP= ;;
+  *) printf 'FAIL: TRAY must be left, middle or right, not %s\n' "$TRAY" >&2; exit 2 ;;
+esac
+export TRAY
+SKIP=${3-$DEFAULT_SKIP}
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
 
 selection=$(env -u PYTHONPATH uv run --project "$REPO" python - "$EXP" "$MIX" "$SKIP" <<'PY'
@@ -66,13 +75,17 @@ try:
     skip = {int(seed) for seed in sys.argv[3].split(",")} if sys.argv[3] else set()
 except ValueError:
     fail("SKIP_SEEDS must be comma-separated integers", 2)
-right = "Put the green cube in the right tray."
+import os
+tray = os.environ["TRAY"]
+right = f"Put the green cube in the {tray} tray."
 selected = []
 for index, seed, sentence, digest in merged:
     if seed in skip:
         continue
     if not 0 <= seed < 9900:
         fail(f"{tasks}: episode {index} has seed {seed}; training seeds must be from 0 to 9899 (9900-9999 are the tune seeds)", 2)
+    if sentence != right and tray != "right":
+        continue
     if sentence != right:
         fail(f"{tasks}: episode {index} (seed {seed}) must say {right!r}", 2)
     _, _, exported_sentence, exported_digest = exported[index]
@@ -90,7 +103,7 @@ read -r COUNT EPS <<< "$selection"
 printf 'Selected %s episodes from %s\n' "$COUNT" "$EXP"
 
 while nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | awk '{exit !($1>1500)}'; do sleep 60; done
-F=$(env -u PYTHONPATH uv run --project "$REPO" python -c 'from pathlib import Path; from rll.run_folder import new_run_folder; print(new_run_folder(Path("runs"), "sort-act-right"))') || exit "$?"
+F=$(env -u PYTHONPATH uv run --project "$REPO" python -c 'import sys; from pathlib import Path; from rll.run_folder import new_run_folder; print(new_run_folder(Path("runs"), "sort-act-" + sys.argv[1]))' "$TRAY") || exit "$?"
 printf 'folder %s export %s episodes %s\n' "$F" "$EXP" "$EPS" > "$F/started.txt" || exit "$?"
 
 while true; do
@@ -105,7 +118,7 @@ while true; do
     '--policy.input_features={"observation.state": {"type": "STATE", "shape": [6]}, "observation.images.front": {"type": "VISUAL", "shape": [3, 240, 320]}, "observation.images.wrist": {"type": "VISUAL", "shape": [3, 240, 320]}}' \
     '--policy.output_features={"action": {"type": "ACTION", "shape": [6]}}' \
     --steps=40000 --batch_size=8 --seed=0 --num_workers=2 --log_freq=200 --save_checkpoint=true --save_freq=10000 \
-    --output_dir="$F/sort-right_act-train" --policy.device=cuda >> "$F/console.log" 2>&1
+    --output_dir="$F/sort-${TRAY}_act-train" --policy.device=cuda >> "$F/console.log" 2>&1
   status=$?
   if (( status != 5 )) || grep -qx 'trainer started' "$F/started.txt"; then
     break

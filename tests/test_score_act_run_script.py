@@ -56,17 +56,17 @@ exec "$@"
     return run
 
 
-def training_run(tmp_path, steps=STEPS):
+def training_run(tmp_path, steps=STEPS, tray="right"):
     run = tmp_path / "noisy act run"
-    checkpoints = run / "sort-right_act-train" / "checkpoints"
+    checkpoints = run / f"sort-{tray}_act-train" / "checkpoints"
     for step in (*steps, "last"):
         (checkpoints / step / "pretrained_model").mkdir(parents=True)
     return run
 
 
-def harness_args(run, step, block):
-    model = run / "sort-right_act-train" / "checkpoints" / step / "pretrained_model"
-    return ["-m", "rll.sort_harness", "score", "--policy", f"lerobot-cuda:{model}", "--tray", "right", "--seeds", block]
+def harness_args(run, step, block, tray="right"):
+    model = run / f"sort-{tray}_act-train" / "checkpoints" / step / "pretrained_model"
+    return ["-m", "rll.sort_harness", "score", "--policy", f"lerobot-cuda:{model}", "--tray", tray, "--seeds", block]
 
 
 def calls(tmp_path):
@@ -151,7 +151,7 @@ def stub_python(args):
 
     mode, module, action, policy_flag, policy, tray_flag, tray, seeds_flag, block = args
     assert (mode, module, action) == ("-m", "rll.sort_harness", "score")
-    assert (policy_flag, tray_flag, tray, seeds_flag) == ("--policy", "--tray", "right", "--seeds")
+    assert (policy_flag, tray_flag, seeds_flag) == ("--policy", "--tray", "--seeds") and tray in ("left", "right")
     assert policy.startswith("lerobot-cuda:") and block in ("tune", "dev")
     step = Path(policy).parent.name
     seeds = SORT_TUNE_SEEDS if block == "tune" else SORT_DEV_SEEDS
@@ -181,3 +181,19 @@ def stub_python(args):
 
 if __name__ == "__main__":
     sys.exit(stub_python(sys.argv[1:]))
+
+
+def test_left_tray_scores_the_left_folder_on_the_left_tray(tmp_path, launch):
+    run = training_run(tmp_path, tray="left")
+    completed = launch(run, TRAY="left")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    attempts = calls(tmp_path)
+    assert attempts[:4] == [harness_args(run, step, "tune", "left") for step in STEPS]
+    assert attempts[4][-2:] == ["--tray", "left"]
+    assert attempts[5][-3] == "left" and attempts[5][-1] == "dev" and "sort-left_act-train" in attempts[5][4]
+
+
+def test_unknown_tray_is_refused_before_scoring(tmp_path, launch):
+    completed = launch(training_run(tmp_path), TRAY="top")
+    assert completed.returncode == 2 and "TRAY must be" in completed.stderr
+    assert not (tmp_path / "calls.jsonl").exists()
