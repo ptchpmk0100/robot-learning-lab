@@ -2,9 +2,9 @@
 
 **Simulation only. No physical robot was used.** A simulated SO-101 arm (MuJoCo) learns to lift a cube, place it on a marker, or sort it into a named tray, from demonstrations recorded with a webcam.
 
-![A human webcam demonstration, replayed: the arm puts the green cube in the right tray](docs/media/teleop_replay_preview.gif)
+![Live teleoperation: the operator's hand, seen by the webcam on the right, steers the simulated arm](docs/media/live_hand_teleoperation.gif)
 
-*A recorded human demonstration (webcam hand tracking steers the arm), replayed from the stored episode. Full clip: [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4).*
+*Live teleoperation, screen recording: the operator's hand (webcam, right) steers the simulated SO-101 arm toward the right tray with the green cube. The clip is a 19-second cut and ends while the arm is still carrying the cube, so it shows the control, not a finished sort. Full clip: [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4). A finished sort, replayed from a recorded demonstration: [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4).*
 
 **The question.** A new robot task needs demonstrations and a trained policy. How far can a webcam and free GPUs get in simulation, and where does it fail? Motivation only, nothing here reproduces these papers: camera-based teleoperation as a low-cost way to collect demonstrations ([AnyTeleop](https://arxiv.org/abs/2307.04577)) and cheaper vision-language-action training ([SmolVLA](https://arxiv.org/abs/2506.01844)).
 
@@ -66,6 +66,7 @@ No real robot. No working VLA result. No ACT score of 80 on lift, place or any s
 
 | Video | What it shows |
 |---|---|
+| [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4) | Live teleoperation, screen recording (19 s, no sound): hand pose from the webcam steers the arm; "clutch" and pinch (thumb and index) control the gripper. The clip ends mid-task. Not a learned policy. |
 | [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4) | A recorded human demonstration: webcam hand tracking steers the arm to put the green cube in the right tray (312 steps; top, front and wrist views). A replay, not a live run, and not a learned policy. |
 | [sort_expert_illustration.mp4](docs/media/sort_expert_illustration.mp4) | The scripted expert putting the green cube in each of the three trays. An illustration, not a score and not a learned policy. |
 
