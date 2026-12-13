@@ -259,3 +259,7 @@ Values are chosen, not measured. Run c: `env -u PYTHONPATH MUJOCO_GL=egl OMP_NUM
 - Ratio below 0.2 in at least 2 of the 3 pairs: the opening ignores the cube position; this is a reason to ask Khoi for one new memorize run with a change to the image path (an ask, not an action).
 - Any other outcome: no claim.
 - Three pairs, one checkpoint, one run, one action index: nothing here passes or fails SmolVLA. The thresholds are fixed now and are not changed after the numbers are seen. Runs of this command that stop before a model loads (an import error, a `memgate` refusal) are not results; their folders stay.
+
+## Note 2026-12-13 (night): how the picker adds the three trays
+For run F (`--tray all`) a checkpoint's total is the successes of the left, middle and right rows added together; each row must hold exactly the 100 tune seeds in order (the picker refuses anything else), so every total is out of 300. The checkpoint with the largest total is chosen; a tie goes to the earlier step, as for one tray. The interval printed for the total is the Wilson interval of that total out of 300. This wording was added after the run started and changes no rule.
+
