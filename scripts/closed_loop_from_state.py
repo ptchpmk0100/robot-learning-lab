@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import tokenize
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -101,7 +102,8 @@ def _read_demos(folder: Path, episodes: list[int], starts: list[int], env) -> li
                     raise ValueError(f"{name} must contain finite real numbers")
             if len(qpos) != len(qvel):
                 raise ValueError("qpos and qvel have different step counts")
-        except (OSError, ValueError, TypeError, KeyError, EOFError, BadZipFile, ZlibError, OverflowError, RuntimeError) as error:
+        except (OSError, ValueError, TypeError, KeyError, EOFError, BadZipFile, ZlibError, OverflowError, RuntimeError,
+                IndexError, tokenize.TokenError) as error:
             raise ValueError(f"{path}: {error}") from error
         if max(starts) >= len(qpos):
             raise ValueError(f"episode {episode} has {len(qpos)} stored states, so start {max(starts)} is out of range")

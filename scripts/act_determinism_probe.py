@@ -43,7 +43,10 @@ def probe(checkpoint: Path, repeats: int, out: Path, seed: int) -> int:
     from lerobot.policies.act.modeling_act import ACTPolicy
 
     torch.set_num_threads(1)
-    policy = ACTPolicy.from_pretrained(str(checkpoint)).eval()
+    try:
+        policy = ACTPolicy.from_pretrained(str(checkpoint)).eval()
+    except Exception as error:  # noqa: BLE001  a bad config or weights file must end as one FAIL line
+        return _fail(f"cannot load {checkpoint}: {type(error).__name__}: {' '.join(str(error).split())[:200]}")
     rng = np.random.default_rng(seed)
     obs = {
         "observation.state": torch.from_numpy(rng.standard_normal((1, 6)).astype(np.float32)),
