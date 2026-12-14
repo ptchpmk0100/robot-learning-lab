@@ -140,3 +140,27 @@ def test_table_prints_undefined_and_one_fail_line_for_a_zero_pair(capsys):
     text = "\n".join(lines)
     assert "| 0.90" in text and "undefined" in text and "nan" not in text.lower()
     assert sum(line.startswith("FAIL") for line in lines) == 1
+
+
+def test_queue_length_reads_n_action_steps_or_none(tmp_path):
+    config = tmp_path / "config.json"
+    config.write_text('{"n_action_steps": 50, "chunk_size": 50}')
+    assert oc.queue_length(config) == 50
+    config.write_text("{}")
+    assert oc.queue_length(config) is None
+
+
+def test_action_beyond_the_checkpoint_queue_is_one_fail_line(tmp_path, capsys):
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text('{"n_action_steps": 8}')
+    assert oc.main(["--checkpoint", str(ckpt), "--demos", str(tmp_path), "--episodes", "0,1", "--action", "10"]) == 1
+    out = capsys.readouterr().out.strip().splitlines()
+    assert len(out) == 1 and out[0].startswith("FAIL:") and "n_action_steps 8" in out[0]
+
+
+def test_malformed_checkpoint_config_is_one_fail_line(tmp_path, capsys):
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text("{not json")
+    _fail_line(capsys, ["--checkpoint", str(ckpt), "--demos", str(tmp_path), "--episodes", "0,1"])

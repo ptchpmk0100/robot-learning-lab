@@ -8,12 +8,13 @@ The memorize demonstrations all start from the same arm state, so at the reset o
 episodes. For each episode the scene is reset on the demonstration seed and the policy is asked for its first ACTION+1 actions on that
 one unchanged observation (nothing is executed). For every pair of episodes with the same tray (same sentence), it prints the largest
 joint difference at action ACTION for the policy and for the stored demonstrations. A policy gap far below the demonstration gap
-means the opening does not follow the cube position in the picture; a gap close to it means it does. Only demonstration seeds
-(below 10000) are accepted. It also prints the cosine of the two difference vectors (direction) per pair; a pair with a zero-length vector shows `undefined`, one FAIL line follows the table and the exit code is 1. Writes nothing. Exits 1 with one FAIL line on a bad input; a completed run exits 0 and prints the table.
+means the opening does not follow the cube position in the picture; a gap close to it means it does. Only seeds below 10000 are accepted
+(9900-9999 are the tune seeds, harmless for a diagnosis that executes nothing). It also prints the cosine of the two difference vectors (direction) per pair; a pair with a zero-length vector shows `undefined`, one FAIL line follows the table and the exit code is 1. Writes nothing. Exits 1 with one FAIL line (on stdout, as in most scripts here) on a bad input; a completed run exits 0 and prints the table.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -75,6 +76,12 @@ def format_table(rows: list[tuple], episodes: list[int], trays: list[str], actio
     return lines, bool(missing)
 
 
+def queue_length(config: Path) -> int | None:
+    """n_action_steps of a checkpoint's config.json (how many actions one policy query serves), or None if it names none."""
+    value = json.loads(config.read_text()).get("n_action_steps")
+    return int(value) if value is not None else None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--checkpoint", required=True)
@@ -91,6 +98,10 @@ def main(argv=None) -> int:
             raise ValueError("--episodes needs at least two episodes")
         if not (Path(args.checkpoint) / "config.json").is_file():
             raise ValueError(f"{args.checkpoint} has no config.json: it is not a pretrained_model folder")
+        steps = queue_length(Path(args.checkpoint) / "config.json")
+        if steps is not None and args.action >= steps:
+            raise ValueError(f"--action {args.action} needs a queue of at least {args.action + 1} actions; this checkpoint has n_action_steps {steps}, "
+                             "so the policy would query again partway and the actions would not come from one chunk")
         rows = read_episodes(Path(args.demos), wanted)
         demo = np.stack([targets[: args.action + 1] for *_, targets in rows])
     except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError) as error:
