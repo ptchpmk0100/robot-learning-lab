@@ -1400,7 +1400,7 @@ What this does not say, and limits:
   now loaded on its base model (F12 in `docs/FIXLOG.md`); a fully trained SmolVLA checkpoint
   has not been loaded through it. With several image inputs the real one is named with `--camera-key`.
 - **Latency** is the round trip of the call, including the pipe, on this machine's CPU, not a deployment figure. A server that hangs hangs the harness (no timeout).
-- The harness reads the seed block's flag as `--seeds held-out --checkpoint LABEL`; the local plan wrote it as `--held-out LABEL`.
+- The harness reads the seed block's flag as `--seeds held-out --checkpoint LABEL`.
 
 ## Dataset card (S1/A1c)
 
@@ -1453,7 +1453,7 @@ together. The run folders under `runs/` are not committed, so the check runs on 
 `docs/ARCHITECTURE.md` draws one control step: the sentence, the camera image and the six joint positions go through the pipe to a LeRobot
 policy (ACT or SmolVLA), which returns a chunk of actions, one joint-target step at a time; the simulator applies them and the checker reads
 success from simulator state into a run folder. A second table names the blocks of ACT and SmolVLA (`ACTEncoder`, `ACTDecoder`, `vlm_with_expert`,
-`state_proj`, `action_in_proj`, `action_out_proj`, `chunk_size`) from the pinned LeRobot 0.7.0 source, which settles the plan's `[confirm]` on those names.
+`state_proj`, `action_in_proj`, `action_out_proj`, `chunk_size`) from the pinned LeRobot 0.7.0 source, so the names are the real ones.
 `tools/check_diagram.py` fails if a node cites a path that does not exist or a name that is not in its file, if one of nine required parts is
 missing (sentence, image, state, policy, action chunk, joint targets, simulator, checker, run folder), or if an edge or node is left dangling.
 
@@ -1474,7 +1474,7 @@ so the drawing is unverified beyond the parse the checker does.
 ## Bars first (S1/A3)
 
 `docs/BARS.md` says, before any trained policy is scored: the seed blocks (development v2 for every choice, held-out v2 once per final configuration),
-the bars (nulls, at least 80 of 100 for a specialist, p95 latency at most 50 ms, a 20-point wording gap reported as a failure, the sequential test for "matches"),
+the bars (nulls, at least 80 of 100 for a specialist, p95 latency at most 50 ms (95 of 100 calls are faster), a 20-point wording gap (a paraphrase is the same task worded differently) reported as a failure, the sequential test for "matches"),
 the data-efficiency points, at most three parameter-study rows, the two held-out paraphrases and the held-out use rule. Several numbers are assumed, not measured, and the file says which.
 `tools/check_bars_first.py` fails if a run folder that scored a trained policy is older than the first commit of that file, so the order is in git, not in a promise.
 
@@ -1651,12 +1651,12 @@ As a share of holding still, its error is 0.97 (lift) and 0.90 (place), against 
 
 **Added 2026-12-11:** a second configuration, `frozen_100`, has finished training. On the training-frame check its error is 0.62
 (lift) and 0.28 (place) of holding still, so the below-0.5 bar is missed on lift:
-verified (`cat runs/20261211T091345Z-frame-check/table.txt`, exit 0). A trial simulator score on the development seeds, not a final one because lift misses
+verified (`cat runs/20261211T091345Z-frame-check/table.txt`, exit 0). A simulator score on the development seeds, not a final one because lift misses
 the bar: lift 28/100, place 4/100, null checks pass, verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
 ## Policy comparison table (S1/A7)
 
-Every ACT and SmolVLA policy scored so far, with the do-nothing and random policies of the same run, one row per harness cell:
+Every ACT and SmolVLA policy scored on the lift and place tasks (the sorting scores are in the section after the policy videos), with the do-nothing and random policies of the same run, one row per harness cell:
 development v2 seeds 40000-40099, standard scene, one sentence per task, one training seed per checkpoint. Held-out seeds are not
 in it. `tools/compare_table.py` builds the block from each run's `result.json`, recomputes success from the failed seeds, and fails
 if the block below differs.
