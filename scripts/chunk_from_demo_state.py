@@ -34,7 +34,7 @@ def read_episodes(folder: Path, wanted: list[int]) -> list[tuple]:
         entry = listed[index]
         seed = int(entry["seed"])
         if not 0 <= seed < 10000:
-            raise ValueError(f"episode {index} has seed {seed}: only demonstration seeds below 10000 are allowed")
+            raise ValueError(f"episode {index} has seed {seed}: only seeds below 10000 are allowed (9900-9999 are the tune seeds, harmless here because nothing is scored)")
         data = np.load(folder / "dataset" / entry["file"], allow_pickle=True)
         tray = entry["sentence"].split(" in the ")[1].removesuffix(" tray.")
         rows.append((index, seed, tray, np.asarray(data["qpos"]), np.asarray(data["qvel"]), np.asarray(data["joint_targets"])))
