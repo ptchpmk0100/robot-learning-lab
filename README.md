@@ -318,7 +318,7 @@ and the scorer therefore take any design unchanged. Two designs exist: `mlp` (th
 (a transformer encoder-decoder trained as a conditional VAE; z = 0 and no chunk read at inference, so the graph is
 deterministic).
 
-The **expert-clone gate** (fixed in teleop-il ticket 20, unchanged): train on the 80 training demos of the scripted-expert
+The **expert-clone gate** (a pass bar set in the earlier teleop-il project, its ticket 20, unchanged): train on the 80 training demos of the scripted-expert
 data, then lift at least 90 of 100 development seeds 20000-20099, null checks passing, and the exported ONNX within 1e-4 of
 PyTorch. `rll.design_gate` exits 0 only if all three hold, and only if it trained on exactly 80 demos and scored exactly 100
 seeds (checks added in review; the four runs below satisfy them: `train_episodes` 80 and `n` 100 in each `result.json`).
@@ -332,7 +332,7 @@ env -u PYTHONPATH uv run python -m rll.policy_latency --policy <policy folder>  
 ```
 
 **Result** (verified: each `rll.design_gate` command above, exit 0, `result.json` in the folder named; 100 development seeds,
-null checks pass in every row; gate cycle 1 of the budget of 3 passed on the first run, and the network and its training
+null checks pass in every row; the gate may be tried at most 3 times (cycles); it passed on the first, and the network and its training
 settings were not changed after any gate score; the exact command of each row is in the `command` field of its `result.json`):
 
 | design | seed | lifts of 100 (95% CI) | ONNX max difference | training | folder |
@@ -434,7 +434,7 @@ checks pass (do-nothing 0/100, random at most 2/100), and (3) the scripted exper
 through the camera. Settings were chosen on tuning seeds 4000-4099 (new block, training range, a test says it shares nothing
 with the others); held-out seeds are not used.
 
-**Result** (verified: `rll.estimator_scores` with the seven policies of D2, exit 1, `runs/20261118T033245Z-estimator-scores`;
+**Result** (verified: `rll.estimator_scores` with the seven policies of D2, exit 1 (exit 1 is the result: the gate failed on two ACT seeds, as the table shows), `runs/20261118T033245Z-estimator-scores`;
 the exact command is in its `result.json`; 100 development v2 seeds; null checks pass):
 
 | | lifts of 100 through the camera (95% CI) | same policy on true state |
