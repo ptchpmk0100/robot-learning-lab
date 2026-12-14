@@ -68,11 +68,11 @@ The `runs/` folders are not committed, so these commands run only on the machine
 - [7] verified (`cat runs/20261211T101411Z-policy-harness/table.txt runs/20261211T102344Z-policy-harness/table.txt`, exit 0).
 - [8] verified (right: `bash scripts/score_act_run.sh runs/20261212T185842Z-sort-act-right-noisy`, left: `TRAY=left bash scripts/score_act_run.sh runs/20261213T073219Z-sort-act-left`, middle: `TRAY=middle bash scripts/score_act_run.sh runs/20261213T130023Z-sort-act-middle`, exit 0 each; the dev-seed folders are `runs/20261213T001546Z-sort-harness`, `runs/20261213T125928Z-sort-harness`, `runs/20261213T181049Z-sort-harness`). One run per tray; run C, right tray without human demonstrations, scored 55.
 - [9] claim (source: the memorize entries in the S1 section below, each with its command and run folder).
-- [10] verified (`TRAY=all bash scripts/score_act_run.sh runs/20261213T213102Z-sort-act-all`, exit 0; the development-seed folder is `runs/20261214T033550Z-sort-harness`, `result.json`). The second scoring (70, 77, 66) is verified (`cat runs/20261214T100207Z-sort-harness/table.txt`, exit 0).
+- [10] verified (`TRAY=all bash scripts/score_act_run.sh runs/20261213T213102Z-sort-act-all`, exit 0; `cat runs/20261214T033550Z-sort-harness/table.txt`, exit 0). The second scoring (70, 77, 66) is verified (`cat runs/20261214T100207Z-sort-harness/table.txt`, exit 0).
 
 </details>
 
-## Summary (updated 2026-12-13)
+## Summary (updated 2026-12-14)
 
 An SO-101 arm in the MuJoCo simulator lifts a green cube or puts it on a blue marker. Everything below is simulation; no
 real robot has run these policies. Success is read from the simulator's state, never from the policy.
@@ -118,13 +118,15 @@ development seeds, one run per recipe, do-nothing and random policies 0/100 each
 | left | 36 | go-on met, working not met |
 | middle | 49 | go-on met, working not met |
 
-The two right-tray runs are not a controlled comparison: the one with webcam demonstrations has 127 training episodes, the one without has 100. The webcam demonstrations are not shown to help (6 points apart, under the 15-point rule written before the runs: a difference under 15 points on 100 seeds is not called a difference). The same checkpoint
+The two right-tray runs are not a controlled comparison: the one with webcam demonstrations has 127 training episodes, the one without has 100. The webcam demonstrations are not shown to help (6 points apart, under the 15-point rule written before the runs: a difference under 15 points on 100 seeds is not called a difference, because one scoring of the same checkpoint moves by up to about 9 points; the rule is in `docs/BARS.md`). The same checkpoint
 scores up to about 9 points differently from one scoring run to the next. Sorting the failed episodes by how far they got:
 the hand reached the cube in every failed episode on all three trays, and most failures stop at "cube grasped but never
 lifted" (20 of 35 right, 37 of 69 left; 23 of 52 on the middle tray, where 21 more lifted it but did not reach the tray), so
 the approach is not where this recipe fails. Held-out seeds are not used yet. Claim (source: the entries "ACT on the right tray
 ...", "ACT on the left tray ...", "ACT on the middle tray ..." and "Where the failed episodes stop" in the S1 section below,
 each with its command and run folder).
+
+One model for all three trays (run F) scored 63, 72 and 66 of 100 on the development seeds, see the first table; v1, v2 and v3 in the lines below name separate blocks of seeds, listed in `docs/BARS.md` and `src/rll/seeds.py`.
 
 **Null-policy checks.** The nine harness runs behind the ACT and LoRA SmolVLA scores also score a do-nothing and a random policy,
 which succeed 0/100 on every task scored (the allowance is 0 and at most 2): verified
@@ -138,12 +140,12 @@ cd robot-learning-lab
 env -u PYTHONPATH uv sync
 (cd vendor/teleop-il && ./scripts/fetch_assets.sh)      # robot model, hand model, ONNX Runtime (pinned)
 env -u PYTHONPATH uv run pytest                  # everything
-env -u PYTHONPATH uv run pytest -m 'not slow'    # without the slowest tests (marked `slow`), about 10 minutes
+env -u PYTHONPATH uv run pytest -m 'not slow'    # without the slowest tests (marked `slow`), about 10 minutes on the development machine (a GTX 1650 PC)
 ```
 
 ## Progress
 
-One thin, verified level per development path, in the order A1, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2, P1.
+One thin, verified level per development path, in the order A1, B2, C1, D2, E1, F1, G1, H1, I1, J1, K1, L1, N1, O2, P1, then the S1 series.
 Each result and the command that prints it are in the section linked.
 
 | Slice | What it adds | Result | Section |
@@ -176,6 +178,7 @@ Each result and the command that prints it are in the section linked.
 | S1/A4b | ACT success against the number of demos | lift 15, 36, 39, 58 and place 1, 12, 17, 52 of 100 at 10, 25, 50, 100 demos | [Demo curve](#s1a4b-act-success-against-the-number-of-demos-development-v2) |
 | S1/A6 | SmolVLA with LoRA: first closed-loop score and a check on its own training frames | lift 1/100, place 0/100; it has not learned its demos | [SmolVLA first result](#s1a6-first-result-smolvla-with-lora-scores-near-zero) |
 | S1/A7 | One table of success and latency per trained policy, task and sentence, built from the harness runs and compared with this README | PASS on development v2: the table below matches nine harness runs (exit 0); it holds no held-out score | [Policy comparison table](#policy-comparison-table-s1a7) |
+| S1/sorting | ACT from two cameras sorts the green cube into a named tray (one model per tray, then one model for all three) | 36 to 72 of 100 on development seeds; working bar 80 not reached | [Sorting scene](#sorting-scene-s1) |
 | S1/A7b | Clips of the 100-demo ACT policies, one success and one failure per task, with labels checked against the harness | PASS: 4 clip labels match simulator state (exit 0 for each manifest); the check needs the local run folders | [Policy videos](#policy-videos-s1a7b) |
 
 ## Stress suite (A1)
@@ -225,7 +228,7 @@ costs nothing (100/100 each), because the cube is at rest until pushed.
 - **Reactive expert follows the cube until step 85,** when the gripper starts closing. The foundation expert starts
   descending at step 40 and a push may land up to step 60, so following only until descent would miss pushes that land
   during it.
-- **Friction acts on the gripper, not the cube.** The gripper's geoms outrank the cube's in MuJoCo, so the cube geom's
+- **Friction acts on the gripper, not the cube.** A geom is a collision shape in MuJoCo; the gripper's shapes take priority over the cube's, so the cube geom's
   friction is ignored in the grasp (verified by reading the contact friction in a test). `friction_scale` therefore scales
   the gripper's priority geoms.
 - **Noise needed halving** because the reactive expert follows each noisy reading (66 of 100 at 10 mm in the sweep); a
