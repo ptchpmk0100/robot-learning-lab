@@ -1114,8 +1114,8 @@ seed was used to choose a bar, and there is no new seed block.
 
 ## Kalman filter and cube tracking (P1)
 
-Part A of the sensor-fusion path, the part that needs no hands: a small linear Kalman filter (`src/rll/kalman.py`, numpy only, meant to be
-shared with the second project) and a simulated test of it (`src/rll/cube_tracking.py`). Part B (printing a ChArUco sheet, calibrating the
+Part A of the sensor-fusion path, the part that needs no hands: a small linear Kalman filter (it blends a motion model with noisy measurements to track a position, also through a gap with no measurement; `src/rll/kalman.py`, numpy only, meant to be
+shared with the second project) and a simulated test of it (`src/rll/cube_tracking.py`). Part B (printing a ChArUco sheet, a checkerboard with marker codes the webcam can find, calibrating the
 webcam, recording marker clips and running the filter on them) needs you at the desk and is not done; its software is below (calibration section).
 
 ```
@@ -1148,7 +1148,7 @@ cautious, not overconfident. That number is printed, not gated, because the lift
 
 **Consistency tools and their negative control.** verified (`env -u PYTHONPATH uv run pytest tests/test_kalman.py tests/test_cube_tracking.py -q`, exit 0).
 On generated linear-Gaussian data a matching filter's mean NEES (one value per run, at its last step, over 200 independent runs) and mean
-innovation statistic (NIS, over time) fall inside their 95 percent chi-square bounds; a filter whose process noise is 100 times too small falls
+innovation statistic (NIS: how big the filter's surprise at each measurement is, over time) fall inside their 95 percent chi-square bounds; a filter whose process noise is 100 times too small falls
 outside them, so the check can fail. The bounds assume independent values: true for NIS over time and for NEES across runs, not for NEES over the
 steps of one run, whose errors carry from step to step (pooling those steps, as this test did before, made the interval too narrow).
 A slow test replicates the NEES check with numpy random seeds 1000-1099 (generated data, not simulator seeds) and allows at most 10
