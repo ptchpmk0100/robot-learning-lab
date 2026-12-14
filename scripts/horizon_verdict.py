@@ -5,7 +5,8 @@
 Each argument is LABEL=folder with a result.json (tune seeds, the three trays). The baselines named in --baselines are compared
 with each other (a spread above 10 of 300 is printed as a noise warning); a candidate is better only if its tune total is at least 25 of
 300 above the BETTER baseline total and no tray is more than 10 of 100 below that baseline's tray. Among the better ones the highest
-total wins, a tie goes to the larger n_action_steps (read from the saved command; no flag means 100). One FAIL line and exit 1 on a
+total wins, a tie goes to the larger n_action_steps (read from the saved command; no flag means 100). One FAIL line and exit 1 when the scorings are not of one checkpoint, a baseline was run with an
+execution flag, or on a
 file that is not a tune scoring of left, middle and right with 100 episodes each, or whose nulls failed.
 """
 from __future__ import annotations
@@ -40,7 +41,9 @@ def read(label: str, folder: str) -> dict:
                 steps = int(command[i + 1])
             elif part.startswith("--n-action-steps="):
                 steps = int(part.split("=", 1)[1])
-        return {"label": label, "trays": {t: int(rows[t]["successes"]) for t in TRAYS}, "steps": steps}
+        ensemble = any(part == "--temporal-ensemble" or part.startswith("--temporal-ensemble=") for part in command)
+        return {"label": label, "trays": {t: int(rows[t]["successes"]) for t in TRAYS}, "steps": steps,
+                "ensemble": ensemble, "policy": str(data["policy"])}
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Bad(f"{path}: {error}") from None
 
@@ -49,6 +52,11 @@ def verdict(runs: list[dict], baselines: list[str]) -> list[str]:
     base = [r for r in runs if r["label"] in baselines]
     if len(base) != len(baselines) or not base:
         raise Bad("every label named in --baselines must be among the scorings")
+    if len({r["policy"] for r in runs}) != 1:
+        raise Bad("the scorings are not of the same checkpoint: " + "; ".join(sorted({r["policy"] for r in runs})))
+    for r in base:
+        if r["steps"] != 100 or r["ensemble"]:
+            raise Bad(f"baseline {r['label']} was run with an execution flag (n_action_steps {r['steps']}), not the default")
     totals = {r["label"]: sum(r["trays"].values()) for r in runs}
     best = max(base, key=lambda r: totals[r["label"]])
     lines = [f"{r['label']}: n_action_steps {r['steps']}, left {r['trays']['left']}, middle {r['trays']['middle']}, "

@@ -7,12 +7,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # scripts/ import
 from scripts import horizon_verdict as hv
 
 
-def make(tmp_path, name, left, middle, right, flags=(), block="tune", nulls=()):
+def make(tmp_path, name, left, middle, right, flags=(), block="tune", nulls=(), policy="ckpt20000"):
     folder = tmp_path / name
     folder.mkdir()
     rows = [{"tray": t, "n": 100, "successes": s} for t, s in (("left", left), ("middle", middle), ("right", right))]
     (folder / "result.json").write_text(json.dumps({"seed_block": block, "null_problems": list(nulls), "trays": rows,
-                                                    "command": ["python", "score", *flags]}))
+                                                    "command": ["python", "score", *flags], "policy": policy}))
     return f"{name}={folder}"
 
 
@@ -68,3 +68,21 @@ def test_bad_inputs_are_one_fail_line(tmp_path, capsys):
                  ["a=" + str(tmp_path / "none"), "--baselines", "a"], [good, good, "--baselines", "a"]):
         code, out, err = run(args, capsys)
         assert code == 1 and out == "" and err.startswith("FAIL: ") and len(err.splitlines()) == 1
+
+
+def test_a_scoring_of_another_checkpoint_is_refused(tmp_path, capsys):
+    a = make(tmp_path, "a", 50, 50, 50)
+    f = make(tmp_path, "f", 50, 50, 50)
+    other = make(tmp_path, "x", 90, 90, 90, ("--n-action-steps", "50"), policy="ckpt40000")
+    code, out, err = run([a, f, other, "--baselines", "a,f"], capsys)
+    assert code == 1 and out == "" and err.startswith("FAIL: ") and "same checkpoint" in err and len(err.splitlines()) == 1
+
+
+def test_a_baseline_run_with_a_flag_is_refused(tmp_path, capsys):
+    a = make(tmp_path, "a", 50, 50, 50, ("--n-action-steps", "50"))
+    f = make(tmp_path, "f", 50, 50, 50)
+    code, out, err = run([a, f, "--baselines", "a,f"], capsys)
+    assert code == 1 and out == "" and "baseline a" in err and len(err.splitlines()) == 1
+    e = make(tmp_path, "e", 50, 50, 50, ("--temporal-ensemble", "0.01"))
+    code, _, err = run([e, f, "--baselines", "e,f"], capsys)
+    assert code == 1 and "baseline e" in err
