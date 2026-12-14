@@ -30,16 +30,16 @@ Code: [teleop](https://github.com/ptchpmk0100/webcam-teleop-imitation) · [expor
 | ACT from the camera, lift | **58/100** (bar 80, not reached); 62/100 executing 50 actions per prediction | [1], [7] |
 | ACT from the camera, place | **52/100** (bar 80, not reached); 46/100 executing 50 actions per prediction | [1], [7] |
 | SmolVLA (a vision-language-action model), LoRA, 2000 steps | lift 1/100, place 0/100: it has not learned the task (that scoring's sampling noise was not seeded, so a rerun can differ) | [3] |
-| SmolVLA, action expert only (`frozen_100`), trial score | lift 28/100, place 4/100: below the bar. VLA work is in progress | [6] |
+| SmolVLA, action expert only (`frozen_100`), one scoring on development seeds | lift 28/100, place 4/100: below the bar. VLA work is in progress | [6] |
 | ACT from two cameras, sorting into a named tray (one model per tray) | right 61, left 36, middle 49 of 100 on development seeds (bar 80, not reached; go-on bar 30 met) | [8] |
 | ACT from two cameras, sorting, one model for all three trays (run F) | left 63, middle 72, right 66 of 100 on development seeds (bar 80, not reached; go-on bar 30 met); a second scoring of the same checkpoint gave 70, 77, 66 | [10] |
-| SmolVLA, sorting memorize test (replay 6 training demonstrations) | 0 of 6, three times: it has not learned to start the task | [9] |
+| SmolVLA, sorting memorize test (replay of 6 training demonstrations; training seeds, not a score on development seeds) | 0 of 6, three times: it has not learned to start the task | [9] |
 | Scripted expert (reads simulator state) | 100/100 on both tasks | [4] |
 | Do-nothing and random policies | 0/100 | [5] |
 
 Success is read from simulator state. Development seeds, not held-out; one training seed.
 
-In words: **bar 80** is the target of 80 successes out of 100 episodes; **go-on bar 30** is the lowest score that was judged worth continuing with; **development seeds** are simulator seeds used to score during development (the **held-out** seeds are kept for one final score); **null checks** are the do-nothing and random policies, which must score about 0.
+In words: **bar 80** is the target of 80 successes out of 100 episodes; **go-on bar 30** is the lowest score that was judged worth continuing with; **development seeds** are simulator seeds used to score during development (the **held-out** seeds are kept for one final score); **null checks** are the do-nothing and random policies, which must score about 0. Seed blocks: **tune** seeds choose a checkpoint, **development** seeds score it, **held-out** seeds are for one score at the end; no held-out ACT or SmolVLA score exists yet. Every score in the table above is on development seeds (the sorting checkpoints were chosen on tune seeds), except the memorize test.
 
 **Not done:** no real robot, no working VLA result yet (SmolVLA fails even the sorting memorize test), no ACT score of 80 on lift, place or any sorting tray, no held-out score for ACT or SmolVLA, no `ros2_control` controller.
 
@@ -77,7 +77,7 @@ The `runs/` folders are not committed, so these commands run only on the machine
 An SO-101 arm in the MuJoCo simulator lifts a green cube or puts it on a blue marker. Everything below is simulation; no
 real robot has run these policies. Success is read from the simulator's state, never from the policy.
 
-Letters and numbers like B2, C1 or S1 in this README name the build steps; see [Architecture](docs/ARCHITECTURE.md). **LoRA** is a way to train only small added layers of a large model; `frozen_100` is a SmolVLA run that trains only its action part; a **trial score** is one run to see roughly where a policy stands, which cannot pass a bar.
+Letters and numbers like B2, C1 or S1 in this README name the build steps; see [Architecture](docs/ARCHITECTURE.md). **LoRA** is a way to train only small added layers of a large model; `frozen_100` is a SmolVLA run that trains only its action part.
 
 **Terms.** **ACT** is a transformer that predicts a chunk of future moves; in training it also learns a hidden code z (a VAE), which is set to zero at run time so the output is repeatable. **ONNX** is a portable file format for a trained network. Slices with a letter and number that are not in the progress table (C2, C3, D3, D4, E3) are planned and not built.
 
@@ -107,7 +107,7 @@ tasks, 2000 steps) lifts 1/100 and places 0/100, verified (`cat runs/20261209T23
 its own training frames its action error is 0.97 (lift) and 0.90 (place) of the error from holding still; the ACT models
 score 0.34 and 0.13 on the same frames (lower is better), verified (`cat runs/20261210T134131Z-frame-check/table.txt`, exit 0).
 Too little training is the leading explanation, not a proven one. A second configuration (`frozen_100`, action expert
-only) does better in a trial score, lift 28/100 and place 4/100, still below the bar:
+only) does better in one scoring on the development seeds, lift 28/100 and place 4/100, still below the bar:
 verified (`cat runs/20261211T100756Z-policy-harness/table.txt`, exit 0).
 
 **Sorting a cube into a named tray (three trays, ACT from two cameras).** One ACT model per tray, trained on 100 noisy scripted
