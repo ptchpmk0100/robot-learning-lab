@@ -9,7 +9,7 @@ episodes. For each episode the scene is reset on the demonstration seed and the 
 one unchanged observation (nothing is executed). For every pair of episodes with the same tray (same sentence), it prints the largest
 joint difference at action ACTION for the policy and for the stored demonstrations. A policy gap far below the demonstration gap
 means the opening does not follow the cube position in the picture; a gap close to it means it does. Only demonstration seeds
-(below 10000) are accepted. Writes nothing. Exits 1 with one FAIL line on a bad input; a completed run exits 0 and prints the table.
+(below 10000) are accepted. It also prints the cosine of the two difference vectors (direction) per pair; a pair with a zero-length vector shows `undefined`, one FAIL line follows the table and the exit code is 1. Writes nothing. Exits 1 with one FAIL line on a bad input; a completed run exits 0 and prints the table.
 """
 from __future__ import annotations
 
@@ -39,6 +39,40 @@ def pair_gaps(policy: np.ndarray, demo: np.ndarray, trays: list[str], action: in
                 rows.append((a, b, float(np.abs(policy[a, action] - policy[b, action]).max()),
                              float(np.abs(demo[a, action] - demo[b, action]).max())))
     return rows
+
+
+def pair_cosines(policy: np.ndarray, demo: np.ndarray, trays: list[str], action: int) -> list[tuple]:
+    """(first, second, cosine) for each same-tray pair: cosine between the policy's difference vector (6 joints at ACTION,
+    first minus second) and the demonstrations' one. None when either vector has length zero or is not finite (never a NaN)."""
+    if not 0 <= action < policy.shape[1] or not 0 <= action < demo.shape[1]:
+        raise ValueError(f"action index {action} is outside the chunk of {policy.shape[1]} actions")
+    rows = []
+    for a in range(len(trays)):
+        for b in range(a + 1, len(trays)):
+            if trays[a] == trays[b]:
+                p = np.asarray(policy[a, action] - policy[b, action], float)
+                d = np.asarray(demo[a, action] - demo[b, action], float)
+                lengths = (np.linalg.norm(p), np.linalg.norm(d))
+                if not all(np.isfinite(x) and x > 1e-12 for x in lengths):
+                    rows.append((a, b, None))
+                else:
+                    rows.append((a, b, float(np.dot(p, d) / (lengths[0] * lengths[1]))))
+    return rows
+
+
+def format_table(rows: list[tuple], episodes: list[int], trays: list[str], action: int) -> tuple[list[str], bool]:
+    """Table lines and whether a pair had no cosine. rows are (first, second, policy gap, demo gap, cosine or None)."""
+    lines = [f"action {action}: largest joint difference between two episodes with the same tray (rad), and the cosine of the two difference vectors",
+             " episodes | tray | policy | demonstrations | cosine"]
+    missing = []
+    for a, b, p, d, c in rows:
+        label = f"{episodes[a]},{episodes[b]}"
+        lines.append(f" {label} | {trays[a]} | {p:.3f} | {d:.3f} | {'undefined' if c is None else format(c, '.2f')}")
+        if c is None:
+            missing.append(label)
+    if missing:
+        lines.append(f"FAIL: no cosine for episodes {'; '.join(missing)} (a difference vector has length zero or is not finite); that pair is no claim")
+    return lines, bool(missing)
 
 
 def main(argv=None) -> int:
@@ -79,14 +113,14 @@ def main(argv=None) -> int:
     trays = [tray for _, _, tray, *_ in rows]
     try:
         gaps = pair_gaps(np.asarray(chunks), demo, trays, args.action)
+        cosines = pair_cosines(np.asarray(chunks), demo, trays, args.action)
     except ValueError as error:
         print(f"FAIL: {error}")
         return 1
-    print(f"action {args.action}: largest joint difference between two episodes with the same tray (rad)")
-    print(" episodes | tray | policy | demonstrations")
-    for a, b, p, d in gaps:
-        print(f" {rows[a][0]},{rows[b][0]} | {trays[a]} | {p:.3f} | {d:.3f}")
-    return 0
+    lines, failed = format_table([(a, b, p, d, c) for (a, b, p, d), (_, _, c) in zip(gaps, cosines)],
+                                 [r[0] for r in rows], trays, args.action)
+    print("\n".join(lines))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
