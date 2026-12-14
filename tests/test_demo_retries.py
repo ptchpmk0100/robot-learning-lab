@@ -48,3 +48,22 @@ def test_bad_folders_are_one_fail_line(tmp_path, capsys, make):
 
 def test_wrong_arguments(capsys):
     assert dr.main([]) == 1
+
+
+def test_seeds_flag_lists_the_retry_seeds_in_order(tmp_path, capsys):
+    import json
+    write(tmp_path, 0, [1.2, -0.1, 1.2, -0.1, 1.2])
+    write(tmp_path, 1, [1.2, -0.1, -0.1, 1.2])
+    write(tmp_path, 2, [1.2, -0.1, 1.2, -0.1])
+    (tmp_path / "tasks.json").write_text(json.dumps({"episodes": [{"seed": 5103}, {"seed": 5104}, {"seed": 5105}]}))
+    assert dr.main(["--seeds", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.strip() == "5103,5105"
+
+
+def test_seeds_flag_refuses_a_count_mismatch_in_one_line(tmp_path, capsys):
+    import json
+    write(tmp_path, 0, [1.2, -0.1])
+    (tmp_path / "tasks.json").write_text(json.dumps({"episodes": [{"seed": 1}, {"seed": 2}]}))
+    assert dr.main(["--seeds", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("FAIL: ") and len(err.splitlines()) == 1

@@ -1,6 +1,7 @@
 """How many demonstrations close the gripper more than once (a failed grasp and a retry)? CPU, descriptive, scores nothing.
 
     env -u PYTHONPATH uv run python scripts/demo_retries.py runs/<stamp>-sort-demos
+    env -u PYTHONPATH uv run python scripts/demo_retries.py --seeds runs/<stamp>-sort-demos   (comma list of the retry seeds)
 
 Reads dataset/episode_*.npz, column 5 of joint_targets (the gripper target). It must be two-valued (open, closed); a close event is a
 step where it goes from the open value to the closed one. A retry demonstration has at least 2 close events. Prints the number of
@@ -30,6 +31,26 @@ def close_events(gripper) -> int:
     return int(np.sum((series[:-1] == open_value) & (series[1:] == closed_value)))
 
 
+def retry_seeds(folder: Path) -> list[int]:
+    """Seeds (from tasks.json order = episode file order) of the demonstrations with at least 2 close events."""
+    import json
+    try:
+        episodes = json.loads((folder / "tasks.json").read_text(encoding="utf-8"))["episodes"]
+        seeds = [int(entry["seed"]) for entry in episodes]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise BadDemos(f"{folder / 'tasks.json'}: {error}") from None
+    files = sorted((folder / "dataset").glob("episode_*.npz"))
+    if len(files) != len(seeds):
+        raise BadDemos(f"{len(files)} episode files but {len(seeds)} entries in tasks.json")
+    found = []
+    for seed, path in zip(seeds, files, strict=True):
+        with np.load(path) as data:
+            events = close_events(data["joint_targets"][:, 5])
+        if events >= 2:
+            found.append(seed)
+    return found
+
+
 def count(folder: Path) -> tuple[int, int]:
     files = sorted((folder / "dataset").glob("episode_*.npz"))
     if not files:
@@ -49,8 +70,15 @@ def count(folder: Path) -> tuple[int, int]:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--seeds":
+        try:
+            print(",".join(str(seed) for seed in retry_seeds(Path(argv[1]))))
+        except (OSError, ValueError, KeyError, BadDemos) as error:
+            print("FAIL: " + " ".join(str(error).splitlines()), file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 1:
-        print("FAIL: usage: demo_retries.py DEMOS_FOLDER", file=sys.stderr)
+        print("FAIL: usage: demo_retries.py [--seeds] DEMOS_FOLDER", file=sys.stderr)
         return 1
     try:
         n, retries = count(Path(argv[0]))
