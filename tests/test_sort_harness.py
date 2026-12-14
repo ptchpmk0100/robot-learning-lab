@@ -266,9 +266,11 @@ def test_produced_trace_is_accepted_by_phase_tally(trace_run, tmp_path):
         assert [row["step"] for row in rows] == list(range(2 if episode["success"] else 3))
         assert rows[0] == {"step": 0, "ee_cube": pytest.approx(0.02),
                            "bottom": pytest.approx(0.1 - CUBE_HALF * np.sqrt(2)),
-                           "grasp": False, "in_tray": False}
+                           "grasp": False, "in_tray": False,
+                           "gripper_cmd": 2.0, "gripper_pos": 2.0}
         assert rows[1] == {"step": 1, "ee_cube": pytest.approx(0.02),
-                           "bottom": pytest.approx(tray.floor_top), "grasp": True, "in_tray": True}
+                           "bottom": pytest.approx(tray.floor_top), "grasp": True, "in_tray": True,
+                           "gripper_cmd": 2.0, "gripper_pos": 2.0}
         if not episode["success"]:
             assert rows[2] == {**rows[1], "step": 2, "grasp": False}
 

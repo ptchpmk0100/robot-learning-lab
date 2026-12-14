@@ -77,7 +77,7 @@ def tray_of(env) -> str:
     return "none"
 
 
-def _trace_row(env, step: int, tray: str) -> dict:
+def _trace_row(env, step: int, tray: str, action, obs) -> dict:
     pose = env.object_pose(TARGET_OBJECT)
     touching = set()
     for contact in env.data.contact[:env.data.ncon]:
@@ -87,7 +87,8 @@ def _trace_row(env, step: int, tray: str) -> dict:
                 touching.add(env.model.body(int(env.model.geom_bodyid[geom])).name)
     return {"step": step, "ee_cube": float(np.linalg.norm(env.ee_position() - pose[:3])),
             "bottom": _cube_bottom(pose), "grasp": {"gripper", "moving_jaw_so101_v1"} <= touching,
-            "in_tray": _inside_tray(pose, TRAYS[tray])}
+            "in_tray": _inside_tray(pose, TRAYS[tray]),
+            "gripper_cmd": float(np.asarray(action, float)[-1]), "gripper_pos": float(np.asarray(obs["joint_pos"], float)[-1])}
 
 
 def run_episode(env, policy, seed: int, tray: str, *, privileged: bool = False, max_steps: int = EPISODE_STEPS,
@@ -115,7 +116,7 @@ def run_episode(env, policy, seed: int, tray: str, *, privileged: bool = False, 
         call_ms.append((time.perf_counter() - started) * 1000.0)
         obs = env.step(action)
         if trace is not None:
-            trace.append(_trace_row(env, step, tray))
+            trace.append(_trace_row(env, step, tray, action, obs))
         if env.success():
             break
     if record is not None:
