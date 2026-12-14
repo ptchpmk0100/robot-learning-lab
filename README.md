@@ -1173,8 +1173,8 @@ env -u PYTHONPATH uv run python -m rll.calibration images FOLDER        # calibr
 ```
 
 **Result against the known camera.** verified (`env -u PYTHONPATH uv run python -m rll.calibration synthetic`, exit 0), folder
-`runs/20261124T113735Z-calibration-synthetic`: 16 views, reprojection error 0.187 px (bar 1 px, the roadmap's). Against the true matrix the
-focal lengths are off by 0.011 and 0.004 percent (bar 2 percent) and the principal point by 2.35 px and 2.73 px (bar 5 px; these four bars were
+`runs/20261124T113735Z-calibration-synthetic`: 16 views, reprojection error 0.187 px (how far the board's corners, projected back with the fitted camera, land from where they were seen; bar 1 px, the roadmap's). Against the true matrix the
+focal lengths are off by 0.011 and 0.004 percent (bar 2 percent) and the principal point (the image point the camera looks straight at) by 2.35 px and 2.73 px (bar 5 px; these four bars were
 fixed before the first run). The principal point is the weakly determined part of a planar calibration, and 2.73 px against a 5 px bar is about half the margin.
 The fitted distortion terms are not zero (k2 0.243, k3 -0.367) although the synthetic camera has none: the fit is free to use them. The numbers of an earlier
 revision of this paragraph (0.171 px, 3.58 px) came from the code before `render_views` was refactored and did not reproduce; the review found it, and these are from a fresh run. The tests also show the pipeline can fail: corners moved by about 3 px break the 1 px bar, fewer than 10 usable views are refused, and the
@@ -1190,7 +1190,7 @@ The tests of the webcam tool are verified (`env -u PYTHONPATH uv run pytest test
 
 ### Marker tracking (P1, part A3)
 
-`src/rll/marker_tracking.py`: the board's centre in the camera frame from one image (corners, then `solvePnP` with the calibration), and the same
+`src/rll/marker_tracking.py`: the board's centre in the camera frame from one image (corners, then `solvePnP`, which finds the board's position from its corners, with the calibration), and the same
 `rll.kalman` filter over the positions, with frames that show no board handled as prediction only. The measurement noise is estimated from the first
 static frames of a recording; the process noise is fixed at 1.0 m^2/s^3 in advance.
 
@@ -1240,7 +1240,7 @@ env -u PYTHONPATH uv run python -m rll.progress_metrics run      # expert, state
 env -u PYTHONPATH uv run pytest tests/test_progress_metrics.py -q
 ```
 
-The metrics, with thresholds fixed in the code (claim: the local plan `PLAN-A2` was written before the code; the thresholds were not changed after the first run): **closest approach** (smallest distance from the gripper frame to the cube's grasp point, mm),
+The metrics, with thresholds fixed in the code (claim: the thresholds are in the first commit of the code, `eb9fa69`, and a diff of the threshold lines against the later commit `35436fa` shows no change; the recorded run came after the first commit): **closest approach** (smallest distance from the gripper frame to the cube's grasp point, mm),
 **time to lift** (seconds until the cube's lowest point is first above 5 cm), **slips** (times the cube was up at least 20 mm and then fell below 10 mm; only the cube's height is watched, so a cube that is knocked up and back down counts too), **joint-limit hits**
 (control steps with any of the five arm joints within 1e-3 rad of its true range) and **smoothness** (root mean square of the second difference of the arm joint
 positions, rad per step squared; 0 is a straight line).
