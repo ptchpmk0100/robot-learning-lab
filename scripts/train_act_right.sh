@@ -22,7 +22,7 @@ STATE_DIM=6
 SKIP=${3-$DEFAULT_SKIP}
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
 
-selection=$(env -u PYTHONPATH uv run --project "$REPO" python - "$EXP" "$MIX" "$SKIP" <<'PY'
+selection=$(env -u PYTHONPATH uv run --project "$REPO" python - "$EXP" "$MIX" "$SKIP" "$STATE_DIM" <<'PY'
 import hashlib
 import json
 import sys
@@ -103,6 +103,15 @@ if not selected:
     fail("no episodes selected after applying SKIP_SEEDS", 2)
 if source_digest != tasks_digest:
     fail(f"source.tasks_json_sha256 in {sidecar} does not match {tasks}", 2)
+info = Path(sys.argv[1]) / "dataset/meta/info.json"
+try:
+    shape = json.loads(info.read_text(encoding="utf-8"))["features"]["observation.state"]["shape"]
+    if not isinstance(shape, list) or len(shape) != 1 or type(shape[0]) is not int:
+        raise ValueError("expected observation.state shape as a list of one integer")
+except (OSError, ValueError, TypeError, KeyError, RecursionError) as err:
+    fail(f"{info}: {err}", 1)
+if shape[0] != int(sys.argv[4]):
+    fail(f"{info}: state has {shape[0]} values but this run needs {sys.argv[4]} (TRAY={tray}; the all-tray run needs the export from scripts/add_tray_state.py)", 2)
 print(len(selected), ",".join(selected))
 PY
 ) || exit "$?"
