@@ -6,15 +6,15 @@
 
 *Live teleoperation, screen recording: the operator's hand (webcam, right) steers the simulated SO-101 arm toward the right tray with the green cube. The clip is a 19-second cut and ends while the arm is still carrying the cube, so it shows the control, not a finished sort. Full clip: [live_hand_teleoperation.mp4](docs/media/live_hand_teleoperation.mp4). A finished sort, replayed from a recorded demonstration: [human_teleop_replay_seed4216.mp4](docs/media/human_teleop_replay_seed4216.mp4).*
 
-## How the robot learns (60-second video)
+## The trained policy acting alone (45-second video)
 
-[![How the robot learns: a human demonstrates, a policy is trained on the demonstrations, the robot then picks and places on its own](docs/media/how_the_robot_learns_poster.jpg)](docs/media/how_the_robot_learns.mp4)
+[![The trained ACT policy puts the green cube in the right tray with no human input: front and wrist camera](docs/media/policy_sorts_right_poster.jpg)](docs/media/policy_sorts_right.mp4)
 
-1. **A human demonstrates.** Webcam hand tracking steers the simulated arm, and each demonstration records the camera image and the joint positions at every step.
-2. **The demonstrations become training data.** An ACT policy is trained on them (100 demos, 20,000 training steps).
-3. **The robot acts alone.** The trained policy reads the camera image and the joint positions and moves the arm by itself, with no human input. Successes and failures are both shown. Best run on development seeds: lift 58/100, place 52/100.
+1. **A human demonstrates.** Webcam hand tracking steers the simulated arm (first clip above), and each demonstration records the camera images and the joint positions at every step.
+2. **The demonstrations become training data.** An ACT policy is trained on them.
+3. **The robot acts alone.** The trained policy reads the two camera images and the joint positions and moves the arm by itself, with no human input. The video shows four development seeds (60001, 60003, 60004, 60000), each one a success as reported by the simulator, not by the policy. These four were picked as successes; the same policy scores 61/100 on the 100 development seeds, so about 4 in 10 episodes fail.
 
-Click the picture to play the video ([how_the_robot_learns.mp4](docs/media/how_the_robot_learns.mp4), no sound). Simulation only.
+Click the picture to play the video ([policy_sorts_right.mp4](docs/media/policy_sorts_right.mp4), no sound). Simulation only. Recorded with `env -u PYTHONPATH MUJOCO_GL=egl uv run python -m rll.sort_harness score --policy lerobot-cuda:runs/20261212T185842Z-sort-act-right-noisy/sort-right_act-train/checkpoints/040000/pretrained_model --tray right --seeds dev --video 60001,60003,60004,60000` (exit 0, 61/100, do-nothing 0/100, random 0/100; folder `runs/20261214T094858Z-sort-harness`).
 
 **The question.** A new robot task needs demonstrations and a trained policy. How far can a webcam and free GPUs get in simulation, and where does it fail? Motivation only, nothing here reproduces these papers: camera-based teleoperation as a low-cost way to collect demonstrations ([AnyTeleop](https://arxiv.org/abs/2307.04577)) and cheaper vision-language-action training ([SmolVLA](https://arxiv.org/abs/2506.01844)).
 
