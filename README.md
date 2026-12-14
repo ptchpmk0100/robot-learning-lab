@@ -68,7 +68,7 @@ The `runs/` folders are not committed, so these commands run only on the machine
 - [7] verified (`cat runs/20261211T101411Z-policy-harness/table.txt runs/20261211T102344Z-policy-harness/table.txt`, exit 0).
 - [8] verified (right: `bash scripts/score_act_run.sh runs/20261212T185842Z-sort-act-right-noisy`, left: `TRAY=left bash scripts/score_act_run.sh runs/20261213T073219Z-sort-act-left`, middle: `TRAY=middle bash scripts/score_act_run.sh runs/20261213T130023Z-sort-act-middle`, exit 0 each; the dev-seed folders are `runs/20261213T001546Z-sort-harness`, `runs/20261213T125928Z-sort-harness`, `runs/20261213T181049Z-sort-harness`). One run per tray; run C, right tray without human demonstrations, scored 55.
 - [9] claim (source: the memorize entries in the S1 section below, each with its command and run folder).
-- [10] verified (`TRAY=all bash scripts/score_act_run.sh runs/20261213T213102Z-sort-act-all`, exit 0; the development-seed folder is `runs/20261214T033550Z-sort-harness`, `result.json`). The second scoring (70, 77, 66) is a claim (source: `runs/20261214T100207Z-sort-harness/result.json`).
+- [10] verified (`TRAY=all bash scripts/score_act_run.sh runs/20261213T213102Z-sort-act-all`, exit 0; the development-seed folder is `runs/20261214T033550Z-sort-harness`, `result.json`). The second scoring (70, 77, 66) is verified (`cat runs/20261214T100207Z-sort-harness/table.txt`, exit 0).
 
 </details>
 
@@ -76,6 +76,8 @@ The `runs/` folders are not committed, so these commands run only on the machine
 
 An SO-101 arm in the MuJoCo simulator lifts a green cube or puts it on a blue marker. Everything below is simulation; no
 real robot has run these policies. Success is read from the simulator's state, never from the policy.
+
+Letters and numbers like B2, C1 or S1 in this README name the build steps; see [Architecture](docs/ARCHITECTURE.md). **LoRA** is a way to train only small added layers of a large model; `frozen_100` is a SmolVLA run that trains only its action part; a **trial score** is one run to see roughly where a policy stands, which cannot pass a bar.
 
 **What each policy sees** differs, so scores from different groups do not compare:
 - **Privileged simulator state:** the small state policies (B2, C1, D2, J1, I1, O2) read the cube's true pose; the place
