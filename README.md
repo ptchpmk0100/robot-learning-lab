@@ -805,7 +805,7 @@ wrong step, a second answer to one state, and a policy node that never appears (
 
 ## Safety filter (J1)
 
-A filter wraps any harness policy (observation in, six joint targets out) and enforces three limits: every joint stays off its
+A filter wraps any harness policy (observation in, six joint targets out) and enforces three limits: every joint stays inside its
 range, the five arm joints do not move faster than 3.5 rad/s, and the gripper frame stays inside a box over the table. Each run
 counts, per episode, the steps on which each limit changed the command. A separate monitor, which shares nothing with the filter
 but the numbers, reads the simulator's state after every control step (joint positions, the real gripper-frame position, the
@@ -861,7 +861,7 @@ rows is in the `worst` fields of `result.json`):
 
 **What fails, and why (check 3).** Over the eight stress rows B2 loses 3 lifts the filter changed from yes to no and gains 1, which
 is not distinguishable from noise. ACT loses 12 and gains 0 (`scripts/safety_lost_seeds.py` on
-`runs/20261120T011439Z-safety-scores` replays all 12; the split below is claim (my reading of the printed gripper and cube positions)): in eight of them the cube was knocked to the edge of the
+`runs/20261120T011439Z-safety-scores` replays all 12; the split below is claim (a reading of the printed gripper and cube positions of that scoring)): in eight of them the cube was knocked to the edge of the
 region the filter allows (x 0.32, |y| 0.18, or beyond it) and the gripper frame stops there, which is the filter doing what it
 is for; in four the gripper hovers above or half-lifts the cube with the joint margin clipping on about 290 of 300 steps, so
 the margin on `wrist_flex` still costs reach at the far lateral positions.
@@ -895,7 +895,7 @@ the margin on `wrist_flex` still costs reach at the far lateral positions.
 Level 1 of the language path: every episode of a dataset gets one sentence that says which task it shows ("Pick up the green
 cube and lift it."), stored so that later steps (the LeRobot export, a language-conditioned policy) can read it. The foundation's
 episode format has no task field and is frozen, so the sentence is not written into the dataset. A new folder under `runs/`
-holds `tasks.json`: the source folder, the SHA-256 of its manifest, and per episode the file, its SHA-256, the cube seed, the
+holds `tasks.json`: the source folder, the SHA-256 (a fingerprint of the file) of its manifest, and per episode the file, its SHA-256, the cube seed, the
 task and the sentence. The source is only read. Code: `src/rll/tasks.py` (registry), `src/rll/task_sentences.py` (command).
 
 ```
@@ -950,7 +950,7 @@ applied from the stored frozen values at every reset, so an episode never inheri
   3.33 mm at softness 0.5 and 3.31 mm at 1.0 with 10 substeps, 1.39 mm and 3.33 mm with 20, and 5.02 and 6.09 mm at softness 2 and 3
   with 10. In `physics_softness` alone the effective range is therefore about 1 to 3; in `physics` the stiff half bites only on
   episodes that also draw a short timestep. A longer timestep makes even softness 1 softer than the frozen setting.
-- `physics` draws all three together. The starting ranges were written before any run (claim: the plan, kept locally, not in the repo). The new axes are drawn last, so every
+- `physics` draws all three together. The starting ranges were written before any run (claim: the ranges are in commit `eb7ecb8`, which comes before the stress-run commits `9b37ede` and `6af16bd`; a trial run before that commit would not show in the history). The new axes are drawn last, so every
   earlier condition draws what it drew before (a test pins literal draws printed before the change).
 
 ```
@@ -1046,12 +1046,12 @@ exactly. A round trip proves the files equal the source; it does not prove that 
 
 ## Policy in the browser (O2)
 
-Level 1 of the browser path: the pinned state policy (`vendor/teleop-il/models/state_policy_v2/copies_seed0`, ONNX contract v2) runs in
-a web page, with MuJoCo compiled to WebAssembly (`@mujoco/mujoco` 4.0.1, the same engine version as the Python side) and
+Level 1 of the browser path: the pinned state policy (`vendor/teleop-il/models/state_policy_v2/copies_seed0`, ONNX contract v2, the input and output format of the earlier project's policy files) runs in
+a web page, with MuJoCo compiled to WebAssembly (a way to run compiled code inside the browser; `@mujoco/mujoco` 4.0.1, the same engine version as the Python side) and
 onnxruntime-web 1.31.1, and a separate Python program compares what the page returns with Python's own rollout of the same policy.
 Code: `web/` (the page, `src/` the simulator, controller, policy and view, `check/` the drivers, `test/`), `src/rll/browser_parity.py`
 (fixtures), `src/rll/browser_compare.py` (the check). Setup once: `cd web && npm ci` (Node and a Chrome at `/usr/bin/google-chrome`,
-or `CHROME=`). The slow tests skip with a message without them.
+or set `CHROME=` to your browser's path). The slow tests skip with a message without them.
 
 ```
 env -u PYTHONPATH uv run python -m rll.browser_parity fixtures            # writes runs/<stamp>-browser-fixtures (models, start positions, pinned policy, Python's rollouts)
