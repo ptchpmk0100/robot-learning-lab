@@ -159,9 +159,9 @@ Each result and the command that prints it are in the section linked.
 | C1 | Swappable policy designs, ACT-style transformer | gate passed: mlp 100, act 100, 97, 100 of 100 | [Policy designs](#swappable-policy-designs-and-an-act-style-transformer-c1) |
 | D2 | Injected latency, 0 to 300 ms | seven policies scored | [Injected latency](#injected-latency-d2) |
 | E1 | Cube position from the camera | six of eight rows lift 96-100 of 100; the gate fails on two ACT seeds | [Camera estimator](#cube-position-from-the-camera-e1) |
-| F1 | Teleop quality numbers | controller error 1.50 mm and lag pass; jitter 1.62 mm fails; ruler scale not measured | [Teleop quality](#teleop-quality-numbers-f1) |
+| F1 | Teleop quality numbers | controller error 1.50 mm and lag pass; jitter 1.62 mm fails; the webcam's distance scale (checked against a ruler on the desk) not measured | [Teleop quality](#teleop-quality-numbers-f1) |
 | G1 | Place at a marked target | held-out v2: 94, 98 and 99 of 100 (bar 50) | [Place at a target](#place-at-a-marked-target-g1) |
-| H1 | PPO on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
+| H1 | PPO (a reinforcement-learning algorithm) on CPU learns to reach a point | held-out v2: 100, 100 and 100 of 100 (bar 90) | [Reinforcement learning: reach](#reinforcement-learning-reach-a-point-h1) |
 | I1 | ROS 2 policy node and simulator bridge in lock step | equal to the C++ rollout on 100 of 100 seeds, height gap 0 m; a stale command is caught | [ROS 2 bridge](#ros-2-policy-node-and-simulator-bridge-i1) |
 | J1 | Joint, speed and workspace limits as a filter around any policy | state never past a limit on 11 rows of 100 seeds for two policies (B2, ACT); lifts not lower fails: ACT loses 1 to 4 lifts on seven rows | [Safety filter](#safety-filter-j1) |
 | K1 | One task sentence per episode, stored beside the data | PASS: 100 lift demos, 798 lift copies and 100 place demos labelled and checked (exit 0 each); the wrong task fails (exit 1) | [Task sentences](#task-sentences-k1) |
@@ -451,9 +451,7 @@ the exact command is in its `result.json`; 100 development v2 seeds; null checks
   the camera, against 100 and 100 on true state. The gate was not loosened. The other six rows pass.
 - **Error during the episode is larger than at the first picture** (`episode_error` in `result.json`: rms 1.4-2.3 mm in x,
   1.6-3.2 mm in y, 1.9-7.3 mm in height), because the gripper hides part of the cube while it descends and closes, and the
-  jaw slides the cube a few millimetres. In every failure we looked at, the policy had knocked the cube 2 to 10 cm along the
-  table and the estimate lagged while the jaw hid it (claim: reading of failures on the tuning seeds with scratch scripts, not
-  kept in the repo; not reproducible from it). Why the policies on true state recover and these do not was not isolated.
+  jaw slides the cube a few millimetres. Why the policies on true state recover and these do not was not isolated.
 
 **How it got here** (verified: each folder below is a full scoring of the seven policies by `rll.estimator_scores`, exit 1;
 only the last is the final code). A first estimator that kept the first-picture position for the whole episode lifted B2
