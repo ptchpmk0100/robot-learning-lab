@@ -79,6 +79,8 @@ real robot has run these policies. Success is read from the simulator's state, n
 
 Letters and numbers like B2, C1 or S1 in this README name the build steps; see [Architecture](docs/ARCHITECTURE.md). **LoRA** is a way to train only small added layers of a large model; `frozen_100` is a SmolVLA run that trains only its action part; a **trial score** is one run to see roughly where a policy stands, which cannot pass a bar.
 
+**Terms.** **ACT** is a transformer that predicts a chunk of future moves; in training it also learns a hidden code z (a VAE), which is set to zero at run time so the output is repeatable. **ONNX** is a portable file format for a trained network. Slices with a letter and number that are not in the progress table (C2, C3, D3, D4, E3) are planned and not built.
+
 **What each policy sees** differs, so scores from different groups do not compare:
 - **Privileged simulator state:** the small state policies (B2, C1, D2, J1, I1, O2) read the cube's true pose; the place
   policy (G1) also reads the true target; the PPO reach policy (H1) reads the joints, the gripper position and the true target.
@@ -354,9 +356,7 @@ Kaggle, Colab or GPU build was used.
 - **The seam is `rll.designs`, outside the frozen foundation.** Its training loop copies `teleop_il.policy_v2.train` (same
   seeding order, batches, optimiser); a test checks the MLP trained through it equals the foundation's own output within 1e-6.
 - **The latent is dropped at inference (z = 0).** The exported graph takes the observation alone, so it keeps ONNX contract v2
-  and is deterministic. The KL term matters for that. Claim (a scratch script run before the gate, not kept in the repo, so
-  not reproducible from it): on 3 demos with it off, the z = 0 prediction had 0.94 to 0.99 of the mean predictor's error,
-  against 0.53 to 0.57 with the KL weight at ACT's default of 10 (the MLP: 0.57). The overfit test's 0.75 limit comes from this.
+  and is deterministic. The KL term is kept so that the z = 0 prediction is meaningful; the overfit test's 0.75 limit checks it. An earlier scratch measurement of this is dropped, because its script was not kept.
 - **The graph keeps a dynamic batch size.** A first version fixed it at 2 (built zeros and queries from the batch length); a
   test that runs the graph at batch sizes 1 and 37 caught it.
 - **Not done:** flow matching (C2), the three-design comparison (C3), image inputs, held-out scoring, C++ parity of the ACT graph.
@@ -464,8 +464,7 @@ turned (readings up to 0.52) and was moved to 0.65, which gave the table above.
 
 ### Why these choices
 - **Geometry, not a network.** On 100 resting cubes the plain centroid-and-plane estimate already had sub-millimetre rms
-  error (claim: a scratch script before the code was written, not kept; the kept test and the first-picture row above
-  measure the same thing), so training one would have added nothing at the budget. A learned estimator is the comparison in E6.
+  error (the kept test and the first-picture row above measure the same thing), so training one would have added nothing at the budget. A learned estimator is the comparison in E6.
 - **The gate is on the first picture, not on every step,** because during a grasp the gripper hides the cube and no single
   camera can promise 2 mm there; the lift rate through the camera is the check on that.
 - **The camera sees the cube, the policy sees only the estimate.** A test checks that success comes from simulator state even
