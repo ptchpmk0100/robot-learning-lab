@@ -1,4 +1,4 @@
-"""Run one S1/A6 SmolVLA training job and record a portable result."""
+"""Run one Kaggle SmolVLA training job and record a portable result."""
 from __future__ import annotations
 
 import argparse
@@ -40,6 +40,7 @@ SORT_RUNS = {
 }
 ALL_RUNS = {**RUNS, **SORT_RUNS}
 TRAINER = [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
+FP32_TRAINER = [sys.executable, str(TOOLS_DIR / "smolvla_fp32_expert.py")]
 DEFAULT_SCHEDULE = (1e-4, 2.5e-6, 1000)  # SmolVLA's own lr, decay lr and warmup, as LeRobot 0.7.0 saves them
 RENAME_MAP = {"observation.images.policy": "observation.images.camera1"}
 POLICY_INPUT_FEATURES = {
@@ -226,6 +227,7 @@ def run_training(
     constant_lr: bool = False,
     peft_r: int | None = None,
     peft_alpha: int | None = None,
+    fp32_expert: bool = False,
 ) -> int:
     if name not in ALL_RUNS:
         raise SystemExit(f"unknown run name: {name}")
@@ -249,9 +251,11 @@ def run_training(
     options = {"lr": lr, "constant_lr": constant_lr, "peft_r": peft_r, "peft_alpha": peft_alpha}
     resume_checkpoint = None
     if resume_from is not None:
+        resume_from = Path(resume_from)
+        fp32_expert = _resume_fp32_expert(resume_from, fp32_expert)
         lora = spec["config"] == "lora"
         resume_checkpoint = _copy_resume_checkpoint(
-            Path(resume_from), train_dir, target_steps=steps, episodes=sent_episodes, lora=lora
+            resume_from, train_dir, target_steps=steps, episodes=sent_episodes, lora=lora
         )
         saved = _read_json_object(resume_checkpoint / "pretrained_model/train_config.json")
         options = _saved_training_options(saved, lora=lora)
@@ -270,7 +274,7 @@ def run_training(
         peft_r=peft_r,
         peft_alpha=peft_alpha,
     )
-    command = [*(trainer or TRAINER), *args]
+    command = [*(trainer or (FP32_TRAINER if fp32_expert else TRAINER)), *args]
     started = time.time()
     lines: list[str] = []
     code = 1
@@ -321,6 +325,7 @@ def run_training(
         "demos_per_task": per_task,
         "episodes": sent_episodes,
         "config": spec["config"],
+        "fp32_expert": fp32_expert,
         **options,
         "steps_requested": steps,
         "steps_done": parsed["steps_done"],
@@ -416,6 +421,20 @@ def _saved_training_options(train_config: dict, *, lora: bool) -> dict:
     }
 
 
+def _resume_fp32_expert(previous_train_dir: Path, requested: bool) -> bool:
+    if not previous_train_dir.name.endswith("-train"):
+        return requested
+    result = previous_train_dir.with_name(previous_train_dir.name.removesuffix("-train") + ".json")
+    if not result.exists():
+        return requested
+    saved = _read_json_object(result).get("fp32_expert", False)
+    if type(saved) is not bool:
+        raise Bad(f"{result.name}: fp32_expert must be a boolean")
+    if requested and not saved:
+        raise Bad("--fp32-expert cannot change on --resume-from")
+    return saved
+
+
 def _copy_resume_checkpoint(
     previous_train_dir: Path, train_dir: Path, *, target_steps: int, episodes: list[int], lora: bool = False
 ) -> Path:
@@ -469,17 +488,19 @@ def run_speed(
     steps: int,
     hours: float,
     trainer: list[str] | None = None,
+    fp32_expert: bool = False,
 ) -> int:
     out_dir = Path(out_dir)
     result_path = out_dir / "speed.json"
     if result_path.exists():
         raise Bad(f"{result_path} already exists; results are never overwritten")
+    trainer = trainer or (FP32_TRAINER if fp32_expert else TRAINER)
     rows = []
     for batch in batches:
         folder = out_dir / f"speed-b{batch}"
         folder.mkdir()
         command = [
-            *(trainer or TRAINER),
+            *trainer,
             *build_command(
                 name, data_root, out_dir, steps=steps, batch_size=batch,
                 checkpoints=1, save_checkpoint=False, log_freq=max(1, min(10, steps)),
@@ -517,8 +538,9 @@ def run_speed(
             f"samples/s={samples_s} peak_vram_gb={peak}"
         )
     working = [row for row in rows if row["samples_per_second"] is not None]
+    result = {"name": name, "fp32_expert": fp32_expert, "batches": rows}
     if not working:
-        result_path.write_text(json.dumps({"name": name, "batches": rows}, indent=2) + "\n")
+        result_path.write_text(json.dumps(result, indent=2) + "\n")
         print("FAIL: no batch size completed successfully")
         return 1
     best = max(working, key=lambda row: row["samples_per_second"])
@@ -528,10 +550,8 @@ def run_speed(
         "steps": recommended_steps,
         "samples": recommended_steps * best["batch"],
     }
-    result_path.write_text(json.dumps({
-        "name": name, "steps_per_test": steps, "hours": hours,
-        "batches": rows, "recommendation": recommendation,
-    }, indent=2) + "\n")
+    result.update(steps_per_test=steps, hours=hours, recommendation=recommendation)
+    result_path.write_text(json.dumps(result, indent=2) + "\n")
     print(
         f"RECOMMEND: batch={recommendation['batch']} steps={recommendation['steps']} "
         f"samples={recommendation['samples']}"
@@ -555,8 +575,13 @@ def bundle(merge_folder: Path, out_zip: Path, *, root: Path | None = None, sort:
     tool_names = (
         "kaggle_smolvla.py", "colab_train.py", "smolvla_summary.py",
         "frame_check.py", "learning_bar.py", "lerobot_policy_server.py",
+        "smolvla_fp32_expert.py",
     )
     sources = [(root / "tools" / name, Path("tools") / name) for name in tool_names]
+    sources.extend(
+        (root / "scripts" / name, Path("scripts") / name)
+        for name in ("expert_unchanged_share.py", "check_trainable_dtypes.py")
+    )
     sources.extend((root / "src/rll" / name, Path("src/rll") / name) for name in ("run_folder.py", "policy_wire.py"))
     missing = next((source for source, _ in sources if not source.is_file()), None)
     if missing is not None:
@@ -585,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--checkpoints", type=int, default=1)
     run.add_argument("--resume-from")
+    run.add_argument("--fp32-expert", action="store_true", help="train the SmolVLA action expert in fp32")
     run.add_argument("--episodes", help="train on these episodes only, e.g. 0,1,100,101 (default: the run's demos)")
     run.add_argument("--lr", type=float, help="peak learning rate (default: the policy's own)")
     run.add_argument("--constant-lr", action="store_true", help="hold --lr: no warmup and no decay")
@@ -597,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
     speed.add_argument("--batches", default="8,32,64")
     speed.add_argument("--steps", type=int, default=100)
     speed.add_argument("--hours", type=float, default=8)
+    speed.add_argument("--fp32-expert", action="store_true", help="train the SmolVLA action expert in fp32")
     pack = subparsers.add_parser("bundle")
     source = pack.add_mutually_exclusive_group(required=True)
     source.add_argument("--merge", help="a lift+place merge folder")
@@ -627,7 +654,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise Bad("batches must be distinct comma-separated positive integers")
             if args.steps < 1 or not math.isfinite(args.hours) or args.hours <= 0:
                 raise Bad("steps and hours must be positive")
-            return run_speed(args.name, data, out, batches=batches, steps=args.steps, hours=args.hours)
+            return run_speed(
+                args.name, data, out, batches=batches, steps=args.steps, hours=args.hours, fp32_expert=args.fp32_expert,
+            )
         batch_size = ALL_RUNS[args.name]["batch_size"] if args.batch_size is None else args.batch_size
         if args.steps < 1 or batch_size < 1 or not 0 <= args.seed < 10_000:
             raise Bad("steps and batch size must be positive; seed must be from 0 to 9999")
@@ -656,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
             args.name, data, out, steps=args.steps, batch_size=batch_size, seed=args.seed,
             checkpoints=args.checkpoints, resume_from=resume_from, episodes=episodes, lr=args.lr,
             constant_lr=args.constant_lr, peft_r=args.peft_r, peft_alpha=args.peft_alpha,
+            fp32_expert=args.fp32_expert,
         )
     except (Bad, OSError, ValueError) as problem:
         print(f"FAIL: {problem}")

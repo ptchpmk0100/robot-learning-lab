@@ -1186,3 +1186,158 @@ def test_cell_5_prints_fail_not_a_traceback_on_a_bad_run_record(tmp_path, conten
         sort_cell(tmp_path, "## Cell 5", {"MODE": "train", "RUN_NAME": name, "RUN_FOLDER": run_folder,
                                            "TOOLS": tmp_path / "tools", "DATASET": tmp_path,
                                            "train": subprocess.CompletedProcess([], 0)})
+
+
+@pytest.fixture
+def intercept_trainer(monkeypatch, tmp_path):
+    """Run a local stand-in at the subprocess boundary without loading LeRobot."""
+    fake = tmp_path / "fake_trainer.py"
+    fake.write_text(
+        "print('step:2 loss:1 step_s:2 mem_gb:3')\n"
+        "print('Training: 2/2 [done]')\n"
+    )
+    launched = []
+    popen = subprocess.Popen
+
+    def launch(command, *args, **kwargs):
+        launched.append(command)
+        return popen([sys.executable, str(fake)], *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    return launched
+
+
+@pytest.mark.parametrize("mode", ["run", "speed"])
+def test_fp32_expert_only_changes_the_trainer_prefix(mode, tmp_path, intercept_trainer):
+    module = load_module()
+    name = "frozen_100"
+    dataset = make_dataset(tmp_path)
+    extra = ["--batches", "8"] if mode == "speed" else []
+    commands = []
+    for fp32 in (False, True):
+        out = tmp_path / str(fp32)
+        out.mkdir()
+        flags = ["--fp32-expert"] if fp32 else []
+        assert module.main([
+            mode, "--name", name, "--data", str(dataset), "--out", str(out), "--steps", "2", *extra, *flags,
+        ]) == 0
+        record = out / ("speed.json" if mode == "speed" else f"{name}.json")
+        row = json.loads(record.read_text())
+        recorded = row["batches"][0] if mode == "speed" else row
+        assert recorded["command"] == intercept_trainer[-1]
+        commands.append(([arg.replace(str(out), "/output") for arg in recorded["command"]], row))
+
+    (default, default_row), (fp32, fp32_row) = commands
+    assert default[:3] == [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
+    assert fp32 == [sys.executable, str(SCRIPT.with_name("smolvla_fp32_expert.py")), *default[3:]]
+    options = (
+        {"save_checkpoint": False, "log_freq": 2, "train_dir": Path("/output/speed-b8/train")}
+        if mode == "speed" else {}
+    )
+    assert default[3:] == module.build_command(name, dataset, Path("/output"), steps=2, **options)
+    assert default_row["fp32_expert"] is False
+    assert fp32_row["fp32_expert"] is True
+
+
+@pytest.mark.parametrize(
+    ("saved", "flag", "expected"),
+    [(None, False, False), (None, True, True), (False, False, False), (True, True, True), (True, False, True)],
+)
+def test_resume_keeps_the_trainer(saved, flag, expected, tmp_path, intercept_trainer):
+    module = load_module()
+    previous = tmp_path / "frozen_100-train"
+    save_like_lerobot(previous, 1)
+    if saved is not None:
+        (tmp_path / "frozen_100.json").write_text(json.dumps({"fp32_expert": saved}))
+    dataset = make_dataset(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    assert module.main([
+        "run", "--name", "frozen_100", "--data", str(dataset), "--out", str(out), "--steps", "2",
+        "--resume-from", str(previous), *(["--fp32-expert"] if flag else []),
+    ]) == 0
+    prefix = (
+        [sys.executable, str(SCRIPT.with_name("smolvla_fp32_expert.py"))]
+        if expected else [sys.executable, "-m", "lerobot.scripts.lerobot_train"]
+    )
+    row = json.loads((out / "frozen_100.json").read_text())
+    assert row["fp32_expert"] is expected
+    assert intercept_trainer == [[
+        *prefix, *module.build_command(
+            "frozen_100", dataset, out, steps=2,
+            resume_checkpoint=out / "frozen_100-train/checkpoints/000001",
+        ),
+    ]]
+    assert "--resume=true" in row["command"]
+
+
+@pytest.mark.parametrize(
+    ("record", "extra", "message"),
+    [
+        ('{"fp32_expert": false}', ["--fp32-expert"], "cannot change on --resume-from"),
+        ('{"fp32_expert": "true"}', [], "fp32_expert must be a boolean"),
+        ("{bad json", [], "not valid JSON"),
+    ],
+)
+def test_invalid_resume_trainer_record_fails_before_copying(
+    record, extra, message, tmp_path, intercept_trainer, capsys,
+):
+    module = load_module()
+    previous = tmp_path / "frozen_100-train"
+    save_like_lerobot(previous, 1)
+    (tmp_path / "frozen_100.json").write_text(record)
+    out = tmp_path / "out"
+    out.mkdir()
+    assert module.main([
+        "run", "--name", "frozen_100", "--data", str(make_dataset(tmp_path)), "--out", str(out),
+        "--steps", "2", "--resume-from", str(previous), *extra,
+    ]) == 1
+    captured = capsys.readouterr()
+    assert len(captured.out.splitlines()) == 1 and captured.out.startswith("FAIL:")
+    assert message in captured.out
+    assert captured.err == ""
+    assert intercept_trainer == [] and list(out.iterdir()) == []
+
+
+FP32_BUNDLE_FILES = (
+    "tools/smolvla_fp32_expert.py",
+    "scripts/expert_unchanged_share.py",
+    "scripts/check_trainable_dtypes.py",
+)
+
+
+def test_bundle_includes_fp32_expert_and_diagnostic_scripts(tmp_path):
+    merge = tmp_path / "merge"
+    merge.mkdir()
+    make_dataset(merge)
+    (merge / "merge.json").write_text("{}")
+    out = tmp_path / "bundle.zip"
+    assert load_module().bundle(merge, out, root=ROOT) == 0
+    with zipfile.ZipFile(out) as archive:
+        for path in FP32_BUNDLE_FILES:
+            assert archive.read(path) == (ROOT / path).read_bytes()
+
+
+@pytest.mark.parametrize("missing", FP32_BUNDLE_FILES)
+def test_bundle_refuses_a_missing_fp32_runtime_file(tmp_path, missing):
+    merge = tmp_path / "merge"
+    merge.mkdir()
+    make_dataset(merge)
+    (merge / "merge.json").write_text("{}")
+    root = tmp_path / "checkout"
+    for path in (
+        "tools/kaggle_smolvla.py", "tools/colab_train.py", "tools/smolvla_summary.py",
+        "tools/frame_check.py", "tools/learning_bar.py", "tools/lerobot_policy_server.py",
+        "src/rll/run_folder.py", "src/rll/policy_wire.py", *FP32_BUNDLE_FILES,
+    ):
+        if path != missing:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
+    out = tmp_path / "bundle.zip"
+    module = load_module()
+    with pytest.raises(module.Bad, match="required bundle file is missing") as error:
+        module.bundle(merge, out, root=root)
+    assert str(error.value).endswith(missing)
+    assert not out.exists()
