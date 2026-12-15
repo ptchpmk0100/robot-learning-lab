@@ -120,11 +120,19 @@ printf 'Selected %s episodes from %s\n' "$COUNT" "$EXP"
 
 # Start only when no GPU job process exists and three readings, 20 s apart, are all at or under 1500 MiB; one busy reading
 # starts the count again. A single reading could fall in the gap between two scorings of a chain and start training on top.
+# One line per minute says what it waits for (a process id, or the GPU memory in use); there is no time cap.
 quiet=0
 while (( quiet < 3 )); do
-  if pgrep -f -- '-m (lerobot\.scripts\.lerobot_train|rll\.sort_harness)( |$)' > /dev/null \
-      || nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | awk '{exit !($1>1500)}'; then
+  busy=
+  if pids=$(pgrep -f -- '-m (lerobot\.scripts\.lerobot_train|rll\.sort_harness)( |$)'); then
+    busy="pid ${pids%%$'\n'*}"
+  else
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits)
+    if awk '{exit !($1>1500)}' <<< "$used"; then busy="GPU memory ${used%%$'\n'*} MiB in use"; fi
+  fi
+  if [[ -n $busy ]]; then
     quiet=0
+    printf 'waiting for GPU job: %s\n' "$busy"
     sleep 60
   else
     quiet=$((quiet + 1))

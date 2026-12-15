@@ -58,7 +58,7 @@ exit "${TRAINER_EXIT:-7}"
         # nvidia-smi and pgrep follow a scripted sequence (files smi.seq, pgrep.seq in the working folder; the last line
         # repeats). pgrep line "found" exits 0, anything else exits 1. Every call and every trainer start goes to events.log.
         "nvidia-smi": SEQUENCE_STUB.format(seq="smi.seq", default="0", tag="smi", found=""),
-        "pgrep": SEQUENCE_STUB.format(seq="pgrep.seq", default="none", tag="pgrep", found="[[ $line == found ]]; exit $?"),
+        "pgrep": SEQUENCE_STUB.format(seq="pgrep.seq", default="none", tag="pgrep", found="[[ $line == found ]] && echo 4242; [[ $line == found ]]; exit $?"),
         "sleep": 'echo "sleep $1" >> events.log\nexit 0\n',
     }
     for name, body in stubs.items():
@@ -333,3 +333,28 @@ def test_a_reading_above_1500_resets_the_count(tmp_path, launch):
     assert log == ["pgrep none", "smi 0", "sleep 20", "pgrep none", "smi 1501", "sleep 60",
                    "pgrep none", "smi 0", "sleep 20", "pgrep none", "smi 0", "sleep 20",
                    "pgrep none", "smi 0", "train"]
+
+
+def start_output(tmp_path, launch, smi, pgrep):
+    (tmp_path / "smi.seq").write_text("\n".join(smi) + "\n", encoding="utf-8")
+    (tmp_path / "pgrep.seq").write_text("\n".join(pgrep) + "\n", encoding="utf-8")
+    completed = launch(*write_pair(tmp_path))
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    return completed.stdout.splitlines()
+
+
+def test_prints_one_waiting_line_with_the_pid_for_each_minute_it_waits_on_a_process(tmp_path, launch):
+    lines = start_output(tmp_path, launch, smi=["0"], pgrep=["found", "found", "found", "none"])
+    assert [line for line in lines if line.startswith("waiting")] == ["waiting for GPU job: pid 4242"] * 3
+
+
+def test_prints_the_gpu_memory_when_only_the_gpu_is_busy(tmp_path, launch):
+    lines = start_output(tmp_path, launch, smi=["1501", "2000", "0"], pgrep=["none"])
+    assert [line for line in lines if line.startswith("waiting")] == [
+        "waiting for GPU job: GPU memory 1501 MiB in use", "waiting for GPU job: GPU memory 2000 MiB in use"]
+
+
+def test_prints_no_waiting_line_when_the_gpu_is_quiet_and_the_wait_has_no_time_cap(tmp_path, launch):
+    lines = start_output(tmp_path, launch, smi=["0"], pgrep=["none"])
+    assert not [line for line in lines if line.startswith("waiting")]
+    assert "timeout" not in SCRIPT.read_text()
