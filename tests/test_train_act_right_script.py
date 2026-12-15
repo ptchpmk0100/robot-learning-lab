@@ -358,3 +358,9 @@ def test_prints_no_waiting_line_when_the_gpu_is_quiet_and_the_wait_has_no_time_c
     lines = start_output(tmp_path, launch, smi=["0"], pgrep=["none"])
     assert not [line for line in lines if line.startswith("waiting")]
     assert "timeout" not in SCRIPT.read_text()
+
+
+def test_prints_the_run_folder_it_made_so_a_chain_can_read_it(tmp_path, launch):
+    completed = launch(*write_pair(tmp_path))
+    (folder,) = (tmp_path / "runs").glob("*-sort-act-right")
+    assert f"Run folder: runs/{folder.name}" in completed.stdout.splitlines()

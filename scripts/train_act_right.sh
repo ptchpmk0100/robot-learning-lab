@@ -141,6 +141,7 @@ while (( quiet < 3 )); do
 done
 F=$(env -u PYTHONPATH uv run --project "$REPO" python -c 'import sys; from pathlib import Path; from rll.run_folder import new_run_folder; print(new_run_folder(Path("runs"), "sort-act-" + sys.argv[1]))' "$TRAY") || exit "$?"
 printf 'folder %s export %s episodes %s\n' "$F" "$EXP" "$EPS" > "$F/started.txt" || exit "$?"
+printf 'Run folder: %s\n' "$F"
 
 while true; do
   memgate run 4000 -- bash -c '

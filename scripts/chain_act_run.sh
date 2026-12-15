@@ -11,16 +11,22 @@ fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 tray=${TRAY:-right}
 export TRAY=$tray
-before=$(ls -d runs/*-sort-act-"$tray" 2>/dev/null | sort | tail -n 1)
-bash "$here/train_act_right.sh" "$@"
-status=$?
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT
+bash "$here/train_act_right.sh" "$@" | tee "$log"
+status=${PIPESTATUS[0]}
 if (( status != 0 )); then
   printf 'FAIL: training exited %s; not scoring\n' "$status" >&2
   exit "$status"
 fi
-run=$(ls -d runs/*-sort-act-"$tray" 2>/dev/null | sort | tail -n 1)
-if [[ -z $run || $run == "$before" ]]; then
+# The run folder is the one the trainer script reports for itself ("Run folder: ..."), not the newest folder in runs/.
+run=$(sed -n 's/^Run folder: //p' "$log" | tail -n 1)
+if [[ -z $run ]]; then
   printf 'FAIL: training made no new runs/*-sort-act-%s folder\n' "$tray" >&2
+  exit 1
+fi
+if [[ ! -f $run/started.txt ]]; then
+  printf 'FAIL: training reported %s, which has no started.txt\n' "$run" >&2
   exit 1
 fi
 printf 'Scoring %s\n' "$run"
