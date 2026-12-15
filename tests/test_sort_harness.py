@@ -557,3 +557,25 @@ def test_a_video_block_run_never_reads_the_scored_blocks(tmp_path):
 
     _run(tmp_path, "--policy", "do-nothing", "--seeds", "video", env_factory=Spy)
     assert set(seen) == set(FEW["video"])
+
+
+# ---- the environment variables that change what the server loads are recorded in the result ------------------------------
+
+def test_the_result_records_the_fp32_expert_variable_when_it_is_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEROBOT_FP32_EXPERT", "1")
+    _, (folder,) = _run(tmp_path, "--policy", "do-nothing")
+    result = _result(folder)
+    assert result["served_env"] == {"LEROBOT_FP32_EXPERT": "1"}
+    assert result["command"][:4] == ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl"]       # the picker matches this prefix
+
+
+def test_an_unset_variable_is_recorded_as_nothing_set(tmp_path, monkeypatch):
+    monkeypatch.delenv("LEROBOT_FP32_EXPERT", raising=False)
+    _, (folder,) = _run(tmp_path, "--policy", "do-nothing")
+    assert _result(folder)["served_env"] == {}
+
+
+def test_a_result_with_the_variable_still_passes_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEROBOT_FP32_EXPERT", "1")
+    code, (folder,) = _run(tmp_path, "--policy", "do-nothing")
+    assert code == 0 and s.main(["check", str(folder / "result.json")], seed_blocks=FEW, max_steps=5) == 0

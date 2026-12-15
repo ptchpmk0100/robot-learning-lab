@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -60,6 +61,7 @@ from rll.sort_scene import (
 SEED_BLOCKS = {"dev": SORT_DEV_SEEDS, "tune": SORT_TUNE_SEEDS, "held-out": SORT_HELD_OUT_SEEDS, "video": VIDEO_SORT_SEEDS}
 DIAGNOSIS_BLOCK = "video"   # scored for its clips only: cannot pass, `check` refuses it
 ENDS = (*TRAYS, "none")
+SERVED_ENV = ("LEROBOT_FP32_EXPERT",)   # environment variables that change what the policy server loads; recorded in result.json
 
 
 def _cube_bottom(pose) -> float:
@@ -322,6 +324,7 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
                     *command_args],
         "task": "sort", "policy": args.policy, "seed_block": args.seeds, "seeds": list(plan["seeds"]),
         "checkpoint": args.checkpoint, "trial": args.trial, "max_steps": max_steps, "execution": plan["execution"],
+        "served_env": {name: os.environ[name] for name in SERVED_ENV if name in os.environ},
         "camera_map": camera_map, "one_camera": args.one_camera, "seconds": time.time() - started, "trays": rows, "confusion": confusion,
         "null_problems": problems, "passed": passed}
     if trace_path is not None:
