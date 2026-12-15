@@ -24,6 +24,11 @@ from rll.sort_expert import SortExpert, action_noise
 from rll.sort_scene import EPISODE_STEPS, TRAYS, SortEnv, sentence_for
 from rll.task_sentences import FORMAT_VERSION, check
 
+# Run I floors (docs/BARS.md, amendment 2026-12-15): with --first-try, a recording that runs out of seeds is still written
+# if it kept at least this many in total and at least this many on every tray; below either floor it is a FAIL.
+FIRST_TRY_MIN_TOTAL = 240
+FIRST_TRY_MIN_PER_TRAY = 80
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -148,24 +153,15 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
     accepted: list[tuple[str, _SortEpisode, float]] = []
     seed_iter = iter(seeds)
     counts = {"tried": 0, "dropped_failed": 0, "dropped_retry": 0}
+    kept_per_tray = {name: 0 for name in TRAYS}
+    exhausted = False
     for tray in TRAYS:
-        while sum(recorded_tray == tray for recorded_tray, _, _ in accepted) < args.per_tray:
+        while kept_per_tray[tray] < args.per_tray and not exhausted:
             try:
                 seed = next(seed_iter)
             except StopIteration:
-                message = f"FAIL: {block_name} ran out before {args.per_tray} successful episodes per tray"
-                if args.first_try:
-                    kept = len(accepted)
-                    message += (f" (tried {counts['tried']}, kept {kept}, dropped {counts['dropped_failed']} failed "
-                                f"and {counts['dropped_retry']} retry)")
-                    exhausted = new_run_folder(args.runs_dir, "sort-demos")
-                    (exhausted / "run.json").write_text(json.dumps(
-                        {"command": ["rll.sort_demos", *argv], "seed_block": block_name, "first_try": True,
-                         "noise_mm": args.noise_mm, "per_tray": args.per_tray, "kept": kept, **counts,
-                         "kept_per_tray": {name: sum(t == name for t, _, _ in accepted) for name in TRAYS},
-                         "passed": False}, indent=2) + "\n")
-                print(message)
-                return 1
+                exhausted = True
+                break
             episode_started = time.time()
             episode = _record(env, expert, seed, tray, max_steps, args.noise_mm)
             elapsed = time.time() - episode_started
@@ -181,6 +177,23 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
                 counts["dropped_retry"] += 1
             else:
                 accepted.append((tray, episode, elapsed))
+                kept_per_tray[tray] += 1
+
+    if exhausted:
+        kept = len(accepted)
+        floors_met = args.first_try and kept >= FIRST_TRY_MIN_TOTAL and min(kept_per_tray.values()) >= FIRST_TRY_MIN_PER_TRAY
+        if not floors_met:
+            message = f"FAIL: {block_name} ran out before {args.per_tray} successful episodes per tray"
+            if args.first_try:
+                message += (f" (tried {counts['tried']}, kept {kept}, dropped {counts['dropped_failed']} failed "
+                            f"and {counts['dropped_retry']} retry)")
+                exhausted_folder = new_run_folder(args.runs_dir, "sort-demos")
+                (exhausted_folder / "run.json").write_text(json.dumps(
+                    {"command": ["rll.sort_demos", *argv], "seed_block": block_name, "first_try": True,
+                     "noise_mm": args.noise_mm, "per_tray": args.per_tray, "kept": kept, **counts,
+                     "kept_per_tray": kept_per_tray, "exhausted": True, "passed": False}, indent=2) + "\n")
+            print(message)
+            return 1
 
     folder = new_run_folder(args.runs_dir, "sort-demos")
     dataset_path = folder / "dataset"
@@ -208,6 +221,7 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
                      "rll.sort_demos", *argv], "per_tray": args.per_tray, "n": len(written),
          "seed_block": block_name, "noise_mm": args.noise_mm, "closed_loop": closed_loop,
          "first_try": args.first_try, "kept": len(written), **counts,
+         "kept_per_tray": kept_per_tray, "exhausted": exhausted,
          "seeds": [episode.seed for _, episode, _, _ in written], "episode_seconds": seconds,
          "seconds": time.time() - started, "passed": code == 0}, indent=2) + "\n")
     if code == 0:

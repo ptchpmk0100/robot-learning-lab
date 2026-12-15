@@ -290,6 +290,41 @@ def test_first_try_exhaustion_writes_counts_and_fails(tmp_path, capsys):
     assert not (folder / "dataset").exists()
 
 
+def _short_last_tray_run(tmp_path, monkeypatch, min_total, min_per_tray):
+    monkeypatch.setattr(sort_demos, "FIRST_TRY_MIN_TOTAL", min_total)
+    monkeypatch.setattr(sort_demos, "FIRST_TRY_MIN_PER_TRAY", min_per_tray)
+    # even seeds succeed: left gets 9400 and 9404, middle 9408 and 9410, right only 9412 before the seeds run out
+    return _first_try_run(tmp_path, (9400, 9404, 9408, 9410, 9412), per_tray=2)
+
+
+def test_first_try_exhaustion_above_the_floors_still_writes_the_dataset(tmp_path, monkeypatch):
+    assert _short_last_tray_run(tmp_path, monkeypatch, 5, 1) == 0
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["passed"] is True and result["exhausted"] is True
+    assert result["kept_per_tray"] == {"left": 2, "middle": 2, "right": 1}
+    assert result["seeds"] == [9400, 9404, 9408, 9410, 9412]
+    assert len(read_dataset(folder / "dataset").episodes) == 5 and (folder / "tasks.json").is_file()
+
+
+@pytest.mark.parametrize(("min_total", "min_per_tray"), [(6, 1), (5, 2)])
+def test_first_try_exhaustion_below_a_floor_fails_and_writes_only_the_counts(tmp_path, monkeypatch, capsys,
+                                                                             min_total, min_per_tray):
+    assert _short_last_tray_run(tmp_path, monkeypatch, min_total, min_per_tray) == 1
+    assert capsys.readouterr().out.count("FAIL") == 1
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["passed"] is False and result["kept_per_tray"] == {"left": 2, "middle": 2, "right": 1}
+    assert not (folder / "dataset").exists()
+
+
+def test_success_run_json_reports_kept_per_tray(tmp_path):
+    assert _first_try_run(tmp_path, range(9400, 9412)) == 0
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["kept_per_tray"] == {"left": 1, "middle": 1, "right": 1} and result["exhausted"] is False
+
+
 def test_close_events_matches_demo_retries_script():
     import importlib.util
     from pathlib import Path
