@@ -1,4 +1,8 @@
 #!/bin/bash
+# Scores a finished ACT run: tune seeds on every numbered checkpoint, the picker, then a finishing scoring of the picked step.
+#   TRAY=all bash scripts/score_act_run.sh runs/<stamp>-sort-act-all            finish: one dev scoring (default)
+#   FINISH=tune2 TRAY=all bash scripts/score_act_run.sh runs/<stamp>-sort-act-all   finish: two fresh tune scorings, dev unread
+# FINISH=tune2 is the hand scoring of runs G and I (docs/BARS.md); the picker's own scoring is not one of the two.
 set -u
 
 if (( $# != 1 )) || [[ $1 == -* ]]; then
@@ -6,6 +10,8 @@ if (( $# != 1 )) || [[ $1 == -* ]]; then
   exit 2
 fi
 
+finish=${FINISH:-dev}
+[[ $finish == dev || $finish == tune2 ]] || { printf 'FAIL: FINISH must be dev or tune2, not %s\n' "$finish" >&2; exit 2; }
 tray=${TRAY:-right}
 [[ $tray == left || $tray == middle || $tray == right || $tray == all ]] || { printf 'FAIL: TRAY must be left, middle, right or all, not %s\n' "$tray" >&2; exit 2; }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
@@ -109,5 +115,11 @@ if [[ -z $chosen ]] || [[ ! -v checkpoints[$chosen] ]]; then
   exit 1
 fi
 
+if [[ $finish == tune2 ]]; then
+  for _ in 1 2; do
+    run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$chosen]}" "${tray_args[@]}" --seeds tune || exit "$?"
+  done
+  exit 0
+fi
 run_gated 4000 "${score[@]}" --policy "lerobot-cuda:${checkpoints[$chosen]}" "${tray_args[@]}" --seeds dev
 exit "$?"

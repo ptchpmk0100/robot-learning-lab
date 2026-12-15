@@ -217,3 +217,24 @@ def test_all_trays_scores_the_three_trays_in_one_run_each_and_picks_on_all_of_th
                             for step in STEPS]
     assert attempts[4][-2:] == ["--tray", "all"]
     assert attempts[5] == ["-m", "rll.sort_harness", "score", "--policy", model.format("030000"), "--seeds", "dev"]
+
+
+def test_finish_tune2_scores_the_picked_checkpoint_twice_on_tune_and_never_on_dev(tmp_path, launch):
+    run = training_run(tmp_path)
+    completed = launch(run, FINISH="tune2")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    attempts = calls(tmp_path)
+    assert attempts[:4] == [harness_args(run, step, "tune") for step in STEPS]
+    assert attempts[5:] == [harness_args(run, "030000", "tune")] * 2
+    assert all(call[-1] != "dev" for call in attempts)
+    folders = [line.removeprefix("PASS: ") for line in completed.stdout.splitlines() if line.startswith("PASS: ")]
+    assert len(set(folders)) == len(folders) == 7
+    budgets = (tmp_path / "gate-budgets").read_text(encoding="utf-8").splitlines()
+    assert budgets == ["4000"] * 4 + ["2000", "4000", "4000"]
+
+
+def test_finish_rejects_an_unknown_value_before_scoring(tmp_path, launch):
+    completed = launch(training_run(tmp_path), FINISH="dev2")
+    assert completed.returncode == 2
+    assert completed.stderr.splitlines() == ["FAIL: FINISH must be dev or tune2, not dev2"]
+    assert not (tmp_path / "gate-budgets").exists()
