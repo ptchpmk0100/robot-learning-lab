@@ -186,7 +186,17 @@ def _need_both_cameras(camera_map) -> None:
     _need(fed == set(CAMERAS), f"the checkpoint must be fed the cameras {', '.join(CAMERAS)}; it was fed {sorted(fed) or 'none'}")
 
 
-def _score(env, spec: str, plan: dict, staging: Path, max_steps: int, traces: list | None = None):
+def _need_cameras(camera_map, one_camera: str | None) -> None:
+    """Both cameras, unless the score was declared one-camera: then exactly that camera and no other."""
+    if one_camera is None:
+        _need_both_cameras(camera_map)
+        return
+    fed = set(camera_map.values()) if isinstance(camera_map, dict) else set()
+    _need(fed == {one_camera}, f"the checkpoint must be fed only the camera {one_camera}; it was fed {sorted(fed) or 'none'}")
+
+
+def _score(env, spec: str, plan: dict, staging: Path, max_steps: int, traces: list | None = None,
+           one_camera: str | None = None):
     kind, rest = h.parse_policy(spec)
     if kind == "do-nothing":
         policy = HoldPolicy()
@@ -202,7 +212,7 @@ def _score(env, spec: str, plan: dict, staging: Path, max_steps: int, traces: li
             policy.reset(plan["seeds"][0])          # the reply to a reset names the cameras the server feeds
             camera_map = policy.last_reply.get("cameras")
             if kind in CHECKPOINT_KINDS:
-                _need_both_cameras(camera_map)      # before any episode: a one-camera score is not this task's score
+                _need_cameras(camera_map, one_camera)  # before any episode; a one-camera score only if declared
         for tray in plan["trays"]:
             episodes, call_ms = [], []
             for seed in plan["seeds"]:
@@ -278,7 +288,8 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
     staging = Path(tempfile.mkdtemp(prefix="sort-harness-"))
     try:
         nulls, problems = _null_checks(env, plan, max_steps)
-        rows, clips, camera_map = _score(env, args.policy, plan, staging, max_steps, traces=traces)
+        rows, clips, camera_map = _score(env, args.policy, plan, staging, max_steps, traces=traces,
+                                         one_camera=args.one_camera)
         for row in rows:
             row["null"] = nulls[row["tray"]]
         confusion = _confusion(rows)
@@ -302,7 +313,7 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
                     *command_args],
         "task": "sort", "policy": args.policy, "seed_block": args.seeds, "seeds": list(plan["seeds"]),
         "checkpoint": args.checkpoint, "trial": args.trial, "max_steps": max_steps, "execution": plan["execution"],
-        "camera_map": camera_map, "seconds": time.time() - started, "trays": rows, "confusion": confusion,
+        "camera_map": camera_map, "one_camera": args.one_camera, "seconds": time.time() - started, "trays": rows, "confusion": confusion,
         "null_problems": problems, "passed": passed}
     if trace_path is not None:
         try:
@@ -335,7 +346,10 @@ def check_result(data, seed_blocks, max_steps: int) -> None:
     _need(data["seeds"] == seeds, f"the seeds are not the whole {block} block")
     _need(block != "held-out" or bool((data["checkpoint"] or "").strip()), "a held-out score names no checkpoint")
     if str(data["policy"]).split(":", 1)[0] in CHECKPOINT_KINDS:
-        _need_both_cameras(data["camera_map"])
+        one_camera = data.get("one_camera")   # results written before the flag existed have no key: two cameras
+        _need(one_camera is None or (isinstance(one_camera, str) and one_camera in CAMERAS),
+              "one_camera is neither null nor a camera name")
+        _need_cameras(data["camera_map"], one_camera)
     rows = data["trays"]
     names = [row["tray"] for row in rows]
     _need(names == list(TRAYS) or (len(names) == 1 and names[0] in TRAYS), "the trays are not all three or one of them")
@@ -384,6 +398,8 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--trial", type=int, default=None, metavar="N", help="first N seeds only; never passes")
     score.add_argument("--video", default="", help="comma-separated seeds to record for every tray")
     score.add_argument("--trace-out", metavar="PATH", help="write phase traces to this filename inside the new run folder")
+    score.add_argument("--one-camera", choices=CAMERAS, default=None,
+                       help="the checkpoint is trained on this one camera only (run H, VQ-BeT): require exactly that feed")
     score.add_argument("--runs-dir", default="runs", help="parent of the new run folder (default: runs)")
     score.add_argument("--n-action-steps", type=int, default=None, help="lerobot only: actions executed per prediction")
     score.add_argument("--temporal-ensemble", type=float, default=None, help="lerobot only: ACT temporal ensemble")

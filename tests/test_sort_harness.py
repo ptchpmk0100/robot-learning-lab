@@ -458,3 +458,47 @@ def test_a_checkpoint_fed_both_cameras_is_scored_and_the_check_requires_it(tmp_p
     for broken in (None, {"observation.images.front": "front"}, ["front", "wrist"]):
         path.write_text(json.dumps({**data, "camera_map": broken}))
         assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
+
+
+def test_one_camera_flag_scores_a_front_only_checkpoint_and_the_check_requires_that_map(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "server_command", lambda *a: [sys.executable, str(FAKE), "--cameras", "front"])
+    (tmp_path / "ckpt").mkdir()
+    code, (folder,) = _run(tmp_path / "runs", "--policy", f"lerobot:{tmp_path / 'ckpt'}", "--tray", "left",
+                           "--one-camera", "front")
+    data, path = _result(folder), folder / "result.json"
+    assert code == 0 and data["one_camera"] == "front" and data["camera_map"] == {"observation.images.front": "front"}
+    assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 0
+    both = {"observation.images.front": "front", "observation.images.wrist": "wrist"}
+    for broken in (None, both, {"observation.images.wrist": "wrist"}, ["front"]):
+        path.write_text(json.dumps({**data, "camera_map": broken}))
+        assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
+    path.write_text(json.dumps({**data, "one_camera": "wrist"}))
+    assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
+
+
+@pytest.mark.parametrize("fed", ["front,wrist", "wrist", None])
+def test_one_camera_flag_refuses_a_checkpoint_fed_anything_but_that_camera(tmp_path, capsys, monkeypatch, fed):
+    command = [sys.executable, str(FAKE), *(["--cameras", fed] if fed else [])]
+    monkeypatch.setattr(s, "server_command", lambda *a: command)
+    (tmp_path / "ckpt").mkdir()
+    code, folders = _run(tmp_path / "runs", "--policy", f"lerobot:{tmp_path / 'ckpt'}", "--tray", "left",
+                         "--one-camera", "front")
+    assert code == 1 and folders == [] and "must be fed only the camera front" in capsys.readouterr().out
+
+
+def test_without_the_flag_a_front_only_checkpoint_is_still_refused_and_the_flag_is_not_stored(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(s, "server_command", lambda *a: [sys.executable, str(FAKE), "--cameras", "front"])
+    (tmp_path / "ckpt").mkdir()
+    code, folders = _run(tmp_path / "runs", "--policy", f"lerobot:{tmp_path / 'ckpt'}", "--tray", "left")
+    assert code == 1 and folders == [] and "must be fed the cameras" in capsys.readouterr().out
+
+
+def test_a_two_camera_result_stores_no_one_camera_and_a_malformed_one_camera_value_fails_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "server_command", lambda *a: [sys.executable, str(FAKE), "--cameras", "front,wrist"])
+    (tmp_path / "ckpt").mkdir()
+    code, (folder,) = _run(tmp_path / "runs", "--policy", f"lerobot:{tmp_path / 'ckpt'}", "--tray", "left")
+    data, path = _result(folder), folder / "result.json"
+    assert code == 0 and data["one_camera"] is None
+    for bad in ("", ["front"], 7):
+        path.write_text(json.dumps({**data, "one_camera": bad}))
+        assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
