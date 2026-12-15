@@ -310,3 +310,26 @@ def test_lownoise_block_selected_by_name_and_rejects_foreign_seeds(tmp_path, cap
     (folder,) = tmp_path.iterdir()
     assert json.loads((folder / "run.json").read_text())["seed_block"] == "LOWNOISE_SORT_DEMO_SEEDS"
 
+
+
+class _ThreeValuedGripperExpert(_GripperPatternExpert):
+    def __call__(self, obs):
+        action = super().__call__(obs)
+        action[5] = [1, 0.5, 0, 1][min(self._step - 1, 3)]
+        return action
+
+
+def test_first_try_fails_with_one_line_on_a_three_valued_gripper_target(tmp_path, capsys):
+    code = main(["--per-tray", "1", "--runs-dir", str(tmp_path), "--first-try"], seeds=range(9400, 9412),
+                env_factory=_SeedEnv, expert_factory=_ThreeValuedGripperExpert, max_steps=4)
+    assert code == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    (line,) = output.out.splitlines()
+    assert line.startswith("FAIL: seed 9400: the gripper target has 3 different values")
+    assert not any(tmp_path.iterdir())
+
+
+def test_close_events_rejects_more_than_two_values():
+    with pytest.raises(ValueError, match="3 different values"):
+        sort_demos.close_events([1, 0.5, 0, 1])

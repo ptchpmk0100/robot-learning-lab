@@ -55,10 +55,23 @@ def close_events(gripper) -> int:
     """Open-to-closed transitions of the two-valued gripper target (the count of scripts/demo_retries.py)."""
     series = np.asarray(gripper, float)
     values = np.unique(series)
+    if len(values) > 2 or not np.all(np.isfinite(values)):
+        raise ValueError(f"the gripper target has {len(values)} different values, expected at most 2")
     if len(values) < 2:
         return 0
     open_value, closed_value = values.max(), values.min()
     return int(np.sum((series[:-1] == open_value) & (series[1:] == closed_value)))
+
+
+def _close_count(episode) -> int:
+    try:
+        return close_events(episode.joint_targets[:, 5])
+    except ValueError as error:
+        raise _MalformedEpisode(f"seed {episode.seed}: {error}") from None
+
+
+class _MalformedEpisode(Exception):
+    pass
 
 
 def _record(env, expert, seed: int, tray: str, max_steps: int, noise_mm: float = 0) -> _SortEpisode:
@@ -157,9 +170,14 @@ def main(argv=None, *, seeds=None, env_factory=SortEnv, expert_factory=None,
             episode = _record(env, expert, seed, tray, max_steps, args.noise_mm)
             elapsed = time.time() - episode_started
             counts["tried"] += 1
+            try:
+                retry = args.first_try and episode.success and _close_count(episode) >= 2
+            except _MalformedEpisode as error:
+                print(f"FAIL: {error}")
+                return 1
             if not episode.success:
                 counts["dropped_failed"] += 1
-            elif args.first_try and close_events(episode.joint_targets[:, 5]) >= 2:
+            elif retry:
                 counts["dropped_retry"] += 1
             else:
                 accepted.append((tray, episode, elapsed))
