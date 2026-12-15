@@ -16,12 +16,14 @@ from rll.seeds import (
     SORT_DEV_SEEDS,
     SORT_HELD_OUT_SEEDS,
     SORT_TUNE_SEEDS,
+    VIDEO_SORT_SEEDS,
 )
 from rll.sort_expert import SortExpert
 from rll.sort_scene import CUBE_HALF, TRAYS, SortEnv, sentence_for
 
 FAKE = Path(__file__).parent / "fake_policy_server.py"
-FEW = {"dev": SORT_DEV_SEEDS[:2], "tune": SORT_TUNE_SEEDS[:2], "held-out": SORT_HELD_OUT_SEEDS[:2]}
+FEW = {"dev": SORT_DEV_SEEDS[:2], "tune": SORT_TUNE_SEEDS[:2], "held-out": SORT_HELD_OUT_SEEDS[:2],
+       "video": VIDEO_SORT_SEEDS[:2]}
 
 
 def _place_cube(env, xy, z):
@@ -43,7 +45,7 @@ def _result(folder):
 
 def test_the_seed_blocks_are_the_sorting_blocks():
     assert s.SEED_BLOCKS == {"dev": tuple(range(60_000, 60_100)), "tune": tuple(range(9_900, 10_000)),
-                             "held-out": tuple(range(70_000, 70_100))}
+                             "held-out": tuple(range(70_000, 70_100)), "video": tuple(range(80_000, 80_020))}
 
 
 def test_the_tray_the_cube_is_in_is_read_from_the_simulator_state():
@@ -512,3 +514,46 @@ def test_the_docstrings_say_which_tools_need_both_cameras():
         text = (scripts / f"{name}.py").read_text()
         doc = text.split('"""')[1]
         assert "both cameras" in doc and "--one-camera" in doc, name
+
+
+# ---- the video block: clips of seeds nobody scored or tuned on; a diagnosis, never a score -------------------------------
+
+def test_a_video_run_scores_the_whole_block_names_clips_and_is_never_a_score(tmp_path, capsys):
+    code, (folder,) = _run(tmp_path, "--policy", "do-nothing", "--seeds", "video", "--video", str(VIDEO_SORT_SEEDS[1]))
+    result = _result(folder)
+    assert code == 1 and result["passed"] is False and result["seed_block"] == "video"
+    assert result["seeds"] == list(FEW["video"]) and [t["tray"] for t in result["trays"]] == list(TRAYS)
+    assert all(t["null"]["n"] == len(FEW["video"]) for t in result["trays"])
+    assert "DIAGNOSIS" in (folder / "table.txt").read_text() and "video seeds" in capsys.readouterr().out
+    clips = json.loads((folder / "videos.json").read_text())["clips"]
+    assert {c["seed"] for c in clips} == {VIDEO_SORT_SEEDS[1]}
+
+
+def test_check_refuses_a_video_run_in_words(tmp_path, capsys):
+    _, (folder,) = _run(tmp_path, "--policy", "do-nothing", "--seeds", "video")
+    capsys.readouterr()
+    assert s.main(["check", str(folder / "result.json")], seed_blocks=FEW, max_steps=5) == 1
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("FAIL: ") and "video seeds are a diagnosis" in line and "\n" not in line
+    data = _result(folder)
+    with pytest.raises(s.h.HarnessError, match="video seeds are a diagnosis"):
+        s.check_result(data, FEW, 5)
+
+
+@pytest.mark.parametrize("video", [",".join(str(x) for x in VIDEO_SORT_SEEDS[:11]), str(SORT_DEV_SEEDS[0]), "80020"])
+def test_video_seeds_are_at_most_ten_and_must_be_in_the_video_block(tmp_path, video):
+    blocks = {**FEW, "video": VIDEO_SORT_SEEDS}
+    code, folders = _run(tmp_path, "--policy", "do-nothing", "--seeds", "video", "--video", video, seed_blocks=blocks)
+    assert code != 0 and folders == []
+
+
+def test_a_video_block_run_never_reads_the_scored_blocks(tmp_path):
+    seen = []
+
+    class Spy(SortEnv):
+        def reset(self, seed, tray=None):
+            seen.append(seed)
+            return super().reset(seed, tray=tray)
+
+    _run(tmp_path, "--policy", "do-nothing", "--seeds", "video", env_factory=Spy)
+    assert set(seen) == set(FEW["video"])

@@ -8,7 +8,9 @@ Policies: `do-nothing`, `random`, `expert` (scripted, reads the simulator state:
 `lerobot-cuda:CHECKPOINT_DIR` (ACT or SmolVLA, served with `--cameras front,wrist`; a checkpoint must be fed both cameras unless
 `--one-camera front` declares a front-only one such as run H's VQ-BeT: then exactly that camera, stored as `one_camera` in result.json)
 and `pipe:COMMAND`. Seeds: `--seeds dev`
-(60000-60099, default), `tune` (9900-9999) or `held-out` (70000-70099, needs `--checkpoint LABEL`). `--trial N` runs the
+(60000-60099, default), `tune` (9900-9999), `held-out` (70000-70099, needs `--checkpoint LABEL`) or `video` (80000-80019, the clips
+of the sorting video: scored with its null checks but a diagnosis that cannot pass and exits 1, which `check` refuses; `--video` takes at
+most 10 seeds of it per call, so 20 clips need two calls). `--trial N` runs the
 first N seeds of dev or tune to try things out: the result says so, cannot pass and the command exits 1. Do-nothing and
 random null checks run per tray on the same seeds. Writes a new folder under runs/ (result.json, table.txt, and for
 `--seeds list:S1,S2,...` replays sorting demonstration seeds (9400-9899) on the one tray named by `--tray`, for the memorize test:
@@ -41,6 +43,7 @@ from rll.seeds import (
     SORT_DEV_SEEDS,
     SORT_HELD_OUT_SEEDS,
     SORT_TUNE_SEEDS,
+    VIDEO_SORT_SEEDS,
 )
 from rll.sort_expert import SortExpert
 from rll.sort_scene import (
@@ -54,7 +57,8 @@ from rll.sort_scene import (
     sentence_for,
 )
 
-SEED_BLOCKS = {"dev": SORT_DEV_SEEDS, "tune": SORT_TUNE_SEEDS, "held-out": SORT_HELD_OUT_SEEDS}
+SEED_BLOCKS = {"dev": SORT_DEV_SEEDS, "tune": SORT_TUNE_SEEDS, "held-out": SORT_HELD_OUT_SEEDS, "video": VIDEO_SORT_SEEDS}
+DIAGNOSIS_BLOCK = "video"   # scored for its clips only: cannot pass, `check` refuses it
 ENDS = (*TRAYS, "none")
 
 
@@ -261,6 +265,8 @@ def _table(spec: str, rows, confusion, problems, plan, args) -> str:
     text += "\nnull checks: " + ("pass" if not problems else "FAIL: " + "; ".join(problems))
     if args.trial is not None:
         text += f"\nTRIAL: only {args.trial} seeds; not a score"
+    if args.seeds == DIAGNOSIS_BLOCK:
+        text += "\nDIAGNOSIS: the video seeds, chosen before any render; clips only, not a score"
     if args.seeds.startswith(h.SEED_LIST):
         text += f"\nDIAGNOSIS: the demonstration seeds {', '.join(str(x) for x in plan['seeds'])} replayed on one tray; not a score"
     return text
@@ -309,7 +315,8 @@ def _run(args, argv, seed_blocks, env_factory, max_steps) -> int:
                  "clips": clips}, indent=2) + "\n")
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    passed = not problems and args.trial is None and not args.seeds.startswith(h.SEED_LIST)
+    passed = (not problems and args.trial is None and not args.seeds.startswith(h.SEED_LIST)
+              and args.seeds != DIAGNOSIS_BLOCK)
     result = {
         "command": ["env", "-u", "PYTHONPATH", "MUJOCO_GL=egl", "uv", "run", "python", "-m", "rll.sort_harness",
                     *command_args],
@@ -341,6 +348,7 @@ def check_result(data, seed_blocks, max_steps: int) -> None:
     _need(data["task"] == "sort", "task is not 'sort'")
     block = data["seed_block"]
     _need(not str(block).startswith(h.SEED_LIST), "a list of demonstration seeds is a diagnosis, not a score")
+    _need(block != DIAGNOSIS_BLOCK, "video seeds are a diagnosis (clips only), not a score")
     _need(block in seed_blocks, f"unknown seed block {block!r}")
     _need(data["trial"] is None, "a trial run is not a score")
     _need(data["max_steps"] == max_steps, f"the episodes were not run for {max_steps} steps")
@@ -395,7 +403,7 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--policy", required=True,
                        help="do-nothing, random, expert, lerobot:DIR, lerobot-cuda:DIR or pipe:COMMAND")
     score.add_argument("--tray", default=None, help="score one tray (default: each of the three in turn)")
-    score.add_argument("--seeds", default="dev", help="dev (default), tune or held-out")
+    score.add_argument("--seeds", default="dev", help="dev (default), tune, held-out or video (clips only)")
     score.add_argument("--checkpoint", default=None, help="the name of the checkpoint a held-out score belongs to")
     score.add_argument("--trial", type=int, default=None, metavar="N", help="first N seeds only; never passes")
     score.add_argument("--video", default="", help="comma-separated seeds to record for every tray")
