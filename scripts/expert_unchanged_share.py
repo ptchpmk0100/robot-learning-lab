@@ -3,7 +3,8 @@
     env -u PYTHONPATH uv run python scripts/expert_unchanged_share.py BASE_DIR CHECKPOINT_DIR [--prefix lm_expert] [--max-percent 5]
 
 Each directory holds a `model.safetensors` (a Hugging Face snapshot of lerobot/smolvla_base, and a checkpoint's `pretrained_model`).
-Every tensor whose name has the prefix must exist in both, with the same shape and dtype; the bf16 ones are compared bit for bit.
+Every tensor whose name has the prefix must exist in both, with the same shape and dtype; the bf16 ones are compared bit for bit. A
+checkpoint that stores the expert in fp32 (the fp32-expert run) is compared with the bf16 base by exact value.
 Why: AdamW writing straight into bf16 rounds away updates smaller than about 1/256 of a weight (arXiv 2610.31859), so a weight can
 stay exactly as it was. Measured on 2026-12-15 (docs/research/grand-plan notes): 44.29% unchanged after the 1000-step decaying-lr
 memorize run, 15.13% after the 3000-step constant-lr run. This is the mechanism check of the fp32-expert test (R0): the fp32 run's
@@ -61,7 +62,7 @@ def read_tensors(folder: Path, prefix: str) -> dict[str, tuple[str, tuple[int, .
                 if dtype not in ITEM or end < start or base + end > size or end - start != count * ITEM[dtype]:
                     raise Bad(f"{path}: tensor {name} does not fit the file ({dtype}, shape {shape}, bytes {start}-{end})")
                 raw = None
-                if dtype == "BF16":
+                if dtype in ("BF16", "F32"):
                     stream.seek(base + start)
                     raw = stream.read(end - start)
                 out[name] = (dtype, tuple(shape), raw)
@@ -70,25 +71,35 @@ def read_tensors(folder: Path, prefix: str) -> dict[str, tuple[str, tuple[int, .
         raise Bad(f"{path}: cannot read it ({type(err).__name__}: {err})") from None
 
 
-def compare(before: dict, after: dict, prefix: str) -> tuple[int, int, int]:
-    """(bf16 weights compared, bit-identical, weights in other dtypes)."""
+def compare(before: dict, after: dict, prefix: str) -> tuple[int, int, int, bool]:
+    """(bf16 weights compared, bit-identical, weights in other dtypes, whether an fp32 checkpoint was compared).
+
+    A bf16 base tensor is compared with the checkpoint's tensor of the same dtype bit for bit, or with an F32 one by exact value (an
+    fp32-expert run saves its expert in fp32; a weight is unchanged only if it equals the base's bf16 value exactly)."""
     if set(before) != set(after):
         odd = min(set(before) ^ set(after))
         raise Bad(f"the base and the checkpoint do not hold the same '{prefix}' tensors (first difference: {odd})")
     total = same = other = 0
+    widened = False
     for name, (dtype, shape, raw) in before.items():
         dtype2, shape2, raw2 = after[name]
-        if (dtype, shape) != (dtype2, shape2):
+        if shape != shape2 or (dtype, dtype2) not in (("BF16", "BF16"), ("BF16", "F32"), ("F32", "F32"), *(
+                (d, d) for d in ITEM if d not in ("BF16", "F32"))):
             raise Bad(f"tensor {name} differs in dtype or shape between the base and the checkpoint")
         if dtype != "BF16":
             other += math.prod(shape)
             continue
-        a, b = np.frombuffer(raw, dtype=np.uint16), np.frombuffer(raw2, dtype=np.uint16)
+        if dtype2 == "F32":
+            a = np.frombuffer(raw, dtype=np.uint16).astype(np.uint32) << 16
+            b = np.frombuffer(raw2, dtype=np.uint32)
+            widened = True
+        else:
+            a, b = np.frombuffer(raw, dtype=np.uint16), np.frombuffer(raw2, dtype=np.uint16)
         total += a.size
         same += int(np.sum(a == b))
     if total == 0:
         raise Bad(f"no bf16 tensor with '{prefix}' in its name")
-    return total, same, other
+    return total, same, other, widened
 
 
 def main(argv=None) -> int:
@@ -107,12 +118,15 @@ def main(argv=None) -> int:
                 raise Bad(f"--max-percent wants a number from 0 to 100, got {args.max_percent[:20]!r}") from None
             if not 0 <= limit <= 100:
                 raise Bad(f"--max-percent wants a number from 0 to 100, got {args.max_percent[:20]!r}")
-        total, same, other = compare(read_tensors(args.base, args.prefix), read_tensors(args.checkpoint, args.prefix), args.prefix)
+        total, same, other, widened = compare(read_tensors(args.base, args.prefix), read_tensors(args.checkpoint, args.prefix),
+                                              args.prefix)
     except Bad as err:
         print("FAIL: " + " ".join(str(err).splitlines()), file=sys.stderr)
         return 1
     share = 100 * same / total
-    print(f"{args.prefix}: {total} bf16 weights, {other} in other dtypes; {same} bit-identical = {share:.2f}% unchanged from the base")
+    kind = "bf16 weights" if not widened else "weights (bf16 base, fp32 checkpoint)"
+    note = " (fp32 checkpoint compared by exact value)" if widened else ""
+    print(f"{args.prefix}: {total} {kind}, {other} in other dtypes; {same} bit-identical = {share:.2f}% unchanged from the base{note}")
     if limit is not None:
         if share > limit:
             print(f"FAIL: unchanged share {share:.2f}% is above the limit {args.max_percent}%: the update did not reach those weights",

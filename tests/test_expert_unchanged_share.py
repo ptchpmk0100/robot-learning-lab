@@ -126,8 +126,10 @@ def test_a_tensor_missing_from_the_checkpoint_or_with_another_shape_or_dtype_is_
     _one_fail_line(_run(base, tmp_path / "other-name"))
     _write(tmp_path / "other-shape", {"model.lm_expert.w": ("BF16", [1, 2], _bf16([1.0, 2.0]))})
     _one_fail_line(_run(base, tmp_path / "other-shape"))
-    _write(tmp_path / "other-dtype", {"model.lm_expert.w": ("F32", [2], np.array([1.0, 2.0], np.float32).tobytes())})
+    _write(tmp_path / "other-dtype", {"model.lm_expert.w": ("F16", [2], np.array([1.0, 2.0], np.float16).tobytes())})
     _one_fail_line(_run(base, tmp_path / "other-dtype"))
+    _write(tmp_path / "f32-base", {"model.lm_expert.w": ("F32", [2], np.array([1.0, 2.0], np.float32).tobytes())})
+    _one_fail_line(_run(tmp_path / "f32-base", base))          # an fp32 base against a bf16 checkpoint is not a comparison we make
 
 
 def test_a_checkpoint_with_extra_expert_tensors_is_refused(tmp_path):
@@ -139,3 +141,20 @@ def test_a_checkpoint_with_extra_expert_tensors_is_refused(tmp_path):
 def test_no_bf16_tensor_with_the_prefix_is_one_fail_line(tmp_path):
     base, ckpt = _pair(tmp_path, [1.0], [1.0])
     _one_fail_line(_run(base, ckpt, "--prefix", "nothing_like_this"))
+
+
+def test_an_fp32_checkpoint_is_compared_with_the_bf16_base_by_exact_value(tmp_path):
+    """The fp32-expert run saves its expert as F32; a weight is unchanged only if it equals the base's bf16 value exactly."""
+    _write(tmp_path / "base", {"model.lm_expert.w": ("BF16", [4], _bf16([1.0, 2.0, -0.5, 0.25]))})
+    after = np.array([1.0, 2.0 + 1e-6, -0.5, 0.25 - 1e-7], np.float32)      # two weights moved by less than a bf16 step
+    _write(tmp_path / "ckpt", {"model.lm_expert.w": ("F32", [4], after.tobytes())})
+    done = _run(tmp_path / "base", tmp_path / "ckpt")
+    assert done.returncode == 0, done.stderr
+    assert "4 weights" in done.stdout and "2 bit-identical = 50.00%" in done.stdout and "fp32 checkpoint" in done.stdout
+
+
+def test_an_fp32_checkpoint_that_moved_every_weight_passes_the_mechanism_check(tmp_path):
+    _write(tmp_path / "base", {"model.lm_expert.w": ("BF16", [3], _bf16([1.0, 2.0, 3.0]))})
+    _write(tmp_path / "ckpt", {"model.lm_expert.w": ("F32", [3], np.array([1.001, 2.001, 3.001], np.float32).tobytes())})
+    done = _run(tmp_path / "base", tmp_path / "ckpt", "--max-percent", "5")
+    assert done.returncode == 0 and "mechanism check: unchanged share 0.00% is within 5" in done.stdout
