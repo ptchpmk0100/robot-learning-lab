@@ -4,6 +4,9 @@ Use score --policy SPEC --tray TRAY --seeds dev, with repeatable --condition
 to select rows. Use check-expert --tray TRAY to check the reactive expert
 on tune seeds with the 10 mm shift. Both write table.txt and result.json
 in a fresh run folder. Use check RESULT.json to validate a saved score.
+
+Needs a checkpoint fed both cameras (front and wrist): it calls `_need_both_cameras`, so a front-only checkpoint such as run H
+(VQ-BeT) is refused here. Only `rll.sort_harness score --one-camera front` scores one-camera checkpoints.
 """
 from __future__ import annotations
 

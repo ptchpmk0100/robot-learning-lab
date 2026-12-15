@@ -9,6 +9,9 @@ Exit status: 1 after a finished run and 1 after a failed one, like the other dia
 line starting with FAIL:. Read the FAIL line, not the exit code, to tell them apart.
 
     env -u PYTHONPATH MUJOCO_GL=egl uv run python scripts/closed_loop_from_state.py --checkpoint runs/20261212T113513Z-sort-memorize-reactive-train/sort_memorize_reactive-train/checkpoints/last/pretrained_model --demos runs/20261212T112022Z-sort-demos --episodes 0,2,4 --starts 0,20,40,60,80,100 --device cpu
+
+Needs a checkpoint fed both cameras (front and wrist): it calls `_need_both_cameras`, so a front-only checkpoint such as run H
+(VQ-BeT) is refused here. Only `rll.sort_harness score --one-camera front` scores one-camera checkpoints.
 """
 from __future__ import annotations
 

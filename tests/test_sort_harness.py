@@ -502,3 +502,13 @@ def test_a_two_camera_result_stores_no_one_camera_and_a_malformed_one_camera_val
     for bad in ("", ["front"], 7):
         path.write_text(json.dumps({**data, "one_camera": bad}))
         assert s.main(["check", str(path)], seed_blocks=FEW, max_steps=5) == 1
+
+
+def test_the_docstrings_say_which_tools_need_both_cameras():
+    from pathlib import Path
+    assert "--one-camera" in s.__doc__
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    for name in ("blank_camera", "sort_robustness", "closed_loop_from_state", "sort_wrong_sentence"):
+        text = (scripts / f"{name}.py").read_text()
+        doc = text.split('"""')[1]
+        assert "both cameras" in doc and "--one-camera" in doc, name

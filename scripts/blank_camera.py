@@ -1,4 +1,8 @@
-"""Score one camera-blanking condition on the sorting task."""
+"""Score one camera-blanking condition on the sorting task.
+
+Needs a checkpoint fed both cameras (front and wrist): it calls `_need_both_cameras`, so a front-only checkpoint such as run H
+(VQ-BeT) is refused here. Only `rll.sort_harness score --one-camera front` scores one-camera checkpoints.
+"""
 from __future__ import annotations
 
 import argparse

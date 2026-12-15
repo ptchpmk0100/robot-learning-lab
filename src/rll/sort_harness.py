@@ -5,7 +5,9 @@ joint positions, the sentence and the front and wrist images, never the cube pos
 diagonal can exceed the successes (a cube still moving or still held is in a tray but not sorted).
 
 Policies: `do-nothing`, `random`, `expert` (scripted, reads the simulator state: a reference row), `lerobot:CHECKPOINT_DIR`,
-`lerobot-cuda:CHECKPOINT_DIR` (ACT or SmolVLA, served with `--cameras front,wrist`) and `pipe:COMMAND`. Seeds: `--seeds dev`
+`lerobot-cuda:CHECKPOINT_DIR` (ACT or SmolVLA, served with `--cameras front,wrist`; a checkpoint must be fed both cameras unless
+`--one-camera front` declares a front-only one such as run H's VQ-BeT: then exactly that camera, stored as `one_camera` in result.json)
+and `pipe:COMMAND`. Seeds: `--seeds dev`
 (60000-60099, default), `tune` (9900-9999) or `held-out` (70000-70099, needs `--checkpoint LABEL`). `--trial N` runs the
 first N seeds of dev or tune to try things out: the result says so, cannot pass and the command exits 1. Do-nothing and
 random null checks run per tray on the same seeds. Writes a new folder under runs/ (result.json, table.txt, and for
