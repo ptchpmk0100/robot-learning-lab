@@ -126,6 +126,19 @@ def test_scoring_rejects_void_result(tmp_path, launch, result):
     assert (tmp_path / "events.log").read_text().splitlines() == ["score left"]
 
 
+@pytest.mark.parametrize(
+    "result",
+    ["[]", "null", '{"served_env":null}', '{"served_env":"x"}', '{"served_env":["LEROBOT_FP32_EXPERT"]}',
+     '{"served_env":{"LEROBOT_FP32_EXPERT":1}}', '{"served_env":{"LEROBOT_FP32_EXPERT":"1","OTHER":"2"}}'],
+)
+def test_scoring_rejects_odd_shapes_of_served_env_with_one_fail_line(tmp_path, launch, result):
+    # A non-object result, a null or non-object served_env, the number 1 instead of "1", and an extra variable are all void.
+    completed = launch("a", result=result)
+    assert_failure(completed, "result has no LEROBOT_FP32_EXPERT=1 (void): runs/left-sort-harness/result.json")
+    assert "Traceback" not in completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left"]
+
+
 def test_scoring_accepts_all_three_results(tmp_path, launch):
     completed = launch("a")
     assert completed.returncode == 0, completed.stderr
