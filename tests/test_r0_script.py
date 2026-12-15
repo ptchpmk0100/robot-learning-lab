@@ -1,0 +1,324 @@
+import os
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "r0.sh"
+CONTROL = (
+    "runs/20261211T190500Z-sort-memorize-train/"
+    "sort_memorize_2-train/checkpoints/001000/pretrained_model"
+)
+OUTPUT = "runs/fp32 trial/sort_memorize_2-train"
+BASE_SNAPSHOTS = ".cache/huggingface/hub/models--lerobot--smolvla_base/snapshots"
+TRAINER = ["--project", "tools/lerobot_check", "python", "tools/smolvla_fp32_expert.py"]
+SCORES = [("left", "9400,9401"), ("middle", "9507,9508"), ("right", "9611,9612")]
+INPUT_FEATURES = (
+    '{"observation.state":{"type":"STATE","shape":[6]},'
+    '"observation.images.camera1":{"type":"VISUAL","shape":[3,256,256]},'
+    '"observation.images.camera2":{"type":"VISUAL","shape":[3,256,256]}}'
+)
+RENAME_MAP = (
+    '{"observation.images.front":"observation.images.camera1",'
+    '"observation.images.wrist":"observation.images.camera2"}'
+)
+
+
+@pytest.fixture
+def launch(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stubs = {
+        "memgate": """\
+[[ $1 == run && $2 == 6000 && $3 == -- ]] || exit 98
+shift 3
+exec "$@"
+""",
+        "uv": """\
+[[ $1 == run && ! ${PYTHONPATH+x} ]] || exit 98
+shift
+case "$*" in
+  'python -m rll.sort_harness score '*)
+    [[ $MUJOCO_GL == egl && $LEROBOT_FP32_EXPERT == 1 ]] || exit 98
+    tray=$8
+    printf 'score %s\\n' "$tray" >> events.log
+    [[ $tray != "$FAIL_TRAY" ]] || exit 7
+    [[ $tray != "$SKIP_RESULT_TRAY" ]] || exit 0
+    mkdir -p "runs/$tray-sort-harness"
+    printf '%s\\n' "$RESULT_JSON" > "runs/$tray-sort-harness/result.json"
+    if [[ $ANNOUNCE_RESULT == yes ]]; then
+      mkdir -p "runs/concurrent-$tray-sort-harness"
+      printf '{}\\n' > "runs/concurrent-$tray-sort-harness/result.json"
+      printf 'PASS: runs/%s-sort-harness\\n' "$tray"
+    fi
+    [[ -z $EXIT_AFTER ]] || exit "$EXIT_AFTER"
+    ;;
+  '--project tools/lerobot_check python tools/smolvla_fp32_expert.py '*)
+    [[ $HF_HUB_OFFLINE == 1 ]] || exit 98
+    printf 'train\\n' >> events.log
+    printf '%s\\n' "$@" > argv.log
+    ;;
+  'python scripts/expert_unchanged_share.py '*)
+    printf 'mechanism\\n' >> events.log
+    printf '%s\\n' "$@" > argv.log
+    exit "$MECHANISM_EXIT"
+    ;;
+  *) exit 99 ;;
+esac
+""",
+    }
+    for name, body in stubs.items():
+        stub = bin_dir / name
+        stub.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", "/unused")
+
+    def run(*args, result='{"served_env":{"LEROBOT_FP32_EXPERT":"1"}}', **settings):
+        env = os.environ | {
+            "RESULT_JSON": result,
+            "FAIL_TRAY": "",
+            "SKIP_RESULT_TRAY": "",
+            "ANNOUNCE_RESULT": "",
+            "EXIT_AFTER": "",
+            "MECHANISM_EXIT": "0",
+        } | settings
+        return subprocess.run(
+            ["bash", SCRIPT, *args], cwd=tmp_path, env=env, capture_output=True,
+            text=True, check=False, timeout=15,
+        )
+
+    return run
+
+
+def assert_failure(completed, message):
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    line, = completed.stderr.splitlines()
+    assert line.startswith("FAIL: ") and message in line
+
+
+@pytest.mark.parametrize("checkpoint", [None, "runs/other checkpoint"])
+def test_scoring_dry_run(tmp_path, launch, checkpoint):
+    completed = launch("--dry-run", "a", *([checkpoint] if checkpoint else []))
+    assert completed.returncode == 0, completed.stderr
+    assert [shlex.split(line) for line in completed.stdout.splitlines()] == [
+        [
+            "memgate", "run", "6000", "--", "env", "-u", "PYTHONPATH", "MUJOCO_GL=egl",
+            "LEROBOT_FP32_EXPERT=1", "uv", "run", "python", "-m", "rll.sort_harness",
+            "score", "--policy", f"lerobot-cuda:{checkpoint or CONTROL}", "--tray", tray,
+            "--seeds", f"list:{seeds}",
+        ]
+        for tray, seeds in SCORES
+    ]
+    assert not (tmp_path / "runs").exists()
+    assert not (tmp_path / "events.log").exists()
+
+
+@pytest.mark.parametrize("result", ["{}", "{", '{"served_env":{"LEROBOT_FP32_EXPERT":"0"}}'])
+def test_scoring_rejects_void_result(tmp_path, launch, result):
+    completed = launch("a", result=result)
+    assert_failure(
+        completed,
+        "result has no LEROBOT_FP32_EXPERT=1 (void): runs/left-sort-harness/result.json",
+    )
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left"]
+
+
+def test_scoring_accepts_all_three_results(tmp_path, launch):
+    completed = launch("a")
+    assert completed.returncode == 0, completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == [
+        "score left", "score middle", "score right",
+    ]
+
+
+def test_scoring_does_not_reuse_previous_result(tmp_path, launch):
+    completed = launch("a", SKIP_RESULT_TRAY="middle")
+    assert_failure(completed, "result")
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left", "score middle"]
+
+
+def test_scoring_uses_result_announced_by_its_harness(launch):
+    completed = launch("a", ANNOUNCE_RESULT="yes")
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.splitlines() == [
+        f"PASS: runs/{tray}-sort-harness" for tray, _ in SCORES
+    ]
+
+
+def test_scoring_propagates_first_harness_failure(tmp_path, launch):
+    completed = launch("a", FAIL_TRAY="middle")
+    assert completed.returncode == 7, completed.stdout + completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left", "score middle"]
+
+
+def test_train_refuses_existing_folder(tmp_path, launch):
+    existing = tmp_path / "runs/fp32 trial"
+    existing.mkdir(parents=True)
+    (existing / "keep").write_text("existing output")
+    assert_failure(launch("train", "10", "5", "fp32 trial"), "runs/fp32 trial")
+    assert (existing / "keep").read_text() == "existing output"
+    assert not (tmp_path / "events.log").exists()
+
+
+@pytest.mark.parametrize(("steps", "save_freq"), [("1.5", "5"), ("10", "no"), ("0", "5"), ("10", "-1")])
+def test_train_requires_positive_integers(tmp_path, launch, steps, save_freq):
+    assert_failure(launch("train", steps, save_freq, "fp32 trial"), "positive integer")
+    assert not (tmp_path / "events.log").exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_train_passes_control_arguments_intact(tmp_path, launch, dry_run):
+    completed = launch(*(["--dry-run"] if dry_run else []), "train", "10", "5", "fp32 trial")
+    assert completed.returncode == 0, completed.stderr
+    expected = TRAINER + [
+        "--dataset.repo_id=local/s1_sort_images",
+        "--dataset.root=runs/20261211T134612Z-lerobot-export/dataset",
+        "--dataset.episodes=[0,1,100,101,200,201]",
+        "--policy.path=lerobot/smolvla_base",
+        f"--policy.input_features={INPUT_FEATURES}",
+        "--policy.empty_cameras=0",
+        f"--rename_map={RENAME_MAP}",
+        "--policy.push_to_hub=false",
+        "--steps=10",
+        "--batch_size=8",
+        "--seed=0",
+        "--save_checkpoint=true",
+        "--save_freq=5",
+        "--num_workers=2",
+        "--log_freq=100",
+        f"--output_dir={OUTPUT}",
+        "--policy.device=cuda",
+    ]
+    if dry_run:
+        line, = completed.stdout.splitlines()
+        assert shlex.split(line) == [
+            "memgate", "run", "6000", "--", "env", "-u", "PYTHONPATH",
+            "HF_HUB_OFFLINE=1", "uv", "run", *expected,
+        ]
+        assert not (tmp_path / "events.log").exists()
+        assert not (tmp_path / "runs").exists()
+    else:
+        assert (tmp_path / "events.log").read_text().splitlines() == ["train"]
+        assert (tmp_path / "argv.log").read_text().splitlines() == expected
+        assert (tmp_path / "runs/fp32 trial").is_dir()
+
+
+def checkpoint(tmp_path, name, *, state=False):
+    folder = tmp_path / OUTPUT / "checkpoints" / name
+    model = folder / "pretrained_model"
+    model.mkdir(parents=True)
+    (model / "train_config.json").write_text("{}")
+    if state:
+        (folder / "training_state").mkdir()
+    return folder
+
+
+def test_resume_requires_training_state(tmp_path, launch):
+    checkpoint(tmp_path, "000010")
+    assert_failure(launch("resume", "fp32 trial", "20"), "training_state")
+    assert not (tmp_path / "events.log").exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_resume_uses_latest_complete_numbered_checkpoint(tmp_path, launch, dry_run):
+    checkpoint(tmp_path, "9", state=True)
+    checkpoint(tmp_path, "10", state=True)
+    checkpoint(tmp_path, "20")
+    completed = launch(*(["--dry-run"] if dry_run else []), "resume", "fp32 trial", "30")
+    assert completed.returncode == 0, completed.stderr
+    expected = TRAINER + [
+        "--resume=true",
+        f"--config_path={OUTPUT}/checkpoints/10/pretrained_model",
+        "--steps=30",
+        f"--output_dir={OUTPUT}",
+    ]
+    if dry_run:
+        line, = completed.stdout.splitlines()
+        assert shlex.split(line) == [
+            "memgate", "run", "6000", "--", "env", "-u", "PYTHONPATH",
+            "HF_HUB_OFFLINE=1", "uv", "run", *expected,
+        ]
+        assert not (tmp_path / "events.log").exists()
+    else:
+        assert (tmp_path / "events.log").read_text().splitlines() == ["train"]
+        assert (tmp_path / "argv.log").read_text().splitlines() == expected
+
+
+def test_resume_accepts_last_without_numbered_checkpoint(tmp_path, launch):
+    checkpoint(tmp_path, "last", state=True)
+    completed = launch("resume", "fp32 trial", "30")
+    assert completed.returncode == 0, completed.stderr
+    assert f"--config_path={OUTPUT}/checkpoints/last/pretrained_model" in (
+        tmp_path / "argv.log"
+    ).read_text().splitlines()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_mechanism_selects_newest_model_and_passes_through_exit(tmp_path, launch, dry_run):
+    checkpoint(tmp_path, "000009")
+    checkpoint(tmp_path, "000010")
+    base_old = tmp_path / BASE_SNAPSHOTS / "z-old"
+    base_new = tmp_path / BASE_SNAPSHOTS / "a-new"
+    base_old.mkdir(parents=True)
+    base_new.mkdir()
+    os.utime(base_old, (100, 100))
+    os.utime(base_new, (200, 200))
+    completed = launch(*(["--dry-run"] if dry_run else []), "mechanism", "fp32 trial", MECHANISM_EXIT="1")
+    expected = [
+        "python", "scripts/expert_unchanged_share.py", str(base_new),
+        f"{OUTPUT}/checkpoints/000010/pretrained_model", "--max-percent", "5",
+    ]
+    if dry_run:
+        assert completed.returncode == 0, completed.stderr
+        line, = completed.stdout.splitlines()
+        assert shlex.split(line) == ["env", "-u", "PYTHONPATH", "uv", "run", *expected]
+        assert not (tmp_path / "events.log").exists()
+    else:
+        assert completed.returncode == 1, completed.stdout + completed.stderr
+        assert (tmp_path / "events.log").read_text().splitlines() == ["mechanism"]
+        assert (tmp_path / "argv.log").read_text().splitlines() == expected
+
+
+def test_mechanism_requires_cached_base(tmp_path, launch):
+    checkpoint(tmp_path, "000010")
+    assert_failure(launch("mechanism", "fp32 trial"), "snapshots")
+    assert not (tmp_path / "events.log").exists()
+
+
+@pytest.mark.parametrize("args", [(), ("other",), ("train", "10", "5"), ("resume", "trial"), ("mechanism",)])
+def test_bad_invocation_prints_usage(tmp_path, launch, args):
+    completed = launch(*args)
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    assert "usage:" in completed.stderr.lower()
+    assert not (tmp_path / "events.log").exists()
+
+
+CLEAN = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":[]}'
+NULL_FAIL = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":["do-nothing scored 1"]}'
+
+
+def test_a_list_seeds_diagnosis_exit_1_with_clean_nulls_does_not_stop_the_three_trays(tmp_path, launch):
+    # The harness exits 1 for every `--seeds list:` call because it is a diagnosis that cannot pass.
+    completed = launch("a", result=CLEAN, EXIT_AFTER="1")
+    assert completed.returncode == 0, completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left", "score middle", "score right"]
+
+
+def test_exit_1_with_a_failed_null_check_stops_and_says_so(tmp_path, launch):
+    completed = launch("a", result=NULL_FAIL, EXIT_AFTER="1")
+    assert completed.returncode == 1 and "FAIL" in completed.stderr and "null" in completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left"]
+
+
+def test_exit_1_without_the_null_field_is_not_trusted(tmp_path, launch):
+    completed = launch("a", EXIT_AFTER="1")
+    assert completed.returncode == 1 and "FAIL" in completed.stderr
+    assert (tmp_path / "events.log").read_text().splitlines() == ["score left"]
+
+
+def test_any_other_exit_with_a_result_is_passed_on(tmp_path, launch):
+    completed = launch("a", result=CLEAN, EXIT_AFTER="7")
+    assert completed.returncode == 7
