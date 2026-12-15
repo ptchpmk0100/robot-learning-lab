@@ -218,3 +218,95 @@ def test_malformed_task_file_returns_one_fail_line(tmp_path, capsys):
     assert output.err == ""
     (line,) = output.out.splitlines()
     assert line.startswith(f"FAIL: cannot read {path}:")
+
+
+class _LateSuccessEnv(FakeEnv):
+    """Succeeds after four steps, so a gripper pattern of four steps is recorded."""
+
+    def success(self):
+        return self.good and self.data.time >= 0.2 - 1e-9
+
+
+class _GripperPatternExpert:
+    """Seeds in RETRY_SEEDS open-close-open-close (two closes); every other seed opens then closes once."""
+
+    RETRY_SEEDS = frozenset({9402, 9406})
+
+    def __init__(self):
+        self._step = 0
+
+    def reset(self):
+        self._step = 0
+
+    def __call__(self, obs):
+        seed = round(obs["joint_pos"][0])
+        pattern = [1, 0, 1, 0] if seed in self.RETRY_SEEDS else [1, 0, 0, 0]
+        action = np.zeros(6)
+        action[5] = pattern[min(self._step, 3)]
+        action[0] = seed
+        self._step += 1
+        return action
+
+
+class _SeedEnv(_LateSuccessEnv):
+    def reset(self, seed, tray=None):
+        obs = super().reset(seed, tray)
+        obs["joint_pos"] = np.full(6, float(seed))
+        return obs
+
+
+def _first_try_run(tmp_path, seeds, per_tray=1):
+    return main(["--per-tray", str(per_tray), "--runs-dir", str(tmp_path), "--first-try"], seeds=seeds,
+                env_factory=_SeedEnv, expert_factory=_GripperPatternExpert, max_steps=4)
+
+
+def test_first_try_drops_retry_episodes_and_counts_them(tmp_path):
+    # even seeds succeed; 9402 and 9406 are retries and must be dropped, odd seeds fail
+    assert _first_try_run(tmp_path, range(9400, 9412)) == 0
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["seeds"] == [9400, 9404, 9408]
+    assert result["first_try"] is True
+    assert (result["tried"], result["kept"], result["dropped_failed"], result["dropped_retry"]) == (9, 3, 4, 2)
+    assert result["tried"] == result["kept"] + result["dropped_failed"] + result["dropped_retry"]
+
+
+def test_without_first_try_flag_retries_are_kept(tmp_path):
+    assert main(["--per-tray", "1", "--runs-dir", str(tmp_path)], seeds=range(9400, 9412),
+                env_factory=_SeedEnv, expert_factory=_GripperPatternExpert, max_steps=4) == 0
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["seeds"] == [9400, 9402, 9404] and result["first_try"] is False
+
+
+def test_first_try_exhaustion_writes_counts_and_fails(tmp_path, capsys):
+    assert _first_try_run(tmp_path, (9402, 9406, 9400, 9401)) == 1
+    out = capsys.readouterr().out
+    assert out.count("FAIL") == 1 and "tried 4" in out and "kept 1" in out
+    (folder,) = tmp_path.iterdir()
+    result = json.loads((folder / "run.json").read_text())
+    assert result["passed"] is False
+    assert (result["tried"], result["kept"], result["dropped_failed"], result["dropped_retry"]) == (4, 1, 1, 2)
+    assert not (folder / "dataset").exists()
+
+
+def test_close_events_matches_demo_retries_script():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("demo_retries", Path(__file__).parents[1] / "scripts" / "demo_retries.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for pattern in ([1, 0, 1, 0], [1, 0, 0, 0], [1, 1, 1], [0, 0], [0, 1, 0, 1, 0]):
+        assert sort_demos.close_events(pattern) == module.close_events(pattern), pattern
+
+
+def test_lownoise_block_selected_by_name_and_rejects_foreign_seeds(tmp_path, capsys):
+    assert main(["--per-tray", "1", "--runs-dir", str(tmp_path), "--seeds", "lownoise"], seeds=(9400,),
+                env_factory=FakeEnv, expert_factory=FakeExpert) == 1
+    err = capsys.readouterr().err
+    assert err.splitlines() == ["FAIL: demonstrations are recorded only on LOWNOISE_SORT_DEMO_SEEDS"]
+    assert main(["--per-tray", "1", "--runs-dir", str(tmp_path), "--seeds", "lownoise"],
+                seeds=range(5600, 5610), env_factory=FakeEnv, expert_factory=FakeExpert, max_steps=2) == 0
+    (folder,) = tmp_path.iterdir()
+    assert json.loads((folder / "run.json").read_text())["seed_block"] == "LOWNOISE_SORT_DEMO_SEEDS"
+
