@@ -174,3 +174,18 @@ def test_lownoise_sort_seeds_are_reserved_and_disjoint():
                   FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
     for key, values in others.items():
         assert block.isdisjoint(values), key
+
+
+def test_video_sort_seeds_are_reserved_disjoint_and_never_the_tune_dev_or_held_out_seeds():
+    from rll import seeds
+
+    name = "VIDEO_SORT_SEEDS"
+    block = set(getattr(seeds, name))
+    assert block == set(range(80_000, 80_020))
+    others = {key: values for key, values in vars(seeds).items() if key.isupper() and key != name}
+    others.update(FOUNDATION_TRAINING=range(2_000), FOUNDATION_DEV=DEV_SEEDS,
+                  FOUNDATION_HELD_OUT=HELD_OUT_SEEDS)
+    for key, values in others.items():
+        assert block.isdisjoint(values), key
+    for key in ("SORT_TUNE_SEEDS", "SORT_DEV_SEEDS", "SORT_HELD_OUT_SEEDS"):
+        assert block.isdisjoint(getattr(seeds, key)), key

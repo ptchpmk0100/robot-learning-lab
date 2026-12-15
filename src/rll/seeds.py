@@ -23,3 +23,4 @@ SORT_DEMO_SEEDS: tuple[int, ...] = tuple(range(9_400, 9_900))       # sorting wo
 SORT_TUNE_SEEDS: tuple[int, ...] = tuple(range(9_900, 10_000))      # sorting expert and margin choices
 SORT_DEV_SEEDS: tuple[int, ...] = tuple(range(60_000, 60_100))      # sorting gates and null checks
 SORT_HELD_OUT_SEEDS: tuple[int, ...] = tuple(range(70_000, 70_100)) # sorting checkpoint only
+VIDEO_SORT_SEEDS: tuple[int, ...] = tuple(range(80_000, 80_020))    # clips of the sorting video: fixed before any render, never used to choose or score
