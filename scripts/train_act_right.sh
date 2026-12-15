@@ -118,7 +118,19 @@ PY
 read -r COUNT EPS <<< "$selection"
 printf 'Selected %s episodes from %s\n' "$COUNT" "$EXP"
 
-while nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | awk '{exit !($1>1500)}'; do sleep 60; done
+# Start only when no GPU job process exists and three readings, 20 s apart, are all at or under 1500 MiB; one busy reading
+# starts the count again. A single reading could fall in the gap between two scorings of a chain and start training on top.
+quiet=0
+while (( quiet < 3 )); do
+  if pgrep -f -- '-m (lerobot\.scripts\.lerobot_train|rll\.sort_harness)( |$)' > /dev/null \
+      || nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | awk '{exit !($1>1500)}'; then
+    quiet=0
+    sleep 60
+  else
+    quiet=$((quiet + 1))
+    (( quiet < 3 )) && sleep 20
+  fi
+done
 F=$(env -u PYTHONPATH uv run --project "$REPO" python -c 'import sys; from pathlib import Path; from rll.run_folder import new_run_folder; print(new_run_folder(Path("runs"), "sort-act-" + sys.argv[1]))' "$TRAY") || exit "$?"
 printf 'folder %s export %s episodes %s\n' "$F" "$EXP" "$EPS" > "$F/started.txt" || exit "$?"
 
