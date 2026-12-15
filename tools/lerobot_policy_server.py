@@ -261,6 +261,26 @@ class ChunkLog:
         setattr(target, name, counted)
 
 
+FP32_EXPERT_ENV = "LEROBOT_FP32_EXPERT"
+
+
+def _apply_fp32_expert() -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import smolvla_fp32_expert
+
+    smolvla_fp32_expert.apply()
+
+
+def fp32_expert_from_env(environ, apply=_apply_fp32_expert) -> bool:
+    """LEROBOT_FP32_EXPERT=1 builds SmolVLA's expert in fp32 (as tools/smolvla_fp32_expert.py does in training); unset or 0 leaves it."""
+    value = environ.get(FP32_EXPERT_ENV, "0")
+    if value not in ("0", "1"):
+        raise SystemExit(f"FAIL: {FP32_EXPERT_ENV} must be 0 or 1, not {value!r}")
+    if value == "1":
+        apply()
+    return value == "1"
+
+
 def chunk_log_from_env(environ) -> ChunkLog | None:
     path = environ.get(CHUNK_LOG_ENV)
     return ChunkLog(path) if path else None
@@ -272,6 +292,7 @@ def serve(checkpoint: str, camera_key: str | None, device: str = "cpu", n_action
 
     stdout = isolate_protocol_stdout()      # before anything is imported: library prints go to stderr
     named = () if cameras is None else (cameras,)
+    fp32_expert_from_env(os.environ, _apply_fp32_expert)    # before the policy is built, or the fp32 weights are rounded to bf16 at load
     torch, policy, pre, post, camera_key, state_key = load(checkpoint, camera_key, device, n_action_steps, temporal_ensemble,
                                                            *named)
     chunk_log = chunk_log_from_env(os.environ)
