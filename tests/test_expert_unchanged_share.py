@@ -158,3 +158,29 @@ def test_an_fp32_checkpoint_that_moved_every_weight_passes_the_mechanism_check(t
     _write(tmp_path / "ckpt", {"model.lm_expert.w": ("F32", [3], np.array([1.001, 2.001, 3.001], np.float32).tobytes())})
     done = _run(tmp_path / "base", tmp_path / "ckpt", "--max-percent", "5")
     assert done.returncode == 0 and "mechanism check: unchanged share 0.00% is within 5" in done.stdout
+
+
+def test_rounding_the_fp32_checkpoint_to_bf16_first_shows_what_a_bf16_deployment_would_lose(tmp_path):
+    """Two weights moved by less than half a bf16 step: unchanged once the fp32 file is rounded; two moved by a full step are not."""
+    _write(tmp_path / "base", {"model.lm_expert.w": ("BF16", [4], _bf16([1.0, 2.0, 1.0, 2.0]))})
+    after = np.array([1.0 + 1e-3, 2.0 + 1e-3, 1.0078125, 2.015625], np.float32)   # bf16 steps: 2^-7 at 1.0, 2^-6 at 2.0
+    _write(tmp_path / "ckpt", {"model.lm_expert.w": ("F32", [4], after.tobytes())})
+    plain = _run(tmp_path / "base", tmp_path / "ckpt")
+    assert "0 bit-identical = 0.00%" in plain.stdout
+    rounded = _run(tmp_path / "base", tmp_path / "ckpt", "--round-checkpoint-to-bf16")
+    assert rounded.returncode == 0, rounded.stderr
+    assert "2 bit-identical = 50.00%" in rounded.stdout and "rounded to bf16 first" in rounded.stdout
+
+
+def test_rounding_goes_to_the_nearest_bf16_with_ties_to_even(tmp_path):
+    base = [1.0, 1.0078125]                                    # 0x3F80 and 0x3F81
+    _write(tmp_path / "base", {"model.lm_expert.w": ("BF16", [2], _bf16(base))})
+    tie = np.array([1.00390625, 1.00390625], np.float32)       # exactly half way between 1.0 and 1.0078125: even is 1.0 (0x3F80)
+    _write(tmp_path / "ckpt", {"model.lm_expert.w": ("F32", [2], tie.tobytes())})
+    done = _run(tmp_path / "base", tmp_path / "ckpt", "--round-checkpoint-to-bf16")
+    assert "1 bit-identical = 50.00%" in done.stdout
+
+
+def test_the_rounding_flag_is_refused_when_the_checkpoint_is_not_fp32(tmp_path):
+    base, ckpt = _pair(tmp_path, [1.0], [1.0])
+    _one_fail_line(_run(base, ckpt, "--round-checkpoint-to-bf16"))

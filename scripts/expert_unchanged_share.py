@@ -1,10 +1,12 @@
 """Share of a SmolVLA checkpoint's bf16 expert weights that training left bit-identical to the base model. CPU, reads only.
 
     env -u PYTHONPATH uv run python scripts/expert_unchanged_share.py BASE_DIR CHECKPOINT_DIR [--prefix lm_expert] [--max-percent 5]
+        [--round-checkpoint-to-bf16]
 
 Each directory holds a `model.safetensors` (a Hugging Face snapshot of lerobot/smolvla_base, and a checkpoint's `pretrained_model`).
 Every tensor whose name has the prefix must exist in both, with the same shape and dtype; the bf16 ones are compared bit for bit. A
-checkpoint that stores the expert in fp32 (the fp32-expert run) is compared with the bf16 base by exact value.
+checkpoint that stores the expert in fp32 (the fp32-expert run) is compared with the bf16 base by exact value; with
+`--round-checkpoint-to-bf16` it is rounded to bf16 first, which shows how much of the fp32 run's gain a bf16 deployment would lose.
 Why: AdamW writing straight into bf16 rounds away updates smaller than about 1/256 of a weight (arXiv 2610.31859), so a weight can
 stay exactly as it was. Measured on 2026-12-15 (docs/research/grand-plan notes): 44.29% unchanged after the 1000-step decaying-lr
 memorize run, 15.13% after the 3000-step constant-lr run. This is the mechanism check of the fp32-expert test (R0): the fp32 run's
@@ -71,11 +73,12 @@ def read_tensors(folder: Path, prefix: str) -> dict[str, tuple[str, tuple[int, .
         raise Bad(f"{path}: cannot read it ({type(err).__name__}: {err})") from None
 
 
-def compare(before: dict, after: dict, prefix: str) -> tuple[int, int, int, bool]:
+def compare(before: dict, after: dict, prefix: str, round_to_bf16: bool = False) -> tuple[int, int, int, bool]:
     """(bf16 weights compared, bit-identical, weights in other dtypes, whether an fp32 checkpoint was compared).
 
     A bf16 base tensor is compared with the checkpoint's tensor of the same dtype bit for bit, or with an F32 one by exact value (an
-    fp32-expert run saves its expert in fp32; a weight is unchanged only if it equals the base's bf16 value exactly)."""
+    fp32-expert run saves its expert in fp32; a weight is unchanged only if it equals the base's bf16 value exactly). With
+    `round_to_bf16` the F32 tensors are first rounded to the nearest bf16 (ties to even), which is what a bf16 deployment keeps."""
     if set(before) != set(after):
         odd = min(set(before) ^ set(after))
         raise Bad(f"the base and the checkpoint do not hold the same '{prefix}' tensors (first difference: {odd})")
@@ -90,15 +93,22 @@ def compare(before: dict, after: dict, prefix: str) -> tuple[int, int, int, bool
             other += math.prod(shape)
             continue
         if dtype2 == "F32":
-            a = np.frombuffer(raw, dtype=np.uint16).astype(np.uint32) << 16
             b = np.frombuffer(raw2, dtype=np.uint32)
             widened = True
+            if round_to_bf16:
+                a = np.frombuffer(raw, dtype=np.uint16)
+                rounded = ((b + ((b >> 16) & 1) + 0x7FFF) >> 16).astype(np.uint16)
+                b = np.where(np.isnan(b.view(np.float32)), np.uint16(0x7FC0), rounded)
+            else:
+                a = np.frombuffer(raw, dtype=np.uint16).astype(np.uint32) << 16
         else:
             a, b = np.frombuffer(raw, dtype=np.uint16), np.frombuffer(raw2, dtype=np.uint16)
         total += a.size
         same += int(np.sum(a == b))
     if total == 0:
         raise Bad(f"no bf16 tensor with '{prefix}' in its name")
+    if round_to_bf16 and not widened:
+        raise Bad("--round-checkpoint-to-bf16 wants a checkpoint that stores the expert in fp32")
     return total, same, other, widened
 
 
@@ -108,6 +118,8 @@ def main(argv=None) -> int:
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--prefix", default="lm_expert")
     parser.add_argument("--max-percent", default=None)
+    parser.add_argument("--round-checkpoint-to-bf16", action="store_true",
+                        help="round the fp32 checkpoint to bf16 before comparing: what a bf16 deployment would keep")
     args = parser.parse_args(argv)
     try:
         limit = None
@@ -119,13 +131,15 @@ def main(argv=None) -> int:
             if not 0 <= limit <= 100:
                 raise Bad(f"--max-percent wants a number from 0 to 100, got {args.max_percent[:20]!r}")
         total, same, other, widened = compare(read_tensors(args.base, args.prefix), read_tensors(args.checkpoint, args.prefix),
-                                              args.prefix)
+                                              args.prefix, args.round_checkpoint_to_bf16)
     except Bad as err:
         print("FAIL: " + " ".join(str(err).splitlines()), file=sys.stderr)
         return 1
     share = 100 * same / total
     kind = "bf16 weights" if not widened else "weights (bf16 base, fp32 checkpoint)"
     note = " (fp32 checkpoint compared by exact value)" if widened else ""
+    if widened and args.round_checkpoint_to_bf16:
+        note = " (fp32 checkpoint rounded to bf16 first)"
     print(f"{args.prefix}: {total} {kind}, {other} in other dtypes; {same} bit-identical = {share:.2f}% unchanged from the base{note}")
     if limit is not None:
         if share > limit:
