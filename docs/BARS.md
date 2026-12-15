@@ -380,3 +380,13 @@ Values are chosen, not measured. Why: arXiv 2610.31859 says LeRobot trains SmolV
 - **1 to 4 of 6** with the mechanism check holding: one second fp32 run with seed 1 (1.4 h) before any reading; one run per arm cannot separate 0/6 from 3/6 (Fisher exact 0/6 against 3/6 gives p about 0.18).
 - **0 of 6, or 1 to 4 after the second run, with the mechanism check holding**: H6 is removed. The next test is a closed-loop diagnosis (H1) or the unfreeze rung, not C2 as written. A mechanism check at or above 5%: the run is void and is repeated once after the cause is found.
 - **What a pass changes**: C2 trains with the fp32 expert. What a fail changes: C2 is not started as written.
+
+## Amendment 2026-12-15 (night), still before any fp32-expert run: R0 trains AND serves fp32, and what its pass does not say
+Values are chosen, not measured. Found by review, not by a run: the server built the policy in bf16 and loaded fp32 weights, which rounds every small change back to the base value at load. The server now builds the expert in fp32 when `LEROBOT_FP32_EXPERT=1` (380d3d2; served dtypes by `scripts/check_served_dtypes.py`: 99,880,992 fp32 with it, bf16 without, exit 0).
+- R0 changes two things that go together: training with `tools/smolvla_fp32_expert.py` and every R0 scoring command with `LEROBOT_FP32_EXPERT=1` in the environment. A scoring without it does not count.
+- The mechanism check runs on the saved fp32 file (`scripts/expert_unchanged_share.py BASE CHECKPOINT --max-percent 5`, d9c310d and 73d89e6).
+- Also reported (not a gate): the share of expert weights unchanged after the fp32 checkpoint is rounded to bf16, which says how much of the change a bf16 deployment would lose.
+- The loss ratio (last step below 20% of step 100) is reported, not decisive: the control met it and still scored 0/6. The pass is 5 of 6 AND the mechanism check.
+- The timing run logs `nvidia-smi` memory before and after; an out-of-memory near 3.9 GB is the card's limit, not the recipe's, and is reported as that.
+- A pass says nothing about a constant learning rate: R0 uses the decaying schedule only. The learning rate of C2 is a separate untested change and gets its own test, not a consequence of this pass.
+- F15 (step budget far below the paper's) is checked after R0 and before the Kaggle ask with C2's own two budgets, 2,000 and 10,000 steps, whose hours are named in the ask.
