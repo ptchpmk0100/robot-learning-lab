@@ -76,7 +76,7 @@ esac
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PYTHONPATH", "/unused")
 
-    def run(*args, result='{"served_env":{"LEROBOT_FP32_EXPERT":"1"}}', **settings):
+    def run(*args, result='{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"execution":{}}', **settings):
         env = os.environ | {
             "RESULT_JSON": result,
             "FAIL_TRAY": "",
@@ -247,20 +247,48 @@ def test_scoring_seeds_come_from_r0_seeds_and_are_strict(launch):
         assert_failure(launch("--dry-run", "a", R0_SEEDS=bad), "R0_SEEDS")
 
 
+def test_train_seed_and_trainer_variants_in_the_dry_run(launch):
+    default = shlex.split(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6").stdout.splitlines()[0])
+    assert "--seed=0" in default and "tools/smolvla_fp32_expert.py" in default
+    seeded = shlex.split(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6", R0_SEED="1").stdout.splitlines()[0])
+    assert "--seed=1" in seeded and "--seed=0" not in seeded
+    bf16 = shlex.split(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6", R0_BF16="1").stdout.splitlines()[0])
+    assert "lerobot.scripts.lerobot_train" in bf16 and "tools/smolvla_fp32_expert.py" not in bf16
+    assert bf16[bf16.index("lerobot.scripts.lerobot_train") - 1] == "-m"
+    off = shlex.split(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6", R0_BF16="0").stdout.splitlines()[0])
+    assert "tools/smolvla_fp32_expert.py" in off
+
+
+def test_train_rejects_odd_seed_and_bf16_values(launch):
+    for bad in ("", "01", "1234", "x", "-1", "1;ls"):
+        assert_failure(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6", R0_SEED=bad), "R0_SEED")
+    for bad in ("", "2", "yes"):
+        assert_failure(launch("--dry-run", "train", "10", "5", "t", R0_BATCH="6", R0_BF16=bad), "R0_BF16")
+
+
+def test_scoring_k_comes_from_r0_k_and_is_strict(launch):
+    plain = " ".join(launch("--dry-run", "a", "ckpt").stdout.splitlines())
+    assert "n-action-steps" not in plain
+    words = [w for line in launch("--dry-run", "a", "ckpt", R0_K="10").stdout.splitlines() for w in shlex.split(line)]
+    assert words.count("--n-action-steps") == 3 and words.count("10") == 3
+    for bad in ("", "0", "05", "100", "x", "5;ls"):
+        assert_failure(launch("--dry-run", "a", "ckpt", R0_K=bad), "R0_K")
+
+
 def make_config(tmp_path, name, content, checkpoint="000010"):
     folder = tmp_path / f"runs/{name}/sort_memorize_2-train/checkpoints/{checkpoint}/pretrained_model"
     folder.mkdir(parents=True)
     (folder / "train_config.json").write_text(content)
 
 
-GOOD_CONFIG = '{"batch_size": 6, "steps": 1334, "dataset": {"root": "runs/x/dataset", "episodes": [0, 1]}}'
+GOOD_CONFIG = '{"batch_size": 6, "steps": 1334, "seed": 0, "dataset": {"root": "runs/x/dataset", "episodes": [0, 1]}}'
 
 
 def test_config_prints_the_trained_batch(tmp_path, launch):
     make_config(tmp_path, "r0", GOOD_CONFIG)
     completed = launch("config", "r0", "6", "1334")
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip() == "batch_size=6 steps=1334 dataset=runs/x/dataset episodes=[0, 1]"
+    assert completed.stdout.strip() == "batch_size=6 steps=1334 seed=0 dataset=runs/x/dataset episodes=[0, 1]"
 
 
 @pytest.mark.parametrize("config", [GOOD_CONFIG.replace("6,", "8,"), GOOD_CONFIG.replace("1334", "1000"), "not json", "[]",
@@ -390,8 +418,8 @@ def test_bad_invocation_prints_usage(tmp_path, launch, args):
     assert not (tmp_path / "events.log").exists()
 
 
-CLEAN = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":[]}'
-NULL_FAIL = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":["do-nothing scored 1"]}'
+CLEAN = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":[],"execution":{}}'
+NULL_FAIL = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"null_problems":["do-nothing scored 1"],"execution":{}}'
 
 
 def test_a_list_seeds_diagnosis_exit_1_with_clean_nulls_does_not_stop_the_three_trays(tmp_path, launch):
@@ -416,3 +444,25 @@ def test_exit_1_without_the_null_field_is_not_trusted(tmp_path, launch):
 def test_any_other_exit_with_a_result_is_passed_on(tmp_path, launch):
     completed = launch("a", result=CLEAN, EXIT_AFTER="7")
     assert completed.returncode == 7
+
+
+def test_scoring_void_when_execution_does_not_match_r0_k(tmp_path, launch):
+    import shutil
+
+    def fresh():
+        shutil.rmtree(tmp_path / "runs", ignore_errors=True)   # the script only reads results that are new
+
+    good = '{"served_env":{"LEROBOT_FP32_EXPERT":"1"},"execution":{"n_action_steps":10}}'
+    fresh()
+    assert_failure(launch("a", "ckpt", R0_K="10"), "execution")
+    fresh()
+    assert launch("a", "ckpt", result=good, R0_K="10").returncode == 0
+    fresh()
+    assert_failure(launch("a", "ckpt", result=good), "execution")
+    fresh()
+    assert_failure(launch("a", "ckpt", result='{"served_env":{"LEROBOT_FP32_EXPERT":"1"}}'), "execution")
+
+
+def test_config_checks_the_seed(tmp_path, launch):
+    make_config(tmp_path, "r0", GOOD_CONFIG)
+    assert_failure(launch("config", "r0", "6", "1334", R0_SEED="1"), "seed")

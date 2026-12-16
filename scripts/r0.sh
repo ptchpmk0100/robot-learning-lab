@@ -13,6 +13,8 @@ if [[ -n ${R0_SEEDS+x} ]]; then
 fi
 readonly -a TRAINER=(memgate run 6000 -- env -u PYTHONPATH HF_HUB_OFFLINE=1 uv run
   --project tools/lerobot_check python tools/smolvla_fp32_expert.py)
+readonly -a TRAINER_BF16=(memgate run 6000 -- env -u PYTHONPATH HF_HUB_OFFLINE=1 uv run
+  --project tools/lerobot_check python -m lerobot.scripts.lerobot_train)   # the control's unmodified trainer, for the bf16 repeat (R0_BF16=1)
 
 usage() {
   printf 'Usage: %s [--dry-run] {a [CHECKPOINT] | train STEPS SAVE_FREQ NAME | resume NAME STEPS | mechanism NAME | config NAME BATCH STEPS | limits SMI_LOG TRAIN_LOG}\n' "$0" >&2
@@ -59,12 +61,15 @@ select_checkpoint() {
 
 score() {
   local model=$1 i path result output status
+  [[ -z ${R0_K+x} || $R0_K =~ ^([1-9]|[1-4][0-9]|50)$ ]] || fail "R0_K must be an integer from 1 to 50 without a leading zero"
   local -a command
   local -A previous
   for i in "${!TRAYS[@]}"; do
     command=(memgate run 6000 -- env -u PYTHONPATH MUJOCO_GL=egl LEROBOT_FP32_EXPERT=1
       uv run python -m rll.sort_harness score --policy "lerobot-cuda:$model"
       --tray "${TRAYS[i]}" --seeds "list:${SEEDS[i]}")
+    # R0_K: actions executed per predicted chunk (the checkpoint's own K is used when unset); it needs its own line in docs/BARS.md
+    [[ -z ${R0_K+x} ]] || command+=(--n-action-steps "$R0_K")
     if (( dry_run )); then
       run "${command[@]}"
       continue
@@ -98,6 +103,15 @@ score() {
     if ! env -u PYTHONPATH python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['served_env']=={'LEROBOT_FP32_EXPERT':'1'}, d.get('served_env')" "$result" 2>/dev/null; then
       fail "result has no LEROBOT_FP32_EXPERT=1 (void): $result"
     fi
+    # The scored K must be what was asked: result `execution` is {} (the checkpoint's own K) when R0_K is unset, else {"n_action_steps": K}.
+    if ! env -u PYTHONPATH python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+want = {'n_action_steps': int(sys.argv[2])} if sys.argv[2] else {}
+assert d['execution'] == want, d.get('execution')
+" "$result" "${R0_K-}" 2>/dev/null; then
+      fail "result execution does not match R0_K (void): $result"
+    fi
     if (( status != 0 )); then
       # `--seeds list:` is a diagnosis: the harness exits 1 for it even when nothing is wrong. Exit 1 is accepted only when the
       # result says the null checks passed (null_problems is an empty list); any other exit code, or a missing field, stops.
@@ -129,6 +143,11 @@ case $stage in
     # No default: the control's batch 8 ran out of memory with the fp32 expert on this card, so the batch is always named.
     [[ -n ${R0_BATCH+x} && $R0_BATCH =~ ^[1-9][0-9]{0,2}$ ]] || fail "R0_BATCH must be set to a positive integer of 1 to 3 digits without a leading zero"
     batch=$R0_BATCH
+    seed=${R0_SEED-0}   # the control's seed is 0; a seed-1 run states R0_SEED=1
+    [[ $seed =~ ^(0|[1-9][0-9]{0,2})$ ]] || fail "R0_SEED must be an integer of 1 to 3 digits without a leading zero"
+    [[ ${R0_BF16-0} == 0 || ${R0_BF16-0} == 1 ]] || fail "R0_BF16 must be 0 or 1"
+    trainer=("${TRAINER[@]}")
+    [[ ${R0_BF16-0} == 0 ]] || trainer=("${TRAINER_BF16[@]}")
     [[ -z ${R0_WARMUP+x} ]] || fail "R0_WARMUP is not used: LeRobot scales the warm-up to the run's steps (see docs/BARS.md)"
     folder=runs/$3
     [[ ! -e $folder && ! -L $folder ]] || fail "run already exists: $folder"
@@ -137,13 +156,13 @@ case $stage in
       # Reserve the name before launching LeRobot. It creates the training subdirectory.
       mkdir -- "$folder" 2>/dev/null || fail "cannot reserve run folder: $folder"
     fi
-    run "${TRAINER[@]}" \
+    run "${trainer[@]}" \
       --dataset.repo_id=local/s1_sort_images --dataset.root="$DATASET" --dataset.episodes="$EPISODES" \
       --policy.path=lerobot/smolvla_base \
       '--policy.input_features={"observation.state":{"type":"STATE","shape":[6]},"observation.images.camera1":{"type":"VISUAL","shape":[3,256,256]},"observation.images.camera2":{"type":"VISUAL","shape":[3,256,256]}}' \
       --policy.empty_cameras=0 \
       '--rename_map={"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}' \
-      --policy.push_to_hub=false --steps="$1" --batch_size="$batch" --seed=0 --save_checkpoint=true --save_freq="$2" \
+      --policy.push_to_hub=false --steps="$1" --batch_size="$batch" --seed="$seed" --save_checkpoint=true --save_freq="$2" \
       --num_workers=2 --log_freq=100 --output_dir="$folder/sort_memorize_2-train" --policy.device=cuda
     ;;
   resume)
@@ -182,13 +201,13 @@ case $stage in
 import json, sys
 try:
     c = json.load(open(sys.argv[1]))
-    batch, steps, root, eps = c['batch_size'], c['steps'], c['dataset']['root'], c['dataset']['episodes']
+    batch, steps, seed, root, eps = c['batch_size'], c['steps'], c['seed'], c['dataset']['root'], c['dataset']['episodes']
 except (OSError, ValueError, KeyError, TypeError):
     print('FAIL: train_config.json is missing or malformed: ' + sys.argv[1], file=sys.stderr); sys.exit(1)
-if batch != int(sys.argv[2]) or steps != int(sys.argv[3]):
-    print(f'FAIL: train_config.json says batch_size {batch}, steps {steps}; expected {sys.argv[2]} and {sys.argv[3]}', file=sys.stderr); sys.exit(1)
-print(f'batch_size={batch} steps={steps} dataset={root} episodes={eps}')
-" "$checkpoint/pretrained_model/train_config.json" "$2" "$3"
+if batch != int(sys.argv[2]) or steps != int(sys.argv[3]) or seed != int(sys.argv[4]):
+    print(f'FAIL: train_config.json says batch_size {batch}, steps {steps}, seed {seed}; expected {sys.argv[2]}, {sys.argv[3]} and {sys.argv[4]}', file=sys.stderr); sys.exit(1)
+print(f'batch_size={batch} steps={steps} seed={seed} dataset={root} episodes={eps}')
+" "$checkpoint/pretrained_model/train_config.json" "$2" "$3" "${R0_SEED-0}"
     ;;
   limits)
     (( $# == 2 )) || usage
