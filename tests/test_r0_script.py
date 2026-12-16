@@ -84,7 +84,9 @@ esac
             "ANNOUNCE_RESULT": "",
             "EXIT_AFTER": "",
             "MECHANISM_EXIT": "0",
+            "R0_BATCH": "8",
         } | settings
+        env = {key: value for key, value in env.items() if value is not None}
         return subprocess.run(
             ["bash", SCRIPT, *args], cwd=tmp_path, env=env, capture_output=True,
             text=True, check=False, timeout=15,
@@ -219,27 +221,72 @@ def test_train_passes_control_arguments_intact(tmp_path, launch, dry_run):
         assert (tmp_path / "runs/fp32 trial").is_dir()
 
 
-def test_train_batch_comes_from_r0_batch_and_must_be_a_positive_integer(tmp_path, launch, monkeypatch):
-    monkeypatch.setenv("R0_BATCH", "4")
-    completed = launch("--dry-run", "train", "10", "5", "fp32 trial")
+def test_train_batch_comes_from_r0_batch_and_is_strict(tmp_path, launch):
+    completed = launch("--dry-run", "train", "10", "5", "fp32 trial", R0_BATCH="6")
     assert completed.returncode == 0, completed.stderr
     argv = shlex.split(completed.stdout.splitlines()[0])
-    assert "--batch_size=4" in argv and "--batch_size=8" not in argv
-    for bad in ("0", "2.5", "four"):
-        monkeypatch.setenv("R0_BATCH", bad)
-        assert_failure(launch("--dry-run", "train", "10", "5", "fp32 trial"), "R0_BATCH")
+    assert "--batch_size=6" in argv and "--batch_size=8" not in argv
+    assert not any(a.startswith("--policy.scheduler_warmup_steps") for a in argv)
+    for bad in (None, "", "04", "0", "2.5", "four", "1234", " 4", "4;ls"):
+        assert_failure(launch("--dry-run", "train", "10", "5", "fp32 trial", R0_BATCH=bad), "R0_BATCH")
+    assert not (tmp_path / "events.log").exists()
 
 
-def test_train_warmup_flag_only_when_r0_warmup_is_set(tmp_path, launch, monkeypatch):
-    monkeypatch.delenv("R0_WARMUP", raising=False)
-    plain = shlex.split(launch("--dry-run", "train", "10", "5", "fp32 trial").stdout.splitlines()[0])
-    assert not any(a.startswith("--policy.scheduler_warmup_steps") for a in plain)
-    monkeypatch.setenv("R0_WARMUP", "2000")
-    argv = shlex.split(launch("--dry-run", "train", "10", "5", "fp32 trial").stdout.splitlines()[0])
-    assert argv.count("--policy.scheduler_warmup_steps=2000") == 1
-    for bad in ("0", "1.5", "x"):
-        monkeypatch.setenv("R0_WARMUP", bad)
-        assert_failure(launch("--dry-run", "train", "10", "5", "fp32 trial"), "R0_WARMUP")
+def test_train_refuses_r0_warmup(launch):
+    assert_failure(launch("--dry-run", "train", "10", "5", "fp32 trial", R0_BATCH="6", R0_WARMUP="2000"), "R0_WARMUP")
+
+
+def make_config(tmp_path, name, content, checkpoint="000010"):
+    folder = tmp_path / f"runs/{name}/sort_memorize_2-train/checkpoints/{checkpoint}/pretrained_model"
+    folder.mkdir(parents=True)
+    (folder / "train_config.json").write_text(content)
+
+
+GOOD_CONFIG = '{"batch_size": 6, "steps": 1334, "dataset": {"root": "runs/x/dataset", "episodes": [0, 1]}}'
+
+
+def test_config_prints_the_trained_batch(tmp_path, launch):
+    make_config(tmp_path, "r0", GOOD_CONFIG)
+    completed = launch("config", "r0", "6", "1334")
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "batch_size=6 steps=1334 dataset=runs/x/dataset episodes=[0, 1]"
+
+
+@pytest.mark.parametrize("config", [GOOD_CONFIG.replace("6,", "8,"), GOOD_CONFIG.replace("1334", "1000"), "not json", "[]",
+                                    '{"batch_size": 6}', '{"batch_size": 6, "steps": 1334, "dataset": null}'])
+def test_config_fails_with_one_line_on_a_wrong_or_malformed_file(tmp_path, launch, config):
+    make_config(tmp_path, "r0", config)
+    assert_failure(launch("config", "r0", "6", "1334"), "train_config.json")
+
+
+def test_config_fails_without_a_run(launch):
+    assert_failure(launch("config", "missing", "6", "1334"), "no checkpoint")
+
+
+def write_logs(tmp_path, smi, tqdm):
+    (tmp_path / "smi.log").write_text(smi)
+    (tmp_path / "train.log").write_text(tqdm)
+
+
+TQDM = "Training:  95%|#| 19/20 [01:07<00:03,  3.01s/step]\rTraining: 100%|#| 20/20 [01:26<00:00,  4.30s/step]\n"
+
+
+def test_limits_pass_and_print_the_numbers(tmp_path, launch):
+    write_logs(tmp_path, "63\n3620\n3100\n", TQDM)
+    completed = launch("limits", "smi.log", "train.log")
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "limits ok: peak VRAM 3620 MiB, step 3.01 s"
+
+
+@pytest.mark.parametrize(("smi", "tqdm"), [("3892\n", TQDM), ("3620\n", TQDM.replace("3.01s", "8.5s")), ("", TQDM),
+                                           ("3620\n", "no tqdm here"), ("x\n", TQDM)])
+def test_limits_fail_with_one_line(tmp_path, launch, smi, tqdm):
+    write_logs(tmp_path, smi, tqdm)
+    assert_failure(launch("limits", "smi.log", "train.log"), "FAIL")
+
+
+def test_limits_fail_when_a_log_is_missing(launch):
+    assert_failure(launch("limits", "nope.log", "nope2.log"), "cannot read")
 
 
 def checkpoint(tmp_path, name, *, state=False):
