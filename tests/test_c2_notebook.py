@@ -55,6 +55,12 @@ def test_c2_frame_check_runs_with_the_fp32_expert_flag(notebook):
     assert "env=frame_env" in source
 
 
+def test_c2_cell_3_refuses_a_stale_bundle_and_prints_counts(notebook):
+    source = cell_code(notebook, 3)
+    assert 'assert "fp32_expert_from_env" in' in source and "STALE BUNDLE" in source
+    assert "total_episodes" in source and "total_frames" in source
+
+
 def test_c2_bundle_requires_the_fp32_files(notebook):
     required = next(line for line in cell_code(notebook, 3).splitlines() if line.startswith("required ="))
     for path in (
