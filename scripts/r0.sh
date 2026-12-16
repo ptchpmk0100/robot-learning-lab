@@ -122,6 +122,13 @@ case $stage in
     (( $# == 3 )) || usage
     positive_integer "$1" && positive_integer "$2" || fail "STEPS and SAVE_FREQ must be positive integers"
     [[ -n $3 && $3 != */* && $3 != . && $3 != .. ]] || fail "NAME must be a run folder name"
+    batch=${R0_BATCH:-8}   # 8 is the control's batch; any other value needs its own line in docs/BARS.md
+    positive_integer "$batch" || fail "R0_BATCH must be a positive integer"
+    warmup_args=()
+    if [[ -n ${R0_WARMUP:-} ]]; then   # the control's lr only ramps up (warmup 1000 = its 1000 steps); a longer run sets warmup = steps to keep that shape
+      positive_integer "$R0_WARMUP" || fail "R0_WARMUP must be a positive integer"
+      warmup_args=("--policy.scheduler_warmup_steps=$R0_WARMUP")
+    fi
     folder=runs/$3
     [[ ! -e $folder && ! -L $folder ]] || fail "run already exists: $folder"
     if (( ! dry_run )); then
@@ -134,8 +141,9 @@ case $stage in
       --policy.path=lerobot/smolvla_base \
       '--policy.input_features={"observation.state":{"type":"STATE","shape":[6]},"observation.images.camera1":{"type":"VISUAL","shape":[3,256,256]},"observation.images.camera2":{"type":"VISUAL","shape":[3,256,256]}}' \
       --policy.empty_cameras=0 \
+      "${warmup_args[@]}" \
       '--rename_map={"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}' \
-      --policy.push_to_hub=false --steps="$1" --batch_size=8 --seed=0 --save_checkpoint=true --save_freq="$2" \
+      --policy.push_to_hub=false --steps="$1" --batch_size="$batch" --seed=0 --save_checkpoint=true --save_freq="$2" \
       --num_workers=2 --log_freq=100 --output_dir="$folder/sort_memorize_2-train" --policy.device=cuda
     ;;
   resume)
