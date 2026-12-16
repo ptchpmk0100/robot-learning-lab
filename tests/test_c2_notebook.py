@@ -61,6 +61,12 @@ def test_c2_cell_3_refuses_a_stale_bundle_and_prints_counts(notebook):
     assert "total_episodes" in source and "total_frames" in source
 
 
+def test_c2_cell_7_zips_only_the_last_pretrained_model(notebook):
+    source = cell_code(notebook, 7)
+    assert "pretrained_model" in source and "step{int(last.name)}" in source and "ZIP_STORED" in source
+    assert "optimizer" not in source and "training_state" not in source
+
+
 def test_c2_bundle_requires_the_fp32_files(notebook):
     required = next(line for line in cell_code(notebook, 3).splitlines() if line.startswith("required ="))
     for path in (
