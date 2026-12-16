@@ -6,7 +6,11 @@ readonly CONTROL=runs/20261211T190500Z-sort-memorize-train/sort_memorize_2-train
 readonly DATASET=runs/20261211T134612Z-lerobot-export/dataset
 readonly EPISODES='[0,1,100,101,200,201]'
 readonly -a TRAYS=(left middle right)
-readonly -a SEEDS=(9400,9401 9507,9508 9611,9612)
+SEEDS=(9400,9401 9507,9508 9611,9612)   # the control's six starts; R0_SEEDS="L1,L2 M1,M2 R1,R2" replaces them (Kaggle A/B: the start seeds of that export's episodes 0,1,100,101,200,201)
+if [[ -n ${R0_SEEDS+x} ]]; then
+  [[ $R0_SEEDS =~ ^[0-9]{1,5},[0-9]{1,5}\ [0-9]{1,5},[0-9]{1,5}\ [0-9]{1,5},[0-9]{1,5}$ ]] || { printf 'FAIL: R0_SEEDS must be three pairs like "5600,5601 5706,5707 5816,5817"\n' >&2; exit 1; }
+  read -r -a SEEDS <<< "$R0_SEEDS"
+fi
 readonly -a TRAINER=(memgate run 6000 -- env -u PYTHONPATH HF_HUB_OFFLINE=1 uv run
   --project tools/lerobot_check python tools/smolvla_fp32_expert.py)
 

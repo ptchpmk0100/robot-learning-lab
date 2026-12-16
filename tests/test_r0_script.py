@@ -236,6 +236,17 @@ def test_train_refuses_r0_warmup(launch):
     assert_failure(launch("--dry-run", "train", "10", "5", "fp32 trial", R0_BATCH="6", R0_WARMUP="2000"), "R0_WARMUP")
 
 
+def test_scoring_seeds_come_from_r0_seeds_and_are_strict(launch):
+    completed = launch("--dry-run", "a", R0_SEEDS="5600,5601 5706,5707 5816,5817")
+    assert completed.returncode == 0, completed.stderr
+    words = [word for line in completed.stdout.splitlines() for word in shlex.split(line)]
+    for expected in ("list:5600,5601", "list:5706,5707", "list:5816,5817"):
+        assert expected in words
+    assert not any("9400" in word for word in words)
+    for bad in ("", "5600,5601", "5600,5601 5706,5707", "a,b c,d e,f", "5600,5601 5706,5707 5816,5817 1,2", "5600,5601;ls 1,2 3,4"):
+        assert_failure(launch("--dry-run", "a", R0_SEEDS=bad), "R0_SEEDS")
+
+
 def make_config(tmp_path, name, content, checkpoint="000010"):
     folder = tmp_path / f"runs/{name}/sort_memorize_2-train/checkpoints/{checkpoint}/pretrained_model"
     folder.mkdir(parents=True)

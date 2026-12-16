@@ -44,7 +44,7 @@ def test_c2_settings_default_to_the_fp32_speed_test(notebook):
     source = cell_code(notebook, 4)
     for snippet in (
         'MODE = "speed"', 'RUN_NAME = "sort_frozen_100"', "BATCH_SIZE = 8", "STEPS = 10000",
-        "SPEED_STEPS = 20", "HOURS = 10", "FP32_EXPERT = True", '"--checkpoints", "10"', "--fp32-expert",
+        "SPEED_STEPS = 20", "HOURS = 10", "FP32_EXPERT = True", "CHECKPOINTS = 10", '"--checkpoints", str(CHECKPOINTS)', "--fp32-expert",
     ):
         assert snippet in source
 
