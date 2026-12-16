@@ -49,6 +49,12 @@ def test_c2_settings_default_to_the_fp32_speed_test(notebook):
         assert snippet in source
 
 
+def test_c2_frame_check_runs_with_the_fp32_expert_flag(notebook):
+    source = cell_code(notebook, 5)
+    assert '"LEROBOT_FP32_EXPERT": "1"' in source and "if FP32_EXPERT" in source
+    assert "env=frame_env" in source
+
+
 def test_c2_bundle_requires_the_fp32_files(notebook):
     required = next(line for line in cell_code(notebook, 3).splitlines() if line.startswith("required ="))
     for path in (

@@ -414,6 +414,7 @@ def _policy_action_steps(policy) -> int:
 def make_policy_predictor(checkpoint: Path, device: str, cameras: tuple[str, ...] | None = None):
     server_path = Path(__file__).with_name("lerobot_policy_server.py")
     server = _load_path_module("frame_check_policy_server", server_path)
+    server.fp32_expert_from_env(os.environ)    # as serve() does: without it an fp32-trained expert is rounded to bf16 at load
     # naming one camera stops the server's loader calling two cameras ambiguous; both are fed below
     loaded = server.load(str(checkpoint), None if cameras is None else cameras[0], device)
     torch, policy, pre, post, camera_key, state_key = loaded

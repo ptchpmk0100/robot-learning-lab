@@ -504,7 +504,8 @@ def test_the_predictor_feeds_both_cameras_and_never_the_cube_pose(tmp_path, monk
 
     server = types.SimpleNamespace(
         load=lambda checkpoint, camera_key, device: (torch, Policy(), dict, lambda a: a, camera_key,
-                                                     "observation.state"))
+                                                     "observation.state"),
+        fp32_expert_from_env=lambda environ: False)
     monkeypatch.setattr(frame, "_load_path_module", lambda name, path: server)
     _, _, predict, steps = frame.make_policy_predictor(tmp_path, "cpu", (FRONT, WRIST))
     image = {FRONT: np.zeros((2, 4, 3), dtype=np.uint8), WRIST: np.full((2, 4, 3), 255, dtype=np.uint8)}
@@ -513,6 +514,26 @@ def test_the_predictor_feeds_both_cameras_and_never_the_cube_pose(tmp_path, monk
     assert set(seen) == {"observation.state", FRONT, WRIST, "task"}
     assert float(seen[FRONT].max()) == 0 and float(seen[WRIST].min()) == 1
     assert tuple(seen[WRIST].shape) == (3, 2, 4)
+
+
+def test_the_predictor_applies_the_fp32_expert_flag_once_before_load(tmp_path, monkeypatch):
+    frame = load("frame_check")
+    calls = []
+
+    def fp32(environ):
+        calls.append(("fp32", environ.get("LEROBOT_FP32_EXPERT")))
+        return True
+
+    def fake_load(checkpoint, camera_key, device):
+        calls.append(("load",))
+        raise RuntimeError("stop after load")
+
+    server = types.SimpleNamespace(load=fake_load, fp32_expert_from_env=fp32)
+    monkeypatch.setattr(frame, "_load_path_module", lambda name, path: server)
+    monkeypatch.setenv("LEROBOT_FP32_EXPERT", "1")
+    with pytest.raises(RuntimeError, match="stop after load"):
+        frame.make_policy_predictor(tmp_path, "cpu", (FRONT, WRIST))
+    assert calls == [("fp32", "1"), ("load",)]
 
 
 # ---------------------------------------------------------------- returned run folders
